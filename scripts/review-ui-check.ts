@@ -1,0 +1,94 @@
+import express from 'express';
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { Store } from '../server/store.ts';
+import { ReviewStore } from '../server/review-store.ts';
+import { ReviewQueue } from '../server/review-queue.ts';
+import { ReviewImageWorker } from '../server/review-images.ts';
+import { reviewApi } from '../server/review-api.ts';
+import { readReviewPage } from '../server/review-collector.ts';
+import { dayInShanghai } from '../server/domain.ts';
+
+const root = process.cwd(); const temporary = await mkdtemp(path.join(tmpdir(), 'review-ui-'));
+// Test a database snapshot so target-management checks cannot alter real history.
+const source = new DatabaseSync(path.join(root, 'data/monitor.sqlite'), { readOnly: true });
+source.exec(`VACUUM INTO '${path.join(temporary, 'test.sqlite')}'`); source.close();
+const store = new Store(path.join(temporary, 'test.sqlite')); const reviews = new ReviewStore(store.db);
+const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { throw new Error('UI test does not collect Amazon'); } });
+const images = new ReviewImageWorker(store, reviews, { async lookupImage() { return null; }, async close() {} }, async () => '');
+const app = express(); app.use(express.json());
+app.get('/api/dashboard', (req, res) => {
+  const from = String(req.query.from); const to = String(req.query.to); const days = [];
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+  res.json({ products: store.products(), cells: store.daily(from, to), days, today: dayInShanghai(new Date()), settings: store.settings(), run: null, lastRun: store.lastRun() });
+});
+reviewApi(app, store, reviews, queue, images, path.join(root, 'data'));
+app.use('/product-images', express.static(path.join(root, 'data/product-images')));
+app.use(express.static(path.join(root, 'public'))); app.use(express.static(path.join(root, 'dist')));
+app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(400).json({ error: error.message }));
+const server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve));
+const address = server.address() as { port: number }; const base = `http://127.0.0.1:${address.port}`;
+const asin = 'B0HB8ZSCD2'; const entries = reviews.entries(asin); const snapshot = reviews.snapshots(asin)[0];
+let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+  const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } }); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.setContent(`<select id="sort-order-dropdown"><option value="recent">Most recent</option></select><select id="reviewer-type-dropdown"><option value="all_reviews">All reviewers</option></select><select id="star-count-dropdown"><option value="all_stars">All stars</option></select><select id="media-type-dropdown"><option value="all_contents">Text, image, video</option></select><div id="cm_cr-product_info"><a href="/dp/${asin}">ILIFE V2</a><span data-hook="rating-out-of-text">3.9 out of 5</span></div><span data-hook="total-review-count">4 global ratings</span><ul id="histogramTable"><li aria-label="5 stars represent 46% of rating">5 star 46%</li><li aria-label="3 stars represent 0% of rating">3 star 0%</li></ul><table id="histogramTable" style="display:none"></table><span data-hook="cr-filter-info-review-rating-count">3 customer reviews</span><ul id="cm_cr-review_list"><li id="RTEST" data-hook="review"><span class="a-profile-name">Reviewer</span><a data-hook="review-title"><i data-hook="review-star-rating"><span class="a-icon-alt">4.0 out of 5 stars</span></i><span>Title</span></a><span data-hook="review-date">Reviewed in the United States on September 21, 2026</span><span data-hook="avp-badge">Verified Purchase</span><span data-hook="review-body"><div class="video-block" style="display:none">The media could not be loaded.</div><span>I mention Vine in the body.<br/>Second line.</span></span></li></ul>`);
+  const dom = await page.evaluate(readReviewPage); assert.equal(dom.stars['5'], 46); assert.equal(dom.stars['3'], 0); assert.equal(dom.entries[0].title, 'Title'); assert.equal(dom.entries[0].badges, 'Verified Purchase'); assert.equal(dom.entries[0].body, 'I mention Vine in the body.\nSecond line.'); assert.equal(dom.entries[0].hasMedia, true); assert.equal(dom.productAsin, asin); assert.equal(dom.filters.star, 'all_stars');
+  await page.goto(base, { waitUntil: 'networkidle' }); await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
+  await page.getByRole('button', { name: '新品评论记录', exact: true }).click(); await page.getByRole('heading', { name: '新品评论记录', exact: true }).waitFor();
+  await page.locator('.review-overview tbody tr').first().waitFor();
+  assert.equal(await page.locator('.review-overview tbody tr').count(), reviews.targets().length);
+  assert.equal(await page.locator('.review-target-detail').count(), reviews.targets().length);
+  await page.locator('.review-card').first().waitFor(); assert.equal(await page.locator('.review-card').count(), entries.length);
+  assert.equal(await page.locator('.review-stats strong').first().innerText(), String(snapshot.ratingsTotal));
+  assert.equal(await page.locator('.review-latest-date').innerText(), snapshot.latestReviewDate);
+  assert.equal(await page.locator('.review-daily th').nth(1).innerText(), '综合评分');
+  assert.equal(await page.locator('.review-daily tbody tr').first().locator('td').nth(1).innerText(), snapshot.average == null ? '—' : `${snapshot.average.toFixed(1)} ★`);
+  const other = reviews.targets().find(target => target.asin !== asin);
+  if (other) {
+    await page.locator('.review-overview tbody tr').filter({ hasText: other.asin }).locator('button').click();
+    await page.locator(`#review-detail-${other.asin}.expanded`).waitFor();
+    await page.locator(`#review-detail-${other.asin} .review-card`).first().waitFor();
+    assert.equal(await page.locator('.review-card').count(), reviews.entries(other.asin).length);
+    await page.locator('.review-overview tbody tr').filter({ hasText: asin }).locator('button').click();
+    await page.locator(`#review-detail-${asin}.expanded`).waitFor();
+    await page.locator(`#review-detail-${asin} .review-card`).first().waitFor();
+  }
+  assert.equal(await page.locator('.review-stats strong').first().innerText(), String(snapshot.ratingsTotal));
+  await page.getByRole('button', { name: /^VP · 已验证购买/ }).click(); assert.equal(await page.locator('.review-card').count(), entries.filter(e => e.kind === 'VP').length);
+  await page.getByRole('button', { name: /^全部 \d/ }).click(); await page.locator('.review-card').first().locator('summary').click();
+  await page.waitForFunction(() => { const img = document.querySelector<HTMLImageElement>('.review-card .evidence-image'); return Boolean(img?.complete && img.naturalWidth); });
+  await page.getByRole('button', { name: '读取历史截图', exact: true }).first().click(); await page.locator('.capture-links').first().waitFor();
+  const starPositions = await page.locator('.star-bars > div').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().top - row.parentElement!.getBoundingClientRect().top)));
+  await page.getByText('查看原始分布截图', { exact: true }).click(); await page.waitForFunction(() => { const img = document.querySelector<HTMLImageElement>('.review-distribution .evidence-image'); return Boolean(img?.complete && img.naturalWidth); });
+  const imageSize = await page.locator('.review-distribution .evidence-image').evaluate(img => ({ width: img.getBoundingClientRect().width, naturalWidth: (img as HTMLImageElement).naturalWidth }));
+  assert.ok(imageSize.width <= imageSize.naturalWidth + 2, 'distribution screenshot must not be enlarged beyond its original width');
+  assert.deepEqual(await page.locator('.star-bars > div').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().top - row.parentElement!.getBoundingClientRect().top))), starPositions);
+  await page.locator('.review-card').first().locator('summary').click();
+  await mkdir('output/acceptance', { recursive: true }); await page.screenshot({ path: 'output/acceptance/reviews-desktop.png', fullPage: true });
+  // Unknown paths cannot expose profile files, even if the basename is requested.
+  assert.equal((await page.request.get(`${base}/api/reviews/image?file=../../review-browser-profile/Cookies`)).status(), 404);
+  await page.getByRole('button', { name: /新增 ASIN/ }).click(); await page.getByLabel('新增评论 ASIN').fill('B000000001'); await page.getByLabel('评论站点').selectOption('DE'); await page.getByLabel('自定义 SKU 名称').fill('TEST-DE'); await page.getByRole('button', { name: '添加', exact: true }).click();
+  await page.locator('#review-detail-B000000001.expanded').getByText('TEST-DE').waitFor();
+  assert.equal(reviews.targets().find(t => t.asin === 'B000000001')?.market, 'DE');
+  assert.equal(reviews.targets().find(t => t.asin === 'B000000001')?.sku, 'TEST-DE');
+  assert.match(await page.locator('.review-detail-actions a').getAttribute('href') || '', /amazon\.de\/dp\/B000000001/);
+  await page.getByRole('button', { name: '编辑 SKU' }).click(); await page.getByLabel('编辑 SKU 名称').fill('TEST-DE-2'); await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('#review-detail-B000000001 .review-detail-heading').getByText('TEST-DE-2').waitFor();
+  await page.getByRole('button', { name: '暂停自动记录', exact: true }).click(); await page.getByRole('button', { name: '启用自动记录', exact: true }).waitFor();
+  assert.equal(reviews.targets().find(t => t.asin === 'B000000001')?.active, false);
+  await page.locator('.review-overview tbody tr').filter({ hasText: asin }).locator('button').click();
+  await page.locator(`#review-detail-${asin}.expanded`).waitFor();
+  await page.locator('.review-card').first().waitFor();
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: 'output/acceptance/reviews-mobile.png', fullPage: true });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.getByRole('button', { name: '每日总览', exact: true }).click(); await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
+  assert.equal(await page.locator('.unified-table tbody tr').count(), store.products().length); assert.deepEqual(errors, []);
+  await writeFile('output/acceptance/review-ui-check.json', JSON.stringify({ passed: true, asin, storedReviews: entries.length, cases: ['DOM filter and badge extraction', 'real saved totals and dates', 'classification filters', 'review and distribution images', 'capture history', 'target add and pause', 'image path guard', 'mobile width', 'overview navigation', 'no browser errors'] }, null, 2));
+  console.log('Review UI, API and DOM verification passed');
+} finally { await browser?.close(); await images.stop(); await queue.stop(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await rm(temporary, { recursive: true }); }

@@ -1,0 +1,42 @@
+export type ReviewKind = 'VINE' | 'VP' | 'DIRECT' | 'UNKNOWN';
+export const reviewKindLabels: Record<ReviewKind, string> = { VINE: 'Vine', VP: 'VP · 已验证购买', DIRECT: '直评 · 未显示 VP', UNKNOWN: '类型待核实' };
+export interface ReviewFilters { sort: string; reviewer: string; star: string; media: string; format: string | null }
+export interface ReviewEntry {
+  asin: string; reviewId: string; author: string; title: string; body: string;
+  rating: number | null; dateRaw: string; date: string | null; variant: string;
+  badges: string; verifiedPurchase: boolean; vine: boolean; kind: ReviewKind; hasMedia: boolean;
+  url: string; capturedAt: string; image: string | null; warning: string | null;
+  firstSeen?: string; lastSeen?: string; captures?: number;
+}
+export interface ReviewSummary {
+  asin: string; capturedAt: string; average: number | null;
+  ratingsTotal: number | null; ratingsRaw: string; writtenTotal: number | null; writtenRaw: string;
+  stars: Record<string, number | null>; filters: ReviewFilters; filtersVerified: boolean;
+  ratingOnlyEstimate: number | null; image: string | null; warning: string | null;
+}
+export interface ReviewPage {
+  status: 'ready' | 'login' | 'captcha'; title: string; summary: ReviewSummary | null;
+  entries: ReviewEntry[]; hasNext: boolean; listLoaded: boolean;
+}
+import type { Market } from './types.ts';
+export interface ReviewTarget { asin: string; market: Market; sku: string; title: string; image: string | null; active: boolean; createdAt: string }
+export interface ReviewRun {
+  id: number; asin: string; market: Market; kind: 'manual' | 'scheduled'; day: string;
+  status: 'running' | 'paused' | 'completed' | 'partial' | 'failed' | 'cancelled';
+  pauseReason: 'login' | 'captcha' | 'interrupted' | null;
+  startedAt: string; finishedAt: string | null; nextPage: number; reviewIds: string[];
+  newReviews: number; message: string; errors: string[]; silent: boolean;
+}
+export interface ReviewSnapshot extends ReviewSummary {
+  runId: number; day: string; capturedReviews: number; coverage: 'collecting' | 'complete' | 'partial';
+  latestReviewDate: string | null; latestReviewDateRaw: string;
+  previousCapturedAt: string | null; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null;
+}
+export interface ReviewDay { day: string; snapshot: ReviewSnapshot; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null; attempts: number }
+export interface ReviewCapture extends ReviewEntry { id: number; runId: number }
+export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnapshot | null; storedReviews: number }
+export interface ReviewDashboard {
+  targets: ReviewTarget[]; overview?: ReviewOverviewRow[]; entries: ReviewEntry[]; snapshots: ReviewSnapshot[]; days: ReviewDay[];
+  run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean;
+  schedule: { enabled: boolean; time: string }; today: string;
+}

@@ -1,0 +1,95 @@
+import type { ReviewPage, ReviewRun } from '../shared/reviews.ts';
+import type { Market } from '../shared/types.ts';
+import { Store } from './store.ts';
+import { ReviewStore } from './review-store.ts';
+import { VisitGate } from './visit-gate.ts';
+import { dayInShanghai, scheduleDue } from './domain.ts';
+
+export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: Market): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: Market): Promise<void>; close(): Promise<void> }
+export class ReviewQueue {
+  store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
+  processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
+  constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
+  start(asin: string, kind: ReviewRun['kind'] = 'manual') {
+    if (this.processing) throw new Error('评论采集正在收尾，请稍候');
+    if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
+    const run = this.reviews.createRun(asin, kind, this.store.settings().silent); this.launch(); return run;
+  }
+  launch() {
+    this.processing = this.process().catch(error => {
+      const run = this.reviews.activeRun();
+      if (run?.status === 'running') this.finish(run, 'failed', `评论采集失败：${error instanceof Error ? error.message.split('\n')[0] : '访问失败'}`);
+    }).finally(async () => { await this.collector.close(); this.processing = null; });
+  }
+  finish(run: ReviewRun, status: 'completed' | 'partial' | 'failed' | 'cancelled', message: string) {
+    this.reviews.updateCoverage(run, status === 'completed' ? 'complete' : 'partial');
+    this.reviews.updateRun({ ...run, status, pauseReason: null, message, finishedAt: new Date().toISOString() });
+  }
+  async process() {
+    while (true) {
+      let run = this.reviews.activeRun(); if (!run || run.status !== 'running') return;
+      if (run.day !== dayInShanghai(new Date())) { this.finish(run, 'partial', '采集已跨日，已取得记录保留'); return; }
+      if (run.nextPage > 500) { this.finish(run, 'partial', '已到达安全翻页上限，未标为全部完成'); return; }
+      this.reviews.updateRun({ ...run, message: `正在采集 ${run.asin} 第 ${run.nextPage} 页，已记录 ${run.reviewIds.length} 条` });
+      let result: ReviewPage | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { result = await this.visitGate.run(() => this.collector.capture(run!.asin, run!.nextPage, run!.silent, run!.market)); break; }
+        catch (error) {
+          if (this.reviews.activeRun()?.status !== 'running') return;
+          const message = error instanceof Error ? error.message.split('\n')[0] : String(error);
+          run = { ...run, errors: [...run.errors, message] }; this.reviews.updateRun(run);
+          if (!/timeout|timed out|ERR_(?:CONNECTION|NETWORK|INTERNET|PROXY|TIMED|NAME_NOT)|HTTP 5\d\d/i.test(message) || attempt === 2) { this.finish(run, run.reviewIds.length ? 'partial' : 'failed', message); return; }
+          this.reviews.updateRun({ ...run, message: `临时访问失败，准备第 ${attempt + 1}/2 次重试` });
+        }
+      }
+      run = this.reviews.activeRun(); if (!run || run.status !== 'running' || !result) return;
+      if (result.status !== 'ready') {
+        this.reviews.updateCoverage(run, 'partial');
+        this.reviews.updateRun({ ...run, status: 'paused', pauseReason: result.status, message: result.status === 'login' ? '评论页需要登录：打开独立评论浏览器，登录后点击继续' : '评论页要求验证码：打开评论浏览器处理后点击继续' }); return;
+      }
+      if (!result.listLoaded || !result.summary?.filtersVerified) { this.finish(run, 'partial', '评论列表或全部筛选未取得，保留已采集数据'); return; }
+      const seenIds = new Set(run.reviewIds);
+      const newIds = result.entries.filter(e => !seenIds.has(e.reviewId)).map(e => e.reviewId);
+      if (run.nextPage > 1 && result.entries.length && !newIds.length) { this.finish(run, 'partial', '下一页返回重复评论，停止翻页，未标为全部完成'); return; }
+      this.store.db.exec('BEGIN');
+      try {
+        if (run.nextPage === 1) this.reviews.saveSummary(result.summary, run.id, result.title);
+        let added = 0;
+        for (const entry of result.entries) if (!run.reviewIds.includes(entry.reviewId)) added += Number(this.reviews.saveEntry(entry, run.id));
+        run = { ...run, nextPage: run.nextPage + 1, reviewIds: [...new Set([...run.reviewIds, ...newIds])], newReviews: run.newReviews + added, message: `已记录 ${run.reviewIds.length + newIds.length} 条评论` };
+        this.reviews.updateRun(run); this.reviews.updateCoverage(run, 'collecting'); this.store.db.exec('COMMIT');
+      } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
+      if (!result.hasNext) {
+        const summary = this.reviews.snapshot(run.id);
+        const countMatches = summary?.writtenTotal != null && summary.writtenTotal === run.reviewIds.length && result.summary.writtenTotal === summary.writtenTotal && result.summary.ratingsTotal === summary.ratingsTotal;
+        const evidenceComplete = Boolean(summary?.image && summary.average != null && Object.values(summary.stars).every(v => v != null)) && this.reviews.evidenceComplete(run.id);
+        this.finish(run, countMatches && evidenceComplete ? 'completed' : 'partial', countMatches && evidenceComplete ? `已到达评论列表末页，共留存 ${run.reviewIds.length} 条；首次发现 ${run.newReviews} 条` : `已到达可访问末页，共留存 ${run.reviewIds.length} 条；页面总数、字段或截图有缺项，请核对`); return;
+      }
+      if (!result.entries.length) { this.finish(run, 'partial', '当前页为空但仍有下一页，停止并保留已有数据'); return; }
+    }
+  }
+  resume() {
+    if (this.processing || this.mainBusy()) throw new Error('其他采集任务尚未结束，请稍候');
+    const run = this.reviews.activeRun(); if (run?.status !== 'paused') throw new Error('没有已暂停的评论任务');
+    if (run.day !== dayInShanghai(new Date())) { this.reviews.recover(); throw new Error('旧任务已跨日，请重新采集今天的评论'); }
+    this.reviews.updateRun({ ...run, status: 'running', pauseReason: null, message: '继续评论采集' }); this.launch();
+  }
+  async openBrowser(asin: string) {
+    if (this.processing || this.reviews.activeRun()?.status === 'running' || this.mainBusy()) throw new Error('请等待正在运行的采集结束后打开评论浏览器');
+    const run = this.reviews.activeRun();
+    const target = this.reviews.targets().find(t => t.asin === (run?.asin || asin));
+    if (!target) throw new Error('评论关注商品不存在');
+    await this.visitGate.run(() => this.collector.openForLogin(run?.asin || asin, run?.nextPage || 1, run?.market || target.market));
+  }
+  async cancel() { const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
+  tick(now = new Date()) {
+    if (this.processing || this.mainBusy()) return;
+    if (this.reviews.activeRun()) { this.reviews.recover(); return; }
+    const settings = this.store.settings(); const day = dayInShanghai(now);
+    if (!settings.enabled || !scheduleDue(now, settings.time, null)) return;
+    const target = this.reviews.targets().find(t => t.active && !this.reviews.scheduledToday(t.asin, day));
+    if (target) this.start(target.asin, 'scheduled');
+  }
+  startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }
+  async stop() { if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }
+}

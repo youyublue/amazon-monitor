@@ -1,0 +1,146 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import seed from '../shared/seed.json' with { type: 'json' };
+import { Store } from './store.ts';
+import { Collector } from './collector.ts';
+import { Queue } from './queue.ts';
+import { dayInShanghai, parseAsins } from './domain.ts';
+import { exportWorkbook } from './export.ts';
+import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
+import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
+import { VisitGate } from './visit-gate.ts';
+import { ReviewStore } from './review-store.ts';
+import { ReviewCollector } from './review-collector.ts';
+import { ReviewQueue } from './review-queue.ts';
+import { ReviewImageWorker } from './review-images.ts';
+import { reviewApi } from './review-api.ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
+const port = Number(process.env.PORT || 4317);
+const access = accessConfig(process.env);
+const store = new Store(path.join(dataDir, 'monitor.sqlite')); store.seed(seed); const resumeAfterRestart = store.recover();
+const saveImage = (asin: string, screenshot: Uint8Array) => cacheProductImage(dataDir, asin, screenshot);
+const visitGate = new VisitGate(10000);
+const collector = new Collector(dataDir); const queue = new Queue(store, collector, saveImage, visitGate);
+const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover();
+const reviewQueue = new ReviewQueue(store, reviews, new ReviewCollector(dataDir), visitGate, () => Boolean(store.activeRun() || queue.processing));
+queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
+const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
+const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
+const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
+app.use((req, res, next) => {
+  if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
+  if (access.password && !basicAuthorized(req.headers.authorization, access.password)) {
+    res.setHeader('WWW-Authenticate', 'Basic realm="ASIN Diary", charset="UTF-8"');
+    res.status(401).send('请输入局域网访问密码'); return;
+  }
+  res.setHeader('Cache-Control', 'no-store'); next();
+});
+const range = (query: express.Request['query']) => {
+  const today = dayInShanghai(new Date());
+  const from = typeof query.from === 'string' ? query.from : today;
+  const to = typeof query.to === 'string' ? query.to : today;
+  for (const d of [from, to]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)) || new Date(d).toISOString().slice(0, 10) !== d) throw new Error('日期格式错误');
+  const diff = (Date.parse(to) - Date.parse(from)) / 86400000;
+  if (diff < 0 || diff > 92) throw new Error('请选择正序日期区间，每次最多查看 93 天');
+  const days = Array.from({ length: diff + 1 }, (_, i) => new Date(Date.parse(from) + i * 86400000).toISOString().slice(0, 10));
+  return { from, to, days, today };
+};
+app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
+app.get('/api/dashboard', (req, res) => {
+  const { from, to, days, today } = range(req.query);
+  const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
+  const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
+  const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1 });
+});
+app.get('/api/history/:asin', (req, res) => {
+  const { from } = range({ from: req.query.day, to: req.query.day });
+  res.json(store.observations(String(req.params.asin), from));
+});
+app.get('/api/evidence/:id/image', (req, res) => {
+  const id = Number(req.params.id); if (!Number.isSafeInteger(id)) throw new Error('记录编号不正确');
+  const row = store.db.prepare('SELECT * FROM observations WHERE id=?').get(id);
+  const image = row ? store.decodeObservation(row).evidence?.image : null;
+  if (!image || !/^\d{4}-\d{2}-\d{2}\/[A-Z0-9]{10}-\d+-[a-f0-9]{8}\.png$/.test(image)) { res.status(404).json({ error: '这次记录没有保存截图' }); return; }
+  res.sendFile(path.join(dataDir, 'screenshots', image));
+});
+app.post('/api/products', (req, res) => { const asins = parseAsins(req.body?.input); store.addProducts(asins); imageWorker.enqueue(asins); res.json({ added: asins.length }); });
+app.patch('/api/products/:asin', (req, res) => {
+  const patch: { active?: boolean; removed?: boolean } = {};
+  if (typeof req.body.active === 'boolean') patch.active = req.body.active;
+  if (req.body.removed === true) patch.removed = true;
+  if (!Object.keys(patch).length) throw new Error('请指定暂停、启用或移除');
+  store.updateProduct(String(req.params.asin), patch); res.json({ ok: true });
+});
+app.put('/api/settings', (req, res) => { if (store.activeRun() || reviews.activeRun()) throw new Error('请先结束当前采集任务，再修改采集设置'); res.json(store.setSettings(req.body)); });
+app.post('/api/runs', (req, res) => { const asins: unknown = req.body?.asins; if (asins !== undefined && (!Array.isArray(asins) || asins.some(a => typeof a !== 'string'))) throw new Error('ASIN 清单格式错误'); res.json(queue.start('manual', asins ? [...new Set(asins as string[])] : undefined)); });
+app.post('/api/runs/retry-failed', (req, res) => res.json(queue.retryFailed(req.body?.runId)));
+app.post('/api/runs/resume', async (_req, res) => {
+  const run = store.activeRun();
+  if (run?.pauseReason === 'verification') {
+    const asin = run.asins[run.nextIndex];
+    const market = store.products(true).find(product => product.asin === asin)?.market || 'US';
+    const browser = await collector.verificationStatus(asin, market);
+    if (!browser.open || !browser.visible || !browser.pages.some(page => page.state === 'product' && page.asin === asin)) {
+      throw new Error('采集浏览器尚未显示目标商品页，请先在服务 Mac 处理验证并点击“检查采集窗口”');
+    }
+  }
+  queue.resume(); res.json({ ok: true });
+});
+app.post('/api/runs/cancel', async (_req, res) => { await queue.cancel(); res.json({ ok: true }); });
+app.post('/api/browser/open', async (_req, res) => {
+  const run = store.activeRun();
+  if (reviews.activeRun() || reviewQueue.processing) throw new Error('请先结束评论采集任务');
+  if (run?.status === 'running') throw new Error('正在采集，请等待任务暂停或完成后打开采集浏览器');
+  const asin = run?.asins[run.nextIndex];
+  const market = store.products(true).find(p => p.asin === asin)?.market || 'US';
+  if (run?.status === 'paused' && asin) {
+    res.json({ ok: true, asin, market, ...await collector.openForVerification(asin, market) });
+    return;
+  }
+  await collector.open(market, true);
+  await collector.page?.bringToFront();
+  res.json({ ok: true });
+});
+app.get('/api/browser/status', async (_req, res) => {
+  const run = store.activeRun();
+  if (run?.status !== 'paused') throw new Error('当前没有等待验证的采集任务');
+  const asin = run.asins[run.nextIndex];
+  const market = store.products(true).find(p => p.asin === asin)?.market || 'US';
+  res.json({ runId: run.id, asin, market, ...await collector.verificationStatus(asin, market) });
+});
+app.get('/api/export', async (req, res) => {
+  const { from, to, days } = range(req.query);
+  const buffer = await exportWorkbook(store.products(req.query.archived === 'true'), days, store.daily(from, to));
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
+});
+reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir);
+app.use('/product-images', express.static(path.join(dataDir, 'product-images')));
+app.use('/review-product-images', express.static(path.join(dataDir, 'review-product-images')));
+app.use(express.static(path.join(root, 'public')));
+app.use(express.static(path.join(root, 'dist')));
+app.get('/', (_req, res) => existsSync(path.join(root, 'dist/index.html')) ? res.sendFile(path.join(root, 'dist/index.html')) : res.status(503).send('请先运行 npm run build'));
+app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { console.error(error.message); res.status(400).json({ error: error.message.includes('UNIQUE constraint') ? '该任务已经创建，请勿重复启动' : error.message }); });
+let listenersReady = 0;
+const onListening = () => {
+  if (++listenersReady < (access.password ? 2 : 1)) return;
+  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}（需输入账号密码）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
+  reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
+  if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
+  if (resumeReviews) { try { reviewQueue.resume(); } catch (e) { console.error('恢复评论任务失败', e); } }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
+};
+const server = app.listen(port, access.host, onListening);
+const localServer = access.password ? app.listen(port, '127.0.0.1', onListening) : null;
+const onServerError = (error: Error) => { console.error('启动失败：', error.message); store.close(); process.exit(1); };
+server.on('error', onServerError);
+localServer?.on('error', onServerError);
+let exiting = false;
+async function shutdown() { if (exiting) return; exiting = true; await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop()]); server.close(); localServer?.close(); store.close(); process.exit(0); }
+process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

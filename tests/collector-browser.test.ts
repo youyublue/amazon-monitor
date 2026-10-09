@@ -1,0 +1,185 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Collector } from '../server/collector.ts';
+import type { Settings } from '../shared/types.ts';
+
+test('German price visits use one visible browser while silent US visits stay hidden', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const openings: Array<{ market: string; visible: boolean }> = [];
+  collector.open = async (market, visible) => {
+    if (!market || visible === undefined) throw new Error('browser mode missing');
+    openings.push({ market, visible });
+    collector.context = {} as Collector['context'];
+    collector.page = { isClosed: () => false } as NonNullable<Collector['page']>;
+    collector.market = market;
+    collector.visible = visible;
+  };
+  collector.navigate = async () => { throw new Error('stop before network'); };
+  const settings: Settings = { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2,
+    enabled: true, silent: true, timezone: 'Asia/Shanghai' };
+
+  await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
+  await assert.rejects(() => collector.capture('B0F2TF7RJP', settings, 'DE'), /stop before network/);
+  await assert.rejects(() => collector.capture('B0H4PYWXWZ', settings, 'DE'), /stop before network/);
+  assert.deepEqual(openings, [{ market: 'US', visible: false }, { market: 'DE', visible: true }]);
+});
+
+test('verification browser navigates a blank visible tab to the paused product', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  let url = 'about:blank'; let body = ''; let opened = 0; let focused = 0; const visits: string[] = [];
+  collector.visible = true; collector.market = 'DE';
+  collector.page = {
+    url: () => url,
+    isClosed: () => false,
+    locator: () => ({ innerText: async () => body }),
+    goto: async (target: string) => { visits.push(target); url = target; body = 'Klicke auf die Schaltfläche unten, um mit dem Einkauf fortzufahren'; },
+    bringToFront: async () => { focused++; },
+  } as unknown as Collector['page'];
+  collector.open = async () => { opened++; };
+
+  const result = await collector.openForVerification(asin, 'DE');
+  assert.equal(opened, 1);
+  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}`]);
+  assert.equal(result.url, visits[0]);
+  assert.equal(focused, 1);
+});
+
+test('verification browser reports navigation errors instead of claiming a blank tab opened', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  collector.visible = true; collector.market = 'DE';
+  collector.page = {
+    url: () => 'about:blank',
+    isClosed: () => false,
+    locator: () => ({ innerText: async () => '' }),
+    goto: async () => { throw new Error('ERR_CONNECTION_RESET'); },
+    bringToFront: async () => {},
+  } as unknown as Collector['page'];
+  collector.open = async () => {};
+
+  await assert.rejects(() => collector.openForVerification('B0F2TF7RJP', 'DE'), /ERR_CONNECTION_RESET/);
+});
+
+test('resuming after verification keeps the visible browser for the next German product', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  let url = 'about:blank'; let body = '';
+  const openings: boolean[] = []; const visits: string[] = [];
+  collector.context = {} as Collector['context'];
+  collector.visible = true; collector.market = 'DE';
+  collector.page = {
+    url: () => url,
+    isClosed: () => false,
+    locator: () => ({ innerText: async () => body }),
+    goto: async (target: string) => { visits.push(target); url = target; body = 'Weiter shoppen'; },
+    bringToFront: async () => {},
+  } as unknown as Collector['page'];
+  collector.open = async (_market, visible) => { openings.push(Boolean(visible)); collector.visible = Boolean(visible); };
+  collector.navigate = async (target) => { visits.push(target); throw new Error('Unexpected navigation'); };
+  collector.finish = async observation => observation;
+  collector.readPage = async () => ({
+    url, selectedAsin: asin, title: 'E3 Saugroboter', image: null,
+    locationText: 'Liefern nach 10115 Berlin', priceText: '94,98 €',
+    ratingText: '4,2 von 5 Sternen', countText: '(311)',
+    couponTexts: [], dealTexts: ['Befristetes Angebot'], availabilityText: 'Auf Lager',
+    productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+    strikethroughPresent: true, referencePriceText: '129,00 €', referencePriceLabel: 'UVP',
+  });
+
+  await collector.openForVerification(asin, 'DE');
+  body = 'E3 Saugroboter ohne Wischfunktion';
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  assert.equal(result.status, 'complete');
+  assert.equal(result.priceCents, 9498);
+  assert.deepEqual(openings, [true]);
+  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}`]);
+
+  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
+  assert.deepEqual(openings, [true]);
+  assert.equal(visits.at(-1), 'https://www.amazon.de/dp/B0H4PYWXWZ');
+});
+
+test('verification resume selects the matching product tab instead of an older challenge tab', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  const challenge = {
+    url: () => `https://www.amazon.de/dp/${asin}`,
+    isClosed: () => false,
+    evaluate: async () => ({ url: `https://www.amazon.de/dp/${asin}`, selectedAsin: null, title: '', image: null,
+      locationText: '', priceText: '', ratingText: '', countText: '', couponTexts: [], dealTexts: [],
+      availabilityText: '', productLoaded: false, promotionRegionLoaded: false, blocked: true, signedIn: false }),
+  } as unknown as NonNullable<Collector['page']>;
+  const product = {
+    url: () => `https://www.amazon.de/dp/${asin}?th=1`,
+    isClosed: () => false,
+    evaluate: async () => ({ url: `https://www.amazon.de/dp/${asin}?th=1`, selectedAsin: asin,
+      title: 'E3 Saugroboter', image: null, locationText: 'Liefern nach 10115 Berlin', priceText: '94,98 €',
+      ratingText: '4,2 von 5 Sternen', countText: '(311)', couponTexts: [], dealTexts: ['Befristetes Angebot'],
+      availabilityText: 'Auf Lager', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false }),
+  } as unknown as NonNullable<Collector['page']>;
+  collector.context = { pages: () => [challenge, product] } as unknown as Collector['context'];
+  collector.page = challenge; collector.market = 'DE'; collector.visible = true; collector.verificationAsin = asin;
+  collector.navigate = async () => { throw new Error('Should not navigate to a challenge again'); };
+  collector.finish = async observation => observation;
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  assert.equal(result.status, 'complete');
+  assert.equal(result.priceCents, 9498);
+  assert.equal(collector.page, product);
+});
+
+test('verification resume waits for a challenge tab to turn into the requested product', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  let reads = 0;
+  const page = {
+    isClosed: () => false,
+    evaluate: async () => {
+      reads++;
+      return { url: `https://www.amazon.de/dp/${asin}`, selectedAsin: reads > 1 ? asin : null,
+        title: reads > 1 ? 'E3 Saugroboter' : '', image: null, locationText: reads > 1 ? 'Liefern nach 10115 Berlin' : '',
+        priceText: reads > 1 ? '94,98 €' : '', ratingText: '', countText: '', couponTexts: [], dealTexts: [],
+        availabilityText: '', productLoaded: reads > 1, promotionRegionLoaded: reads > 1,
+        blocked: reads === 1, signedIn: false };
+    },
+  } as unknown as NonNullable<Collector['page']>;
+  collector.context = { pages: () => [page] } as unknown as Collector['context'];
+  collector.page = page;
+  const raw = await collector.readVerificationPage(asin, 'DE');
+  assert.equal(raw?.productLoaded, true);
+  assert.equal(raw?.blocked, false);
+  assert.ok(reads > 1);
+});
+
+test('verification status identifies what the collector sees in each Amazon tab', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  const challenge = { isClosed: () => false, evaluate: async () => ({ url: `https://www.amazon.de/dp/${asin}`, selectedAsin: null, title: '', locationText: '', priceText: '', productLoaded: false, blocked: true }) } as unknown as NonNullable<Collector['page']>;
+  const product = { isClosed: () => false, evaluate: async () => ({ url: `https://www.amazon.de/dp/${asin}?th=1`, selectedAsin: asin, title: 'E3 Saugroboter', locationText: 'Liefern nach 10115 Berlin', priceText: '94,98 €', productLoaded: true, blocked: false }) } as unknown as NonNullable<Collector['page']>;
+  collector.context = { pages: () => [challenge, product] } as unknown as Collector['context'];
+  collector.page = challenge; collector.visible = true;
+  const result = await collector.verificationStatus(asin, 'DE');
+  assert.equal(result.open, true);
+  assert.equal(result.visible, true);
+  assert.deepEqual(result.pages.map(page => page.state), ['verification', 'product']);
+  assert.equal(result.pages[0].selected, true);
+  assert.equal(result.pages[1].price, '94,98 €');
+});
+
+test('verification resume keeps an open product tab when the original challenge tab was closed', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0F2TF7RJP';
+  const closedChallenge = { isClosed: () => true } as unknown as NonNullable<Collector['page']>;
+  const product = { isClosed: () => false, evaluate: async () => ({
+    url: `https://www.amazon.de/dp/${asin}`, selectedAsin: asin, title: 'E3 Saugroboter', image: null,
+    locationText: 'Liefern nach 10115 Berlin', priceText: '94,98 €', ratingText: '4,2 von 5 Sternen',
+    countText: '(311)', couponTexts: [], dealTexts: [], availabilityText: 'Auf Lager',
+    productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+  }) } as unknown as NonNullable<Collector['page']>;
+  collector.context = { pages: () => [product] } as unknown as Collector['context'];
+  collector.page = closedChallenge; collector.visible = true; collector.market = 'DE'; collector.verificationAsin = asin;
+  collector.open = async () => { throw new Error('Visible context must not be relaunched'); };
+  collector.finish = async observation => observation;
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  assert.equal(result.status, 'complete');
+  assert.equal(collector.page, product);
+});

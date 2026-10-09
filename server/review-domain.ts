@@ -1,0 +1,47 @@
+import type { ReviewEntry, ReviewFilters, ReviewSummary } from '../shared/reviews.ts';
+import type { Market } from '../shared/types.ts';
+
+export const reviewHost = (market: Market) => market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
+export const reviewUrl = (asin: string, page = 1, market: Market = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=all_formats&pageNumber=${page}`;
+export function exactReviewCount(raw: string, type: 'ratings' | 'reviews'): number | null {
+  const match = raw.trim().match(type === 'ratings'
+    ? /^([\d.,]+)\s+(?:(?:global|globale|weltweite)\s+)?(?:ratings?|Bewertung(?:en)?|Sternebewertung(?:en)?)\b/i
+    : /^([\d.,]+)\s+(?:(?:customer|Kunden)\s*)?(?:reviews?|Rezensionen?)\b/i);
+  if (!match || !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)$/.test(match[1])) return null;
+  const value = Number(match[1].replace(/[,.]/g, ''));
+  return Number.isSafeInteger(value) ? value : null;
+}
+export function reviewStars(raw: string): number | null {
+  const match = raw.match(/([1-5](?:[.,]\d+)?)\s*(?:out of\s*5|von\s*5\s*Sternen?)\b/i);
+  const value = match ? Number(match[1].replace(',', '.')) : NaN;
+  return Number.isFinite(value) && value >= 1 && value <= 5 ? value : null;
+}
+export function allReviewFilters(filters: ReviewFilters) {
+  return filters.sort === 'recent' && filters.reviewer === 'all_reviews' && filters.star === 'all_stars' && filters.media === 'all_contents' && (!filters.format || filters.format === 'all_formats');
+}
+export function ratingOnlyEstimate(summary: Pick<ReviewSummary, 'ratingsTotal' | 'writtenTotal' | 'filtersVerified'>) {
+  const { ratingsTotal, writtenTotal, filtersVerified } = summary;
+  return filtersVerified && ratingsTotal != null && writtenTotal != null && ratingsTotal >= writtenTotal ? ratingsTotal - writtenTotal : null;
+}
+export function reviewKind(badges: string, body: string, title: string): ReviewEntry['kind'] {
+  if (/Amazon Vine Customer Review of Free Product|(?:Amazon\s+)?Vine Kundenrezension eines kostenlosen Produkts/i.test(badges)) return 'VINE';
+  if (/\bVerified Purchase\b|Verifizierter Kauf/i.test(badges)) return 'VP';
+  return body.trim() || title.trim() ? 'DIRECT' : 'UNKNOWN';
+}
+export function reviewDate(raw: string): string | null {
+  const match = raw.match(/\bon\s+([A-Z][a-z]+\s+\d{1,2},\s+\d{4})\b/);
+  if (match) {
+    const value = new Date(`${match[1]} 12:00:00 UTC`);
+    return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
+  }
+  const german = raw.match(/(?:Rezension aus\s+.+?\s+vom|Bewertet in\s+.+?\s+am)\s+(\d{1,2})\.\s*([\p{L}]+)\s+(\d{4})/iu)
+    || raw.match(/(?:Rezension aus\s+.+?\s+vom|Bewertet in\s+.+?\s+am)\s+(\d{1,2})\s+([\p{L}]+)\s+(\d{4})/iu);
+  if (!german) return null;
+  const months: Record<string, number> = { januar: 1, februar: 2, märz: 3, maerz: 3, april: 4, mai: 5, juni: 6, juli: 7, august: 8, september: 9, oktober: 10, november: 11, dezember: 12 };
+  const month = months[german[2].toLowerCase()];
+  const year = Number(german[3]); const day = Number(german[1]);
+  if (!month) return null;
+  const value = new Date(Date.UTC(year, month - 1, day));
+  return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day ? value.toISOString().slice(0, 10) : null;
+}
+export function safeReviewImage(file: string) { return /^\d{4}-\d{2}-\d{2}\/[A-Z0-9]{10}-[a-f0-9-]{36}\.png$/.test(file); }

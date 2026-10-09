@@ -1,0 +1,189 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Store } from '../server/store.ts';
+import { failedObservation } from '../server/domain.ts';
+import { displayPrice } from '../shared/pricing.ts';
+
+test('daily history prefers a complete capture and retains later failures across restart', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-store-'));
+  let store = new Store(path.join(dir, 'test.sqlite'));
+  try {
+    store.addProducts(['B0GDXV2KJ4']);
+    const first = { ...failedObservation('B0GDXV2KJ4', '10001', '', 'complete', '2026-09-18T01:00:00Z'), priceCents: 9900, error: null };
+    store.saveObservation(first);
+    store.saveObservation({ ...first, status: 'partial', capturedAt: '2026-09-18T02:00:00Z', priceCents: 10000 });
+    store.saveObservation(failedObservation('B0GDXV2KJ4', '10001', 'timeout', 'failed', '2026-09-18T03:00:00Z'));
+    store.close();
+    store = new Store(path.join(dir, 'test.sqlite'));
+    const [cell] = store.daily('2026-09-18', '2026-09-18');
+    assert.equal(cell.selected?.priceCents, 9900);
+    assert.equal(cell.latest.status, 'failed');
+    assert.equal(cell.attempts, 3);
+    store.updateProduct('B0GDXV2KJ4', { removed: true });
+    assert.equal(store.products().length, 0);
+    assert.equal(store.observations('B0GDXV2KJ4', '2026-09-18').length, 3);
+    store.addProducts(['B0GDXV2KJ4']);
+    assert.equal(store.products().length, 1);
+    assert.equal(store.observations('B0GDXV2KJ4', '2026-09-18').length, 3);
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});
+test('each daily cell follows its latest clear stock signal, including a later partial capture', () => {
+  const store = new Store(':memory:'); const asin = 'B0G5YDVR99';
+  try {
+    store.addProducts([asin]);
+    const priced = { ...failedObservation(asin, '10001', '', 'complete', '2026-10-01T01:00:00Z'), priceCents: 17999, activity: 'none' as const, error: null };
+    store.saveObservation(priced);
+    store.saveObservation({ ...failedObservation(asin, '10001', '', 'partial', '2026-10-01T02:00:00Z'), availability: "Currently unavailable. We don't know when or if this item will be back in stock.", error: null });
+    store.saveObservation(failedObservation(asin, '10001', 'network error', 'failed', '2026-10-01T03:00:00Z'));
+    assert.equal(store.daily('2026-10-01', '2026-10-01')[0].selected?.status, 'complete');
+    assert.equal(store.daily('2026-10-01', '2026-10-01')[0].availability?.outOfStock, true);
+    assert.equal(store.daily('2026-10-01', '2026-10-01')[0].availability?.capturedAt, '2026-10-01T02:00:00Z');
+    store.saveObservation({ ...priced, capturedAt: '2026-10-01T04:00:00Z', availability: '' });
+    assert.equal(store.daily('2026-10-01', '2026-10-01')[0].availability?.outOfStock, false);
+    store.saveObservation({ ...failedObservation(asin, '10001', '', 'partial', '2026-10-02T01:00:00Z'), availability: 'Currently unavailable.', error: null });
+    assert.equal(store.daily('2026-10-01', '2026-10-01')[0].availability?.outOfStock, false);
+    assert.equal(store.daily('2026-10-02', '2026-10-02')[0].availability?.outOfStock, true);
+  } finally { store.close(); }
+});
+test('daily activity retains an earlier LD after a later ordinary price, but excludes corrected evidence', () => {
+  const store = new Store(':memory:'); const asin = 'B0GDXV2KJ4';
+  try {
+    store.addProducts([asin]);
+    const lightning = store.saveObservation({ ...failedObservation(asin, '10001', '', 'complete', '2026-09-18T01:00:00Z'), priceCents: 10821, currency: 'USD', activity: 'active', promotionTypes: ['LD'], dealText: 'Lightning Deal', error: null });
+    const ordinary = store.saveObservation({ ...failedObservation(asin, '10001', '', 'complete', '2026-09-18T03:00:00Z'), priceCents: 12999, currency: 'USD', activity: 'none', error: null });
+    store.saveObservation(failedObservation(asin, '10001', 'timeout', 'failed', '2026-09-18T04:00:00Z'));
+    store.saveObservation({ ...failedObservation(asin, '10001', 'variant mismatch', 'mismatch', '2026-09-18T04:01:00Z'), activity: 'active', promotionTypes: ['BD'] });
+    const [cell] = store.daily('2026-09-18', '2026-09-18');
+    assert.equal(cell.selected?.id, ordinary.id);
+    assert.equal(cell.lowestPrice?.id, lightning.id);
+    assert.equal(cell.latest.status, 'mismatch');
+    assert.deepEqual(cell.observedPromotions, [{ type: 'LD', observedAt: lightning.capturedAt, priceCents: 10821, currency: 'USD' }]);
+    store.saveObservation({ ...lightning, correctionOf: lightning.id, capturedAt: '2026-09-18T05:00:00Z', activity: 'none', promotionTypes: [], dealText: '', priceCents: 12999 });
+    assert.deepEqual(store.daily('2026-09-18', '2026-09-18')[0].observedPromotions, []);
+    assert.equal(store.daily('2026-09-18', '2026-09-18')[0].lowestPrice?.priceCents, 12999);
+  } finally { store.close(); }
+});
+test('daily minimum uses valid coupon and checkout evidence across captures, while ratings stay recent', () => {
+  const store = new Store(':memory:'); const asin = 'B0HB8ZSCD2';
+  try {
+    store.addProducts([asin]);
+    const base = { ...failedObservation(asin, '90003', '', 'complete', '2026-10-05T01:00:00Z'), priceCents: 14999, currency: 'USD' as const, rating: 4.0, activity: 'active' as const, error: null };
+    const oldOffer = store.saveObservation({ ...base, couponText: 'Coupon: Apply $60 coupon Terms Save 41% at checkout Terms', checkoutText: 'Save 41% at checkout Terms' });
+    const latest = store.saveObservation({ ...base, capturedAt: '2026-10-05T03:00:00Z', rating: 4.1, couponText: '', checkoutText: '', activity: 'none' });
+    store.saveObservation({ ...failedObservation(asin, '90003', 'variant mismatch', 'mismatch', '2026-10-05T04:00:00Z'), priceCents: 100 });
+    const [cell] = store.daily('2026-10-05', '2026-10-05');
+    assert.equal(cell.selected?.id, latest.id);
+    assert.equal(cell.selected?.rating, 4.1);
+    assert.equal(cell.lowestPrice?.id, oldOffer.id);
+    assert.equal(displayPrice(cell.lowestPrice!).cents, 8849);
+  } finally { store.close(); }
+});
+test('product capacity is checked atomically and duplicates do not consume slots', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(Array.from({ length: 50 }, (_, i) => `B${String(i).padStart(9, '0')}`));
+    store.addProducts(['B000000000']);
+    assert.equal(store.products().length, 50);
+    assert.throws(() => store.addProducts(['B999999998', 'B999999999']));
+    assert.equal(store.products().length, 50);
+  } finally { store.close(); }
+});
+test('only one active run is allowed and a scheduled slot is claimed once', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0GDXV2KJ4']);
+    const run = store.createRun('scheduled', ['B0GDXV2KJ4'], '2026-09-18');
+    assert.throws(() => store.createRun('manual', ['B0GDXV2KJ4'], '2026-09-18'));
+    store.updateRun({ ...run, status: 'completed', finishedAt: new Date().toISOString() });
+    assert.throws(() => store.createRun('scheduled', ['B0GDXV2KJ4'], '2026-09-18'));
+    const next = store.createRun('scheduled', ['B0GDXV2KJ4'], '2026-09-18', '2026-09-18T11:00');
+    assert.equal(next.status, 'running');
+    assert.equal(store.hasScheduledSlot('2026-09-18T11:00'), true);
+    assert.equal(store.lastScheduledDay(), '2026-09-18');
+  } finally { store.close(); }
+});
+test('restart resumes an interrupted current-day run but leaves verification pauses for the user', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0GDXV2KJ4']);
+    const run = store.createRun('manual', ['B0GDXV2KJ4']);
+    assert.equal(store.recover(), true);
+    assert.equal(store.activeRun()?.status, 'paused');
+    assert.equal(store.recover(), true);
+    store.updateRun({ ...run, status: 'paused', pauseReason: 'verification' });
+    assert.equal(store.recover(), false);
+    store.updateRun({ ...run, status: 'running', day: '2026-09-18' });
+    assert.equal(store.recover(), false);
+    assert.equal(store.lastRun()?.status, 'cancelled');
+  } finally { store.close(); }
+});
+test('legacy German seed migration enables four products once and preserves later pause', () => {
+  const store = new Store(':memory:');
+  try {
+    const asins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
+    store.seed(asins.map(asin => ({ asin, active: false, note: '德国站，暂不采集' })));
+    assert.ok(store.products().every(p => p.market === 'DE' && p.active));
+    assert.equal(store.settings().deZip, '10115');
+    store.updateProduct(asins[0], { active: false });
+    store.seed([]);
+    assert.equal(store.products().find(p => p.asin === asins[0])?.active, false);
+  } finally { store.close(); }
+});
+test('existing SQLite database gains market without losing added products or history', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-legacy-')); const file = path.join(dir, 'old.sqlite');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE products (asin TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, removed INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, note TEXT NOT NULL DEFAULT ''); INSERT INTO meta VALUES ('seeded','true'); INSERT INTO products VALUES ('B0H4PYWXWZ','',NULL,0,0,'2026-09-18','德国站，暂不采集'); INSERT INTO products VALUES ('B0GDXV2KJ4','User product',NULL,1,0,'2026-09-18','');");
+  old.close();
+  const store = new Store(file);
+  try {
+    store.seed([]);
+    assert.equal(store.products().find(p => p.asin === 'B0H4PYWXWZ')?.market, 'DE');
+    assert.equal(store.products().find(p => p.asin === 'B0H4PYWXWZ')?.active, true);
+    assert.equal(store.products().find(p => p.asin === 'B0GDXV2KJ4')?.title, 'User product');
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});
+test('legacy daily scheduled runs migrate to distinct slots without losing the old claim', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-schedule-')); const file = path.join(dir, 'old.sqlite');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL); CREATE UNIQUE INDEX one_scheduled_day ON runs(day) WHERE kind='scheduled';");
+  old.prepare("INSERT INTO runs(kind,day,status,payload) VALUES('scheduled','2026-09-18','completed',?)").run(JSON.stringify({ startedAt: '2026-09-18T01:02:00Z', settings: { time: '09:00' } }));
+  old.close();
+  const store = new Store(file);
+  try {
+    store.addProducts(['B0GDXV2KJ4']);
+    assert.equal(store.hasScheduledSlot('2026-09-18T09:00'), true);
+    assert.throws(() => store.createRun('scheduled', ['B0GDXV2KJ4'], '2026-09-18', '2026-09-18T09:00'));
+    assert.equal(store.createRun('scheduled', ['B0GDXV2KJ4'], '2026-09-18', '2026-09-18T11:00').status, 'running');
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});
+test('older saved settings default to silent capture and the user can turn it off', () => {
+  const store = new Store(':memory:');
+  try {
+    store.db.prepare("INSERT INTO meta(key,value) VALUES('settings',?)").run(JSON.stringify({ zip: '90003', deZip: '10115', time: '07:00', enabled: true, timezone: 'Asia/Shanghai' }));
+    assert.equal(store.settings().silent, true);
+    assert.equal(store.settings().priceIntervalHours, 2);
+    assert.equal(store.settings().zip, '90003');
+    store.setSettings({ ...store.settings(), silent: false });
+    assert.equal(store.settings().silent, false);
+    assert.throws(() => store.setSettings({ ...store.settings(), silent: 'no' }));
+    assert.throws(() => store.setSettings({ ...store.settings(), priceIntervalHours: 3 }));
+  } finally { store.close(); }
+});
+
+test('failed ASIN selection survives restart and uses the last attempt within its run', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-retry-')); let store = new Store(path.join(dir, 'test.sqlite'));
+  try {
+    const [recovered, failed] = ['B0GDXV2KJ4', 'B0GGRSMXKN']; store.addProducts([recovered, failed]);
+    const run = store.createRun('manual', [recovered, failed]);
+    store.saveObservation(failedObservation(recovered, '10001', 'timeout'), run.id);
+    store.saveObservation({ ...failedObservation(recovered, '10001', '', 'complete'), error: null }, run.id);
+    store.saveObservation(failedObservation(failed, '10001', 'timeout'), run.id);
+    store.updateRun({ ...run, status: 'completed', nextIndex: 2, successes: 1, failures: 1 });
+    store.close(); store = new Store(path.join(dir, 'test.sqlite'));
+    assert.deepEqual(store.failedAsins(run.id), [failed]); assert.equal(store.run(run.id)?.status, 'completed');
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});

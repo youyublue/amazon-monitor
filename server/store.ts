@@ -1,0 +1,163 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import type { Product, Observation, DailyCell, Run, Settings } from '../shared/types.ts';
+import { dayInShanghai, validateSettings } from './domain.ts';
+import { observedPromotionTypes } from '../shared/promotions.ts';
+import { availabilitySignal } from '../shared/availability.ts';
+import { displayPrice } from '../shared/pricing.ts';
+
+export const defaults: Settings = { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
+const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
+export class Store {
+  db: DatabaseSync;
+  constructor(file: string) {
+    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+    this.db = new DatabaseSync(file);
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS products (asin TEXT PRIMARY KEY, market TEXT NOT NULL DEFAULT 'US', title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, removed INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL, slot TEXT, status TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs ((1)) WHERE status IN ('running','paused');
+      CREATE TABLE IF NOT EXISTS observations (id INTEGER PRIMARY KEY, asin TEXT NOT NULL REFERENCES products(asin), day TEXT NOT NULL, capturedAt TEXT NOT NULL, status TEXT NOT NULL, runId INTEGER, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS observations_day ON observations(day,asin,capturedAt);`);
+    if (!this.db.prepare('PRAGMA table_info(products)').all().some(row => row.name === 'market')) this.db.exec("ALTER TABLE products ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
+    if (!this.db.prepare('PRAGMA table_info(runs)').all().some(row => row.name === 'slot')) this.db.exec('ALTER TABLE runs ADD COLUMN slot TEXT');
+    this.db.exec('BEGIN');
+    try {
+      for (const row of this.db.prepare("SELECT id,day,payload FROM runs WHERE kind='scheduled' AND slot IS NULL").all()) {
+        const prior = JSON.parse(String(row.payload)) as Run;
+        this.db.prepare('UPDATE runs SET slot=? WHERE id=?').run(`${row.day}T${prior.settings?.time || defaults.time}`, row.id as number);
+      }
+      this.db.exec("DROP INDEX IF EXISTS one_scheduled_day; CREATE UNIQUE INDEX IF NOT EXISTS one_scheduled_slot ON runs(slot) WHERE kind='scheduled'");
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  close() { this.db.close(); }
+  settings(): Settings { const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get(); return row ? { ...defaults, ...JSON.parse(String(row.value)) } : { ...defaults }; }
+  setSettings(value: unknown) { const settings = validateSettings(value); this.db.prepare("INSERT INTO meta VALUES ('settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(settings)); return settings; }
+  seed(products: { asin: string; image?: string | null; active?: boolean; note?: string; market?: string }[]) {
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key='seeded'").get()) { this.migrateGermanProducts(); return; }
+    this.db.exec('BEGIN');
+    try {
+      this.addProducts(products.map(p => p.asin));
+      for (const p of products) {
+        if (p.image) this.db.prepare('UPDATE products SET image=? WHERE asin=?').run(p.image, p.asin);
+        if (p.market) {
+          if (!['US', 'DE'].includes(p.market)) throw new Error('种子商品站点错误');
+          this.db.prepare('UPDATE products SET market=? WHERE asin=?').run(p.market, p.asin);
+        }
+      }
+      for (const p of products) {
+        if (p.active === false) this.db.prepare('UPDATE products SET active=0 WHERE asin=?').run(p.asin);
+        if (p.note) this.db.prepare('UPDATE products SET note=? WHERE asin=?').run(p.note, p.asin);
+      }
+      this.db.prepare("INSERT INTO meta VALUES ('seeded','true')").run();
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.migrateGermanProducts();
+  }
+  migrateGermanProducts() {
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key='german-market-v1'").get()) return;
+    this.db.exec('BEGIN');
+    try {
+      const update = this.db.prepare("UPDATE products SET market='DE', active=CASE WHEN removed=0 AND note='德国站，暂不采集' THEN 1 ELSE active END, note=CASE WHEN note='德国站，暂不采集' THEN '德国站 · 邮编 10115' ELSE note END WHERE asin=?");
+      for (const asin of germanAsins) update.run(asin);
+      this.db.prepare("INSERT INTO meta VALUES ('german-market-v1','true')").run();
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  products(includeRemoved = false): Product[] {
+    return this.db.prepare(`SELECT * FROM products ${includeRemoved ? '' : 'WHERE removed=0'} ORDER BY createdAt, rowid`).all().map(r => ({ ...r, active: Boolean(r.active), removed: Boolean(r.removed) })) as unknown as Product[];
+  }
+  addProducts(asins: string[]) {
+    const existing = new Set(this.products().map(p => p.asin));
+    const unique = [...new Set(asins)];
+    if (unique.some(a => !/^[A-Z0-9]{10}$/.test(a))) throw new Error('ASIN 格式错误');
+    if (existing.size + unique.filter(a => !existing.has(a)).length > 50) throw new Error('最多关注 50 个 ASIN，请先移除不再关注的商品');
+    const stmt = this.db.prepare('INSERT INTO products(asin,createdAt) VALUES (?,?) ON CONFLICT(asin) DO UPDATE SET removed=0, active=1');
+    for (const asin of unique) stmt.run(asin, new Date().toISOString());
+  }
+  updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null }) {
+    if (!this.db.prepare('SELECT 1 FROM products WHERE asin=?').get(asin)) throw new Error('商品不存在');
+    for (const key of ['active', 'removed', 'title', 'image'] as const) {
+      if (patch[key] !== undefined) this.db.prepare(`UPDATE products SET ${key}=? WHERE asin=?`).run(typeof patch[key] === 'boolean' ? Number(patch[key]) : patch[key] as string | null, asin);
+    }
+    if (patch.removed) this.db.prepare('UPDATE products SET active=0 WHERE asin=?').run(asin);
+  }
+  saveObservation(o: Observation, runId?: number) {
+    const result = this.db.prepare('INSERT INTO observations(asin,day,capturedAt,status,runId,payload) VALUES(?,?,?,?,?,?)').run(o.asin, o.day, o.capturedAt, o.status, runId ?? null, JSON.stringify(o));
+    return { ...o, id: Number(result.lastInsertRowid), runId };
+  }
+  decodeObservation(row: Record<string, unknown>): Observation { return { market: 'US', ...JSON.parse(String(row.payload)), id: Number(row.id), runId: row.runId ? Number(row.runId) : undefined }; }
+  observations(asin: string, day: string) { return this.db.prepare('SELECT * FROM observations WHERE asin=? AND day=? ORDER BY capturedAt DESC,id DESC').all(asin, day).map(r => this.decodeObservation(r)); }
+  daily(from: string, to: string): DailyCell[] {
+    const groups = new Map<string, Observation[]>();
+    for (const row of this.db.prepare('SELECT * FROM observations WHERE day BETWEEN ? AND ? ORDER BY capturedAt DESC,id DESC').all(from, to)) {
+      const o = this.decodeObservation(row); const key = `${o.asin}:${o.day}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(o);
+    }
+    return [...groups.values()].map(items => {
+      const superseded = new Set(items.map(o => o.correctionOf).filter((id): id is number => id != null));
+      const current = items.filter(o => o.id == null || !superseded.has(o.id));
+      const observedPromotions: NonNullable<DailyCell['observedPromotions']> = [];
+      const seen = new Set<string>();
+      for (const o of current) {
+        if (!['complete', 'partial'].includes(o.status)) continue;
+        for (const type of observedPromotionTypes(o)) {
+          if (seen.has(type)) continue;
+          seen.add(type);
+          observedPromotions.push({ type, observedAt: o.capturedAt, priceCents: o.priceCents, currency: o.currency });
+        }
+      }
+      const availabilityObservation = current.find(o => availabilitySignal(o) !== null);
+      const availability = availabilityObservation ? { outOfStock: availabilitySignal(availabilityObservation) === true, capturedAt: availabilityObservation.capturedAt, rawText: availabilityObservation.availability } : null;
+      const valid = current.filter(o => ['complete', 'partial'].includes(o.status));
+      const lowestPrice = valid.reduce<Observation | null>((best, o) => {
+        const price = displayPrice(o).cents;
+        if (price === null) return best;
+        const bestPrice = best ? displayPrice(best).cents : null;
+        return bestPrice === null || price < bestPrice ? o : best;
+      }, null);
+      return { asin: items[0].asin, day: items[0].day, selected: valid.find(o => o.status === 'complete') || valid[0] || null, lowestPrice, latest: items[0], attempts: items.length, observedPromotions, availability };
+    });
+  }
+  createRun(kind: Run['kind'], asins: string[], day = dayInShanghai(new Date()), scheduledSlot?: string): Run {
+    if (this.activeRun()) throw new Error('已有采集任务，请等待完成或先取消');
+    if (!asins.length) throw new Error('没有可采集的关注商品');
+    const run: Run = { id: 0, kind, day, asins, status: 'running', pauseReason: null, startedAt: new Date().toISOString(), finishedAt: null, nextIndex: 0, successes: 0, partials: 0, failures: 0, message: '等待采集', settings: this.settings(), deferredAsins: [], verificationMarkets: [] };
+    const slot = kind === 'scheduled' ? scheduledSlot || `${day}T${run.settings.time}` : null;
+    const result = this.db.prepare('INSERT INTO runs(kind,day,slot,status,payload) VALUES(?,?,?,?,?)').run(kind, day, slot, run.status, JSON.stringify(run));
+    run.id = Number(result.lastInsertRowid); return run;
+  }
+  updateRun(run: Run) { this.db.prepare('UPDATE runs SET status=?,payload=? WHERE id=?').run(run.status, JSON.stringify(run), run.id); }
+  decodeRun(row: Record<string, unknown> | undefined): Run | null { return row ? { ...JSON.parse(String(row.payload)), id: Number(row.id) } : null; }
+  activeRun() { return this.decodeRun(this.db.prepare("SELECT * FROM runs WHERE status IN ('running','paused') LIMIT 1").get()); }
+  run(id: number) { return this.decodeRun(this.db.prepare('SELECT * FROM runs WHERE id=?').get(id)); }
+  failedAsins(runId: number): string[] {
+    const run = this.run(runId); if (!run) return [];
+    const enabled = new Set(this.products().filter(p => p.active).map(p => p.asin));
+    const processed = new Set(run.asins.slice(0, run.nextIndex));
+    const latest = new Map<string, string>();
+    for (const row of this.db.prepare('SELECT asin,status FROM observations WHERE runId=? ORDER BY id DESC').all(runId)) {
+      const asin = String(row.asin);
+      if (!latest.has(asin)) latest.set(asin, String(row.status));
+    }
+    return run.asins.filter(asin => processed.has(asin) && enabled.has(asin) && ['failed', 'mismatch', 'blocked'].includes(latest.get(asin) || ''));
+  }
+  lastRun() { return this.decodeRun(this.db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 1').get()); }
+  lastScheduledDay(): string | null { const row = this.db.prepare("SELECT day FROM runs WHERE kind='scheduled' ORDER BY day DESC LIMIT 1").get(); return row ? String(row.day) : null; }
+  hasScheduledSlot(slot: string) { return Boolean(this.db.prepare("SELECT 1 FROM runs WHERE kind='scheduled' AND slot=?").get(slot)); }
+  recover() {
+    const run = this.activeRun();
+    if (!run) return false;
+    if (run.day !== dayInShanghai(new Date())) {
+      this.updateRun({ ...run, status: 'cancelled', finishedAt: new Date().toISOString(), message: '跨日未完成任务已结束；已取得的历史保留' });
+      return false;
+    }
+    if (run.status === 'paused') return run.pauseReason === 'interrupted';
+    this.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序上次退出时任务未完成，正在从未完成的商品恢复' });
+    return true;
+  }
+}

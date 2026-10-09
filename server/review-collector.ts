@@ -1,0 +1,127 @@
+import { chromium } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import type { ReviewEntry, ReviewFilters, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
+import type { Market } from '../shared/types.ts';
+import { allReviewFilters, exactReviewCount, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewStars, reviewUrl } from './review-domain.ts';
+import { dayInShanghai } from './domain.ts';
+
+interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
+interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; stars: Record<string, number | null>; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
+
+// Only semantic fields are returned. Page URLs, HTML, account navigation and voting
+// attributes can contain login/CSRF tokens and are deliberately never retained.
+export function readReviewPage(): RawReviewPage {
+  const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const find = (selector: string, root: ParentNode = document) => [...root.querySelectorAll(selector)].find(visible) as HTMLElement | undefined;
+  const text = (selector: string, root: ParentNode = document) => find(selector, root)?.innerText.trim() || '';
+  const select = (id: string) => (document.getElementById(id) as HTMLSelectElement | null)?.value || '';
+  const firstText = document.body.innerText.slice(0, 1500);
+  const captcha = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch/i.test(firstText);
+  const login = Boolean(find('#ap_email, #ap_password, #ap_email_login')) || /\/ap\/(?:signin|sign-in)/.test(location.pathname);
+  const histogram = find('#histogramTable');
+  const stars: Record<string, number | null> = { '5': null, '4': null, '3': null, '2': null, '1': null };
+  for (const row of histogram?.querySelectorAll('[aria-label]') || []) {
+    const match = row.getAttribute('aria-label')?.match(/([1-5])\s*(?:stars?|Sterne?)\b[^%]{0,120}?(\d+(?:[.,]\d+)?)\s*%/i);
+    if (match && Number(match[2].replace(',', '.')) <= 100) stars[match[1]] = Number(match[2].replace(',', '.'));
+  }
+  const info = document.getElementById('cm_cr-product_info');
+  const productLink = info?.querySelector<HTMLAnchorElement>('a[href*="/dp/"]');
+  const entries = [...document.querySelectorAll('[data-hook="review"]')].filter(visible).map(card => {
+    const titleNode = find('[data-hook="review-title"]', card)?.cloneNode(true) as HTMLElement | undefined;
+    titleNode?.querySelectorAll('i, .a-icon-alt, .a-letter-space').forEach(e => e.remove());
+    const bodyNode = find('[data-hook="review-body"]', card)?.cloneNode(true) as HTMLElement | undefined;
+    bodyNode?.querySelectorAll('.video-block, .review-video-container, video, script, style').forEach(e => e.remove());
+    bodyNode?.querySelectorAll('br').forEach(e => e.replaceWith(document.createTextNode('\n')));
+    const body = bodyNode?.textContent?.split('\n').map(line => line.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim() || '';
+    const badges = [...card.querySelectorAll('.review-format-strip, [data-hook="avp-badge"], [data-hook="vine-review-badge"]')].filter(visible).map(e => (e as HTMLElement).innerText.trim()).join(' · ');
+    return { reviewId: card.id, author: text('.a-profile-name', card), title: titleNode?.textContent?.trim() || '', body,
+      ratingRaw: text('[data-hook="review-star-rating"] .a-icon-alt, [data-hook="cmps-review-star-rating"] .a-icon-alt', card) || card.querySelector('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"]')?.textContent?.trim() || '',
+      dateRaw: text('[data-hook="review-date"]', card), variant: text('[data-hook="format-strip"]', card), badges,
+      hasMedia: Boolean(card.querySelector('.review-image-tile, .review-image-tile-section, [data-hook="review-image-tile"], video, .review-video-container, .video-block')) };
+  });
+  return { status: captcha ? 'captcha' : login ? 'login' : 'ready', title: productLink?.innerText.trim() || '', productAsin: productLink?.getAttribute('href')?.match(/\/dp\/([A-Z0-9]{10})/)?.[1] || null,
+    averageRaw: text('[data-hook="rating-out-of-text"], [data-hook="cr-average-stars-rating-text"]', info || document) || info?.innerText.match(/[\d.,]+\s+(?:out of\s+5|von\s+5\s+Sternen?)/i)?.[0] || '',
+    ratingsRaw: text('[data-hook="total-review-count"]'), writtenRaw: text('[data-hook="cr-filter-info-review-rating-count"]'), stars,
+    filters: { sort: select('sort-order-dropdown'), reviewer: select('reviewer-type-dropdown'), star: select('star-count-dropdown'), media: select('media-type-dropdown'), format: select('format-type-dropdown') || null },
+    entries, hasNext: Boolean(find('.a-pagination .a-last a, li.a-last a')), listLoaded: Boolean(find('#cm_cr-review_list')) };
+}
+
+export class ReviewCollector {
+  directory: string; context: BrowserContext | null = null; page: Page | null = null; visible: boolean | null = null; market: Market | null = null;
+  constructor(directory: string) { this.directory = directory; }
+  async open(visible = true, market: Market = 'US') {
+    if (this.context && this.page && !this.page.isClosed() && this.visible === visible && this.market === market) { if (visible) await this.page.bringToFront(); return; }
+    await this.close();
+    const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), { channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true });
+    this.context = context; this.visible = visible; this.market = market; this.page = context.pages()[0] || await context.newPage();
+    context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.visible = null; this.market = null; } });
+  }
+  async close() { const context = this.context; this.context = null; this.page = null; this.visible = null; this.market = null; await context?.close().catch(() => {}); }
+  async openForLogin(asin: string, page = 1, market: Market = 'US') { await this.open(true, market); await this.page!.goto(reviewUrl(asin, page, market), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}); }
+  async image(asin: string, locator: import('playwright').Locator, capturedAt: string) {
+    const image = `${dayInShanghai(new Date(capturedAt))}/${asin}-${randomUUID()}.png`;
+    const filename = path.join(this.directory, 'review-screenshots', image);
+    await mkdir(path.dirname(filename), { recursive: true });
+    await locator.screenshot({ path: filename, animations: 'disabled', timeout: 15000 }); return image;
+  }
+  async capture(asin: string, pageNumber: number, silent: boolean, market: Market = 'US'): Promise<ReviewPage> {
+    await this.open(!silent, market);
+    const page = this.page!;
+    const response = await page.goto(reviewUrl(asin, pageNumber, market), { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (response && response.status() >= 500) throw new Error(`HTTP ${response.status()}`);
+    await page.locator('[data-hook="review"], #cm_cr-review_list, #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container').first().waitFor({ timeout: 12000 }).catch(() => {});
+    let raw = await page.evaluate(readReviewPage);
+    if (raw.status !== 'ready') return { status: raw.status, title: '', summary: null, entries: [], hasNext: false, listLoaded: false };
+    const actualUrl = new URL(page.url());
+    if (actualUrl.hostname !== reviewHost(market) || actualUrl.pathname.match(/\/product-reviews\/([A-Z0-9]{10})/)?.[1] !== asin || (raw.productAsin && raw.productAsin !== asin)) throw new Error('评论页站点或 ASIN 不符，已停止记录');
+    const controls = [['sort-order-dropdown', 'recent'], ['reviewer-type-dropdown', 'all_reviews'], ['star-count-dropdown', 'all_stars'], ['media-type-dropdown', 'all_contents'], ['format-type-dropdown', 'all_formats']];
+    for (const [id, value] of controls) {
+      const select = page.locator(`#${id}`);
+      if (await select.count() && await select.inputValue() !== value) {
+        await select.selectOption(value); await page.waitForTimeout(1200);
+      }
+    }
+    // Expand collapsed review bodies before text extraction and screenshot capture.
+    for (const card of await page.locator('[data-hook="review"]:visible').all()) {
+      const expand = card.locator('[data-hook="review-body"] .a-expander-prompt, .review-text .a-expander-prompt, .reviewText .a-expander-prompt').first();
+      if (await expand.isVisible().catch(() => false)) await expand.click().catch(() => {});
+    }
+    raw = await page.evaluate(readReviewPage);
+    if (!allReviewFilters(raw.filters)) throw new Error('未能核对全部评论筛选，请在评论浏览器中选择 All reviewers / All stars / Text, image, video');
+    const capturedAt = new Date().toISOString();
+    const summary: ReviewSummary = { asin, capturedAt, average: reviewStars(raw.averageRaw),
+      ratingsTotal: exactReviewCount(raw.ratingsRaw, 'ratings'), ratingsRaw: raw.ratingsRaw, writtenTotal: exactReviewCount(raw.writtenRaw, 'reviews'), writtenRaw: raw.writtenRaw,
+      stars: raw.stars, filters: raw.filters, filtersVerified: true, ratingOnlyEstimate: null, image: null, warning: null };
+    summary.ratingOnlyEstimate = ratingOnlyEstimate(summary);
+    if (summary.ratingsTotal == null || summary.writtenTotal == null) summary.warning = '未取得准确的 ratings 或文字评论总数，新增数量保持未知';
+    if (pageNumber === 1) {
+      try {
+        // Mark the smallest visible ancestor holding the histogram and ratings heading.
+        await page.evaluate(() => {
+          const histogram = [...document.querySelectorAll('#histogramTable')].find(e => e.getClientRects().length > 0);
+          let node = histogram?.parentElement;
+          while (node && !node.querySelector('[data-hook="total-review-count"]')) node = node.parentElement;
+          node?.setAttribute('data-review-summary-capture', 'true');
+        });
+        summary.image = await this.image(asin, page.locator('[data-review-summary-capture="true"]').first(), capturedAt);
+      } catch { summary.warning = [summary.warning, '星级分布截图保存失败'].filter(Boolean).join('；'); }
+    }
+    const entries: ReviewEntry[] = [];
+    for (const r of raw.entries) {
+      if (!/^R[A-Z0-9]+$/.test(r.reviewId)) throw new Error('评论缺少可靠的唯一 ID，已停止翻页');
+      const kind = reviewKind(r.badges, r.body, r.title);
+      const entry: ReviewEntry = { ...r, asin, capturedAt, rating: reviewStars(r.ratingRaw), date: reviewDate(r.dateRaw),
+        kind, vine: kind === 'VINE', verifiedPurchase: /\bVerified Purchase\b|Verifizierter Kauf/i.test(r.badges),
+        url: `https://${reviewHost(market)}/gp/customer-reviews/${r.reviewId}`, image: null, warning: null };
+      const missing = [entry.rating == null ? '星级' : '', !entry.date ? '日期' : '', !entry.title ? '标题' : '', !entry.body && !entry.hasMedia ? '正文' : ''].filter(Boolean);
+      if (missing.length) entry.warning = `未取得：${missing.join('、')}`;
+      try { entry.image = await this.image(asin, page.locator(`[data-hook="review"][id="${r.reviewId}"]`).first(), capturedAt); }
+      catch { entry.warning = [entry.warning, '本次评论截图保存失败，文字记录保留'].filter(Boolean).join('；'); }
+      entries.push(entry);
+    }
+    return { status: 'ready', title: raw.title, summary, entries, hasNext: raw.hasNext, listLoaded: raw.listLoaded };
+  }
+}

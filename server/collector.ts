@@ -1,0 +1,320 @@
+import { chromium } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
+import { failedObservation, parseObservation } from './domain.ts';
+import { recognize, supplementFromOcr } from './ocr.ts';
+
+// Runs in the page. Only visible product/offer regions are read; hidden variants,
+// recommendations and credit-card offers are excluded. Reference prices are kept separately.
+export function readProductPage(): RawPage {
+  const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+  const find = (selector: string, root: ParentNode = document) => [...root.querySelectorAll(selector)].find(visible) as HTMLElement | undefined;
+  const text = (selector: string, root: ParentNode = document) => find(selector, root)?.innerText.trim() || '';
+  const priceIn = (root?: Element) => {
+    if (!root) return '';
+    const el = [...root.querySelectorAll('.a-price:not(.a-text-price)')].find(visible);
+    const accessible = el?.querySelector('.a-offscreen')?.textContent?.trim();
+    if (accessible) return accessible;
+    const symbol = el?.querySelector('.a-price-symbol')?.textContent?.trim();
+    const whole = el?.querySelector('.a-price-whole')?.textContent?.replace(/[^\d]/g, '');
+    const fraction = el?.querySelector('.a-price-fraction')?.textContent?.trim();
+    return symbol && whole && /^\d{2}$/.test(fraction || '') ? `${symbol}${whole}.${fraction}` : '';
+  };
+  const buybox = find('#buybox');
+  const regular = buybox && [...buybox.querySelectorAll('[data-a-accordion-row-name], .a-accordion-row-container')].find(e => visible(e) && /^(?:Regular Price|Normalpreis)\b/i.test((e as HTMLElement).innerText.trim()));
+  const prime = find('#primeSavingsUpsellAccordionRow');
+  const priceRoot = find('#corePriceDisplay_desktop_feature_div') || find('#corePrice_feature_div');
+  const isStruck = (el: Element) => [el, ...el.querySelectorAll('span, s, del')].some(node =>
+    node.matches('s, del') || node.getAttribute('data-a-strike') === 'true' || getComputedStyle(node).textDecorationLine.includes('line-through'));
+  const references = priceRoot ? [...priceRoot.querySelectorAll('.a-text-price, [data-a-strike="true"], [style*="line-through"], s, del')].filter(el => visible(el) && isStruck(el)).map(el => {
+    let row = el.parentElement;
+    let label: string | undefined;
+    for (let depth = 0; row && depth < 4; depth++, row = row.parentElement) {
+      const rowText = (row as HTMLElement).innerText.trim().replace(/\s+/g, ' ');
+      if (rowText.length > 220) continue;
+      label = rowText.match(/\b(List Price|Typical Price|RRP|MSRP|Was Price|Regular Price|UVP|Statt)\s*:/i)?.[1]
+        || rowText.match(/^([\p{L}\p{M}\s.\-]{2,40}):\s*(?:US\$|USD|\$|EUR|€)/iu)?.[1].trim();
+      if (label) break;
+    }
+    return { label, text: el.querySelector('.a-offscreen')?.textContent?.trim() || (el as HTMLElement).innerText.trim() };
+  }).filter(item => item.text && /(?:US\$|USD|\$|EUR|€)/i.test(item.text)) : [];
+  const reference = references.find(item => item.label) || references[0];
+  const dealSelectors = '[id*="dealBadge"], [id*="DealBadge"], #primeSavingsUpsellCaption_feature_div, #primeExclusivePricingMessage_feature_div, .dealBadge';
+  const dealTexts = [...document.querySelectorAll(dealSelectors)].filter(visible).map(e => (e as HTMLElement).innerText.trim()).filter(t => /deal|prime|limited time|early access|angebot|aktion|rabatt|zeitlich begrenzt/i.test(t) && t.length < 350);
+  const buyboxDealLabels = buybox ? [...buybox.querySelectorAll('strong, span, div, h4, h5, h6')]
+    .filter(visible).map(e => (e as HTMLElement).innerText.trim())
+    .filter(t => /^(?:Lightning Deal|Best Deal|7[- ]Day Deal|Prime Member Price)$/i.test(t)) : [];
+  dealTexts.push(...buyboxDealLabels);
+  if (prime && !dealTexts.some(t => /prime/i.test(t))) dealTexts.push('Prime Member Price');
+  const couponTexts = [...document.querySelectorAll('#couponTextpctch, .couponLabelText, #vpcButton, #promoPriceBlockMessage_feature_div, #couponsInBuybox_feature_div')].filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' ')).filter(t => /coupon|gutschein/i.test(t) && t.length < 800);
+  const uniqueCoupons = [...new Set(couponTexts)].filter((t, _, all) => !all.some(other => other !== t && other.includes(t)));
+  const codeTexts = [...document.querySelectorAll('#promotions_feature_div, #promoPriceBlockMessage_feature_div, #promotionPriceBlockMessage_feature_div, #applicablePromotionList')]
+    .filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' '))
+    .filter(t => /\b(?:promo(?:tion)?|claim|discount)\s+code\b|\b(?:with|use|apply|enter)\s+(?:the\s+)?(?:promo(?:tion)?\s+)?code\b|优惠码|折扣码|Aktionscode|Gutscheincode/i.test(t) && t.length < 800);
+  // Amazon also shows automatic checkout discounts without a literal code.
+  // Keep the exact visible offer text, scoped to this product's centre column.
+  const checkoutOffers = new Map<string, string>();
+  for (const el of document.querySelectorAll('#centerCol span, #centerCol div, #centerCol li, #centerCol p')) {
+    if (!visible(el)) continue;
+    const offer = (el as HTMLElement).innerText.trim().replace(/\s+/g, ' ');
+    const match = offer.match(/^(?:Save\s+(\d+(?:\.\d+)?\s*%|\$\s*\d+(?:\.\d{1,2})?)\s+at checkout(?:\s+Terms|\s+Shop items\s*[>›»]?)?|(?:Spare|Sparen Sie)\s+(\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d{1,2})?\s*€)\s+an der Kasse(?:\s+Bedingungen)?)$/i);
+    const amount = match?.[1] || match?.[2];
+    if (amount && offer.length > (checkoutOffers.get(amount)?.length || 0)) checkoutOffers.set(amount, offer);
+  }
+  const checkoutTexts = [...checkoutOffers.values()];
+  const body = document.body.innerText.slice(0, 1500);
+  const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access/i.test(body);
+  const title = text('#productTitle');
+  const account = text('#nav-link-accountList-nav-line-1');
+  // This function is serialized into Chrome by page.evaluate, so offer selection
+  // must stay inside it rather than reference a server-side helper.
+  const selectedPrice = prime
+    ? { priceText: priceIn(regular), priceBasis: 'regular' as const }
+    : { priceText: priceIn(priceRoot), priceBasis: 'display' as const };
+  return {
+    url: location.href, selectedAsin: (document.querySelector('#ASIN') as HTMLInputElement | null)?.value || null,
+    title, image: (find('#landingImage') as HTMLImageElement | undefined)?.src || null,
+    locationText: text('#nav-global-location-popover-link'),
+    ...selectedPrice, memberPriceText: priceIn(prime),
+    referencePriceText: reference?.text || '', referencePriceLabel: reference?.label, strikethroughPresent: priceRoot && priceIn(priceRoot) ? Boolean(reference) : null,
+    ratingText: find('#acrPopover')?.getAttribute('title') || text('#averageCustomerReviews .a-icon-alt'),
+    countText: text('#acrCustomerReviewText'), couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
+    availabilityText: text('#availability'), productLoaded: Boolean(title),
+    promotionRegionLoaded: Boolean(buybox && priceRoot), blocked,
+    signedIn: Boolean(account && !/sign in|anmelden/i.test(account)),
+  };
+}
+
+export class Collector {
+  context: BrowserContext | null = null;
+  page: Page | null = null;
+  market: Market | null = null;
+  visible: boolean | null = null;
+  verificationAsin: string | null = null;
+  directory: string;
+  lastVisit = 0;
+  constructor(directory: string) { this.directory = directory; }
+  async open(market: Market = 'US', visible = true) {
+    if (this.context && this.market === market && this.visible === visible) {
+      if (!this.page || this.page.isClosed()) this.page = this.context.pages().find(page => !page.isClosed()) || await this.context.newPage();
+      if (visible) await this.page.bringToFront();
+      return;
+    }
+    if (this.context) await this.close();
+    const context = await chromium.launchPersistentContext(path.join(this.directory, market === 'DE' ? 'browser-profile-de' : 'browser-profile'), {
+      channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York',
+      viewport: { width: 1440, height: 1000 }, chromiumSandbox: true,
+    });
+    this.context = context; this.market = market; this.visible = visible;
+    this.page = context.pages()[0] || await context.newPage();
+    context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; } });
+  }
+  async close() { const context = this.context; this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; await context?.close().catch(() => {}); }
+  async openForVerification(asin: string, market: Market): Promise<{ url: string }> {
+    this.verificationAsin = null;
+    const host = market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
+    const productUrl = `https://${host}/dp/${asin}`;
+    const previousUrl = this.page && !this.page.isClosed() ? this.page.url() : undefined;
+    const wasVisible = this.visible === true && this.market === market;
+    const relevantUrl = (value: string | undefined) => {
+      try {
+        const url = new URL(value || '');
+        return url.protocol === 'https:' && url.hostname === host &&
+          (url.pathname.includes(`/dp/${asin}`) || /captcha|challenge/i.test(url.pathname));
+      } catch { return false; }
+    };
+    await this.open(market, true);
+    const page = this.page;
+    if (!page || page.isClosed()) throw new Error('采集浏览器未能打开页面，请重试');
+    const currentText = await page.locator('body').innerText({ timeout: 5000 }).catch(() => '');
+    if (!wasVisible || !relevantUrl(page.url()) || !currentText.trim()) {
+      const target = relevantUrl(previousUrl) ? previousUrl! : productUrl;
+      try { await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 20000 }); }
+      catch (error) { throw new Error(`验证页打开失败（${market} ${asin}）：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`); }
+    }
+    await page.bringToFront();
+    const visibleText = await page.locator('body').innerText({ timeout: 10000 }).catch(() => '');
+    if (!visibleText.trim()) throw new Error(`验证窗口仍是空白页（${market} ${asin}）；请稍后重试或查看本次留存截图`);
+    this.verificationAsin = asin;
+    return { url: page.url() };
+  }
+  async finish(observation: Observation): Promise<Observation> {
+    const image = `${observation.day}/${observation.asin}-${Date.now()}-${randomUUID().slice(0, 8)}.png`;
+    const filename = path.join(this.directory, 'screenshots', image);
+    try {
+      await mkdir(path.dirname(filename), { recursive: true });
+      await this.page!.screenshot({ path: filename, animations: 'disabled' });
+      observation.evidence = { image, ocr: [], warning: null, sources: {} };
+    } catch { observation.evidence = { image: '', ocr: [], warning: '本次截图保存失败；网页字段记录仍保留', sources: {} }; return observation; }
+    if (observation.raw && ['complete', 'partial'].includes(observation.status)) {
+      try {
+        const lines = await recognize(filename, this.directory);
+        const { raw, sources } = supplementFromOcr(observation.raw, lines);
+        const result = parseObservation(observation.asin, observation.zip, raw, observation.capturedAt, observation.market);
+        result.raw = raw;
+        result.evidence = { image, ocr: lines, sources, warning: result.missing.length ? '截图识别未能可靠补齐所有字段，缺失值保持未知' : null };
+        return result;
+      } catch (error) { observation.evidence.warning = `截图已保存，本地 OCR 暂不可用：${error instanceof Error ? error.message.split('\n')[0] : '识别失败'}`; }
+    }
+    return observation;
+  }
+  async navigate(url: string) {
+    const remaining = 10000 - (Date.now() - this.lastVisit);
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+    this.lastVisit = Date.now();
+    return this.page!.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  }
+  async readPage(): Promise<RawPage> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        const raw = await this.page!.evaluate(readProductPage);
+        if (raw.productLoaded || raw.blocked || attempt === 7) return raw;
+      } catch (error) {
+        if (!/Execution context was destroyed|navigation/i.test(error instanceof Error ? error.message : String(error)) || attempt === 7) throw error;
+      }
+      await this.page!.waitForTimeout(900);
+    }
+    throw new Error('商品页面读取失败');
+  }
+  async readVerificationPage(asin: string, market: Market): Promise<RawPage | null> {
+    const host = market === 'DE' ? 'amazon.de' : 'amazon.com';
+    const started = Date.now();
+    let challenge: { page: Page; raw: RawPage } | null = null;
+    do {
+      const tabs = [...new Set([this.page, ...(this.context?.pages?.() || [])])];
+      for (const tab of tabs) {
+        if (!tab || tab.isClosed()) continue;
+        let raw: RawPage;
+        try { raw = tab === this.page ? await this.readPage() : await tab.evaluate(readProductPage); }
+        catch { continue; }
+        let correctSite = false;
+        try {
+          const current = new URL(raw.url);
+          correctSite = current.protocol === 'https:' && current.hostname.replace(/^www\./, '') === host;
+        } catch { /* Ignore unrelated tabs. */ }
+        if (raw.productLoaded && correctSite && raw.selectedAsin === asin) {
+          this.page = tab;
+          return raw;
+        }
+        if (raw.blocked && correctSite && !challenge) challenge = { page: tab, raw };
+      }
+      if (Date.now() - started >= 15000) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    } while (true);
+    if (challenge) { this.page = challenge.page; return challenge.raw; }
+    return null;
+  }
+  async verificationStatus(asin: string, market: Market) {
+    if (this.context && (!this.page || this.page.isClosed())) this.page = this.context.pages().find(page => !page.isClosed()) || null;
+    const open = Boolean(this.context && this.page && !this.page.isClosed());
+    if (!open) return { open: false, visible: false, pages: [] };
+    const host = market === 'DE' ? 'amazon.de' : 'amazon.com';
+    const pages = await Promise.all(this.context!.pages().filter(page => !page.isClosed()).map(async (page, index) => {
+      try {
+        const raw = await page.evaluate(readProductPage);
+        const url = new URL(raw.url);
+        if (url.protocol !== 'https:' || url.hostname.replace(/^www\./, '') !== host) return { index: index + 1, selected: page === this.page, state: 'other', url: '', asin: null, location: '', price: '' };
+        return {
+          index: index + 1, selected: page === this.page,
+          state: raw.blocked ? 'verification' : raw.productLoaded && raw.selectedAsin === asin ? 'product' : raw.productLoaded ? 'other' : 'loading',
+          url: raw.url, asin: raw.selectedAsin, location: raw.locationText, price: raw.priceText,
+        };
+      } catch { return { index: index + 1, selected: page === this.page, state: 'loading', url: '', asin: null, location: '', price: '' }; }
+    }));
+    return { open: true, visible: this.visible === true, pages };
+  }
+  async ensureGermanEuro() {
+    const page = this.page!;
+    if (await page.locator('a[href="#switch-currency=EUR"][aria-current="true"]').count()) return;
+    await page.locator('#icp-nav-flyout').hover({ timeout: 7000 });
+    await page.locator('a[href="#switch-currency=EUR"]:visible').first().click({ timeout: 7000 });
+    await page.waitForURL(url => new URL(url).searchParams.get('currency') === 'EUR', { timeout: 20000 });
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const raw = await this.readPage();
+      if (/(?:€|EUR)/i.test(raw.priceText)) return;
+      if (raw.blocked) return;
+      await page.waitForTimeout(900);
+    }
+    throw new Error('德国站欧元报价尚未加载');
+  }
+  async captureMainImage(): Promise<Buffer> {
+    if (!this.page || this.page.isClosed()) throw new Error('商品页面尚未打开');
+    return this.page.locator('#landingImage:visible').first().screenshot({ animations: 'disabled', timeout: 10000 });
+  }
+  async lookupImage(asin: string, market: Market): Promise<{ image: Buffer; title: string } | null> {
+    await this.open(market, false);
+    const host = market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
+    const response = await this.navigate(`https://${host}/dp/${asin}`);
+    if (response && response.status() >= 400) return null;
+    await this.page!.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+    await this.page!.waitForTimeout(1200);
+    const raw = await this.readPage();
+    if (raw.blocked || !raw.productLoaded || raw.selectedAsin !== asin || !raw.image) return null;
+    try { if (new URL(raw.url).hostname !== host) return null; } catch { return null; }
+    return { image: await this.captureMainImage(), title: raw.title };
+  }
+  async capture(asin: string, settings: Settings, market: Market = 'US'): Promise<Observation> {
+    // Amazon.de repeatedly serves its access-verification page to headless Chrome.
+    // Keep German price visits in the same visible profile across scheduled runs.
+    const visible = market === 'DE' || !settings.silent;
+    // A verification page is deliberately visible even when scheduled capture is silent.
+    // Read that same page first: relaunching headless or navigating again can trigger a new challenge.
+    if (this.verificationAsin === asin && this.context && this.market === market && this.visible === true && (!this.page || this.page.isClosed())) {
+      this.page = this.context.pages().find(page => !page.isClosed()) || null;
+    }
+    const verificationWindow = this.verificationAsin === asin && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
+    // Keep the same visible context for later products in this marketplace
+    // after the user has opened the dedicated verification browser.
+    const manualVisibleContext = this.verificationAsin !== null && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
+    if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible)) await this.open(market, visible);
+    const page = this.page!;
+    const zip = market === 'DE' ? settings.deZip : settings.zip;
+    const url = market === 'DE' ? `https://www.amazon.de/dp/${asin}` : `https://www.amazon.com/dp/${asin}?language=en_US`;
+    let raw: RawPage | null = verificationWindow ? await this.readVerificationPage(asin, market) : null;
+    if (!raw) {
+      const response = await this.navigate(url);
+      if (response && response.status() >= 500) throw new Error(`临时服务器错误 HTTP ${response.status()}`);
+      if (response?.status() === 404) return this.finish(failedObservation(asin, zip, '商品页面不存在（HTTP 404）；请核对站点与 ASIN', 'failed', new Date().toISOString(), market));
+      await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      if (market === 'DE') await page.getByRole('button', { name: 'Ablehnen', exact: true }).first().click({ timeout: 2500 }).catch(() => {});
+      raw = await this.readPage();
+    }
+    if (raw.blocked) return this.finish(parseObservation(asin, zip, raw, new Date().toISOString(), market));
+    if (raw.productLoaded && !new RegExp(`\\b${zip}\\b`).test(raw.locationText)) {
+      try {
+        await page.locator('#nav-global-location-popover-link').click({ timeout: 7000 });
+        await page.locator('#GLUXZipUpdateInput').fill(zip, { timeout: 7000 });
+        await page.locator('#GLUXZipUpdate').click({ timeout: 7000 });
+        const confirm = page.locator('#GLUXConfirmClose:visible').first();
+        await confirm.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
+        if (await confirm.isVisible()) await confirm.click();
+        await this.navigate(url);
+        await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(1200);
+        if (market === 'DE') await page.getByRole('button', { name: 'Ablehnen', exact: true }).first().click({ timeout: 2500 }).catch(() => {});
+        raw = await this.readPage();
+      } catch (error) {
+        raw = await this.readPage();
+        if (!raw.blocked && !new RegExp(`\\b${zip}\\b`).test(raw.locationText)) {
+          const result = parseObservation(asin, zip, raw, new Date().toISOString(), market);
+          result.error = `配送邮编设置未完成：${error instanceof Error ? error.message.split('\n')[0] : '请打开采集浏览器检查'}`;
+          return this.finish(result);
+        }
+      }
+    }
+    if (market === 'DE' && raw.productLoaded && !raw.blocked && raw.priceText && !/(?:€|EUR)/i.test(raw.priceText)) {
+      await this.ensureGermanEuro().catch(() => {});
+      raw = await this.readPage();
+    }
+    return this.finish(parseObservation(asin, zip, raw, new Date().toISOString(), market));
+  }
+  async screenshot(filename: string) {
+    if (!this.page || this.page.isClosed()) return;
+    await mkdir(path.dirname(filename), { recursive: true });
+    await this.page.screenshot({ path: filename }).catch(() => {});
+  }
+}

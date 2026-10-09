@@ -1,0 +1,165 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { allReviewFilters, exactReviewCount, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
+import { Store } from '../server/store.ts';
+import { ReviewStore } from '../server/review-store.ts';
+import { ReviewQueue } from '../server/review-queue.ts';
+import { Queue } from '../server/queue.ts';
+import type { ReviewEntry, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
+
+const asin = 'B0HB8ZSCD2';
+const filters = { sort: 'recent', reviewer: 'all_reviews', star: 'all_stars', media: 'all_contents', format: null };
+const image = '2026-09-26/B0HB8ZSCD2-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png';
+function summary(ratings = 4, written = 3, capturedAt = '2026-09-26T01:00:00Z'): ReviewSummary {
+  return { asin, capturedAt, average: 3.9, ratingsTotal: ratings, writtenTotal: written, ratingsRaw: `${ratings} global ratings`, writtenRaw: `${written} customer reviews`, stars: { '5': 46, '4': 27, '3': 0, '2': 27, '1': 0 }, filters, filtersVerified: true, ratingOnlyEstimate: ratings - written, image, warning: null };
+}
+function entry(reviewId = 'R36T3DRMWYIATO', date = '2026-09-21'): ReviewEntry {
+  return { asin, reviewId, author: 'A.L', title: 'Good but not great!', body: 'Review body', rating: 4, dateRaw: 'Reviewed in the United States on September 21, 2026', date, variant: '', badges: 'Amazon Vine Customer Review of Free Product', vine: true, verifiedPurchase: false, kind: 'VINE', hasMedia: false, url: `https://www.amazon.com/gp/customer-reviews/${reviewId}`, capturedAt: '2026-09-26T01:00:00Z', image, warning: null };
+}
+function page(entries: ReviewEntry[], hasNext = false, written = entries.length): ReviewPage { return { status: 'ready', title: 'ILIFE V2', entries, hasNext, listLoaded: true, summary: summary(4, written) }; }
+
+test('review scope is all reviewers, all stars and all content; abbreviated totals stay unknown', () => {
+  const url = new URL(reviewUrl(asin, 2));
+  assert.equal(url.searchParams.get('filterByStar'), 'all_stars'); assert.equal(url.searchParams.get('formatType'), 'all_formats');
+  assert.equal(allReviewFilters(filters), true); assert.equal(allReviewFilters({ ...filters, star: 'five_star' }), false);
+  assert.equal(exactReviewCount('4 global ratings', 'ratings'), 4); assert.equal(exactReviewCount('1,800 customer reviews', 'reviews'), 1800);
+  for (const raw of ['1.8k ratings', '1,80 ratings', 'about 4 ratings', '3 customer reviews']) assert.equal(exactReviewCount(raw, 'ratings'), null);
+  assert.equal(ratingOnlyEstimate(summary()), 1); assert.equal(ratingOnlyEstimate({ ...summary(), filtersVerified: false }), null);
+  assert.equal(ratingOnlyEstimate(summary(2, 3)), null);
+  assert.equal(safeReviewImage(image), true); assert.equal(safeReviewImage('../../review-browser-profile/Cookies'), false);
+});
+test('review overview lists every target with its latest snapshot and distinct saved reviews', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const second = 'B0HB2HTNXQ'; reviews.addTarget(second, 'US', 'A30splus');
+    const run = reviews.createRun(asin, 'manual', true);
+    reviews.saveSummary(summary(), run.id, 'ILIFE V2');
+    reviews.saveEntry(entry(), run.id);
+    reviews.updateCoverage(run, 'complete');
+    const rows = reviews.overview();
+    assert.deepEqual(new Set(rows.map(row => row.target.asin)), new Set([asin, second]));
+    assert.equal(rows.find(row => row.target.asin === asin)?.snapshot?.ratingsTotal, 4);
+    assert.equal(rows.find(row => row.target.asin === asin)?.storedReviews, 1);
+    assert.equal(rows.find(row => row.target.asin === second)?.snapshot, null);
+    assert.equal(rows.find(row => row.target.asin === second)?.storedReviews, 0);
+  } finally { store.close(); }
+});
+test('German targets keep their marketplace and SKU; German review text is parsed without guessing', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  const germanAsin = 'B0H4PYWXWZ';
+  try {
+    reviews.addTarget(germanAsin, 'DE', 'S90-DE');
+    assert.equal(reviews.targets().find(t => t.asin === germanAsin)?.market, 'DE');
+    assert.equal(reviews.targets().find(t => t.asin === germanAsin)?.sku, 'S90-DE');
+    reviews.addTarget(germanAsin);
+    assert.equal(reviews.targets().find(t => t.asin === germanAsin)?.market, 'DE');
+    assert.equal(new URL(reviewUrl(germanAsin, 2, 'DE')).hostname, 'www.amazon.de');
+    const run = reviews.createRun(germanAsin, 'manual', true);
+    assert.equal(run.market, 'DE');
+    assert.equal(exactReviewCount('3.646 globale Bewertungen', 'ratings'), 3646);
+    assert.equal(exactReviewCount('3 Kundenrezensionen', 'reviews'), 3);
+    assert.equal(exactReviewCount('1 weltweite Bewertung', 'ratings'), 1);
+    assert.equal(exactReviewCount('3,6k globale Bewertungen', 'ratings'), null);
+    assert.equal(reviewStars('4,5 von 5 Sternen'), 4.5);
+    assert.equal(reviewDate('Bewertet in Deutschland am 9. Juni 2025'), '2025-06-09');
+    assert.equal(reviewDate('Rezension aus Deutschland vom 4. April 2024'), '2024-04-04');
+    assert.equal(reviewKind('Verifizierter Kauf', 'Text', ''), 'VP');
+    assert.equal(reviewKind('Amazon Vine Kundenrezension eines kostenlosen Produkts', 'Text', ''), 'VINE');
+    assert.throws(() => reviews.updateTargetDetails(germanAsin, { market: 'US' }), /Kommentar|Historie|历史/);
+    reviews.updateTargetDetails(germanAsin, { sku: 'S90-DE-2' });
+    assert.equal(reviews.targets().find(t => t.asin === germanAsin)?.sku, 'S90-DE-2');
+    assert.throws(() => reviews.addTarget('B000000002', 'FR' as 'US'), /美国站或德国站/);
+    assert.throws(() => reviews.addTarget('B000000002', 'US', 'X'.repeat(81)), /80/);
+  } finally { store.close(); }
+});
+test('existing review targets migrate to US without losing their records', () => {
+  const store = new Store(':memory:');
+  try {
+    store.db.exec("CREATE TABLE review_targets (asin TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL)");
+    store.db.prepare('INSERT INTO review_targets VALUES(?,?,?,?)').run(asin, 'Existing review item', 1, '2026-09-20T00:00:00Z');
+    store.db.prepare("INSERT INTO meta VALUES('review-seeded-v1','true')").run();
+    const reviews = new ReviewStore(store.db);
+    assert.deepEqual(reviews.targets().map(t => ({ asin: t.asin, market: t.market, sku: t.sku, image: t.image, title: t.title })), [{ asin, market: 'US', sku: '', image: null, title: 'Existing review item' }]);
+    assert.equal(reviews.createRun(asin, 'manual', true).market, 'US');
+  } finally { store.close(); }
+});
+test('German review runs and login browser use the selected marketplace', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const germanAsin = 'B0H4PYWXWZ';
+  reviews.addTarget(germanAsin, 'DE');
+  const seen: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async capture(_asin, _page, _silent, market) { seen.push(`capture:${market}`); return { status: 'login', title: '', summary: null, entries: [], hasNext: false, listLoaded: false }; }, async openForLogin(_asin, _page, market) { seen.push(`login:${market}`); }, async close() {} });
+  try {
+    queue.start(germanAsin); await queue.processing;
+    await queue.openBrowser(germanAsin);
+    assert.deepEqual(seen, ['capture:DE', 'login:DE']);
+  } finally { await queue.stop(); store.close(); }
+});
+test('only explicit badges classify VP or Vine; body mentions are not badges; dates stay raw if unknown', () => {
+  assert.equal(reviewKind('Amazon Vine Customer Review of Free Product', 'text', 'title'), 'VINE');
+  assert.equal(reviewKind('Verified Purchase', 'text', 'title'), 'VP');
+  assert.equal(reviewKind('', 'I am a Vine reviewer', 'title'), 'DIRECT');
+  assert.equal(reviewKind('', '', ''), 'UNKNOWN');
+  assert.equal(reviewDate('Reviewed in the United States on September 21, 2026'), '2026-09-21'); assert.equal(reviewDate('yesterday'), null);
+});
+test('first rating-only total is a baseline; later increments retain discovery dates and latest written date across restart', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'review-store-')); let store = new Store(path.join(dir, 'monitor.sqlite'));
+  try {
+    let reviews = new ReviewStore(store.db);
+    const first = reviews.createRun(asin, 'manual', true); reviews.saveSummary(summary(), first.id, 'ILIFE V2'); reviews.saveEntry(entry(), first.id); reviews.updateCoverage(first, 'complete'); reviews.updateRun({ ...first, status: 'completed' });
+    assert.equal(reviews.snapshots(asin)[0].ratingOnlyEstimate, 1); assert.equal(reviews.snapshots(asin)[0].ratingOnlyDelta, null);
+    const second = reviews.createRun(asin, 'manual', true); reviews.saveSummary(summary(5, 3, '2026-09-27T01:00:00Z'), second.id, 'ILIFE V2'); reviews.saveEntry({ ...entry(), capturedAt: '2026-09-27T01:00:00Z' }, second.id); reviews.updateCoverage(second, 'complete'); reviews.updateRun({ ...second, status: 'completed' });
+    assert.equal(reviews.snapshots(asin)[0].day, '2026-09-27'); assert.equal(reviews.snapshots(asin)[0].ratingsDelta, 1); assert.equal(reviews.snapshots(asin)[0].ratingOnlyDelta, 1); assert.equal(reviews.snapshots(asin)[0].latestReviewDate, '2026-09-21');
+    const again = reviews.createRun(asin, 'manual', true); reviews.saveSummary(summary(5, 3, '2026-09-27T02:00:00Z'), again.id, 'ILIFE V2'); reviews.updateRun({ ...again, status: 'completed' });
+    assert.equal(reviews.snapshots(asin)[0].ratingsDelta, 0); assert.equal(reviews.days(asin)[0].ratingsDelta, 1); assert.equal(reviews.days(asin)[0].ratingOnlyDelta, 1);
+    store.close(); store = new Store(path.join(dir, 'monitor.sqlite')); reviews = new ReviewStore(store.db);
+    assert.equal(reviews.entries(asin).length, 1); assert.equal(reviews.captures(asin, entry().reviewId).length, 2); assert.equal(reviews.entries(asin)[0].firstSeen, entry().capturedAt); assert.equal(reviews.snapshots(asin).length, 3);
+    reviews.updateTarget(asin, false); assert.equal(reviews.entries(asin).length, 1);
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});
+test('ratings changes remain available when written total is missing; downwards revisions are preserved', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    for (const s of [summary(), { ...summary(5), writtenTotal: null, ratingOnlyEstimate: null, capturedAt: '2026-09-27T01:00:00Z' }, summary(4, 3, '2026-09-28T01:00:00Z')]) {
+      const run = reviews.createRun(asin, 'manual', true); reviews.saveSummary(s, run.id, ''); reviews.updateRun({ ...run, status: 'completed' });
+    }
+    const snapshots = reviews.snapshots(asin); assert.equal(snapshots[1].ratingsDelta, 1); assert.equal(snapshots[1].ratingOnlyDelta, null); assert.equal(snapshots[0].ratingsDelta, -1); assert.equal(snapshots[0].writtenDelta, null);
+  } finally { store.close(); }
+});
+test('all pages are saved with stable IDs, and a second capture adds screenshots without duplicating reviews', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); let closed = 0;
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() { closed++; }, async capture(_asin, number) { return number === 1 ? page([entry()], true, 2) : page([entry('RSECOND', '2026-09-16')], false, 2); } });
+  try {
+    queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'completed'); assert.equal(reviews.entries(asin).length, 2); assert.equal(reviews.snapshots(asin)[0].latestReviewDate, '2026-09-21');
+    queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.newReviews, 0); assert.equal(reviews.entries(asin).length, 2); assert.equal(reviews.captures(asin, entry().reviewId).length, 2); assert.equal(closed, 2);
+  } finally { await queue.stop(); store.close(); }
+});
+test('login and CAPTCHA pauses preserve the page cursor; retry limit is two and repeated pages are partial', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); let blocked = true; let attempts = 0;
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { attempts++; if (blocked) return { ...page([]), status: 'login', summary: null }; return page([entry()], true, 2); } });
+  try {
+    queue.start(asin); await queue.processing; assert.equal(reviews.activeRun()?.pauseReason, 'login'); assert.equal(reviews.activeRun()?.nextPage, 1);
+    blocked = false; queue.resume(); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'partial'); assert.match(reviews.lastRun(asin)!.message, /重复/); assert.equal(reviews.entries(asin).length, 1);
+    attempts = 0; queue.collector.capture = async () => { attempts++; throw new Error('ERR_CONNECTION_RESET'); };
+    queue.start(asin); await queue.processing; assert.equal(attempts, 3); assert.equal(reviews.lastRun(asin)?.status, 'failed'); assert.equal(reviews.entries(asin).length, 1);
+  } finally { await queue.stop(); store.close(); }
+});
+test('missing screenshot on an earlier page cannot be hidden by a complete final page', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(_asin, number) { return number === 1 ? page([{ ...entry(), image: null }], true, 2) : page([entry('RSECOND')], false, 2); } });
+  try { queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'partial'); assert.equal(reviews.snapshots(asin)[0].coverage, 'partial'); }
+  finally { await queue.stop(); store.close(); }
+});
+test('review and price tasks exclude each other; schedules claim each target only once per day', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); store.addProducts([asin]); store.setSettings({ ...store.settings(), time: '00:00' });
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  const priceQueue = new Queue(store, { async open() {}, async close() {}, async capture() { throw new Error('not used'); } }); priceQueue.otherBusy = () => Boolean(reviews.activeRun() || queue.processing);
+  try {
+    const main = store.createRun('manual', [asin]); assert.throws(() => queue.start(asin), /价格/); store.updateRun({ ...main, status: 'completed' });
+    const paused = reviews.createRun(asin, 'manual', true); reviews.updateRun({ ...paused, status: 'paused', pauseReason: 'captcha' }); assert.throws(() => priceQueue.start('manual'), /评论/); assert.equal(reviews.recover(), false); await queue.cancel();
+    queue.tick(); await queue.processing; const id = reviews.lastRun(asin)?.id; queue.tick(); assert.equal(reviews.lastRun(asin)?.id, id); assert.equal(reviews.lastRun(asin)?.kind, 'scheduled');
+    const interrupted = reviews.createRun(asin, 'manual', true); reviews.updateRun({ ...interrupted, nextPage: 2, status: 'paused', pauseReason: 'interrupted' }); assert.equal(reviews.recover(), true); assert.equal(reviews.activeRun()?.nextPage, 2);
+  } finally { await queue.stop(); store.close(); }
+});

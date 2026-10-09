@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { failedObservation } from '../server/domain.ts';
+import { displayPrice, promotionColorType } from '../shared/pricing.ts';
+
+test('the prominent price uses a clear coupon estimate while preserving the page quote', () => {
+  const o = { ...failedObservation('B0DWX69JVG', '10001', '', 'complete'), priceCents: 29999, estimatedPriceCents: 24999, couponText: 'Apply $50 coupon', activity: 'active' as const };
+  assert.deepEqual(displayPrice(o), { cents: 24999, label: '当前价 · Coupon 估算', estimated: true, promoted: true });
+  assert.equal(o.priceCents, 29999);
+});
+
+test('a calculable code leads, but Prime and unclear offers retain their own price', () => {
+  const base = { ...failedObservation('B0DWX69JVG', '10001', '', 'complete'), priceCents: 29999, activity: 'active' as const };
+  assert.deepEqual(displayPrice({ ...base, estimatedPriceCents: 26999, estimatedPriceSource: 'code', codeText: 'Save 10% with code ROBOT10' }),
+    { cents: 26999, label: '当前价 · CODE 估算', estimated: true, promoted: true });
+  assert.equal(displayPrice({ ...base, memberPriceCents: 27999 }).cents, 27999);
+  assert.equal(displayPrice({ ...base, codeText: 'Use code ROBOT10' }).cents, 29999);
+});
+
+test('a checkout promotion has its own estimate label and color, separate from CODE', () => {
+  const o = { ...failedObservation('B0GZVZZJDL', '90003', '', 'complete'), priceCents: 27999, estimatedPriceCents: 17079, estimatedPriceSource: 'checkout' as const, checkoutText: 'Save 39% at checkout Terms', activity: 'active' as const };
+  assert.deepEqual(displayPrice(o), { cents: 17079, label: '当前价 · 结账优惠估算', estimated: true, promoted: true });
+  assert.equal(promotionColorType(o), 'CHECKOUT');
+});
+
+test('a historical record with overlapping coupon text still displays its lowest independent offer', () => {
+  const o = { ...failedObservation('B0HB8ZSCD2', '90003', '', 'complete'), priceCents: 14999, currency: 'USD' as const,
+    couponText: 'Coupon: Apply $60 coupon Terms Save 41% at checkout Terms', checkoutText: 'Save 41% at checkout Terms',
+    activity: 'active' as const, estimatedPriceCents: null };
+  assert.deepEqual(displayPrice(o), { cents: 8849, label: '当前价 · 结账优惠估算', estimated: true, promoted: true });
+  assert.equal(promotionColorType(o), 'CHECKOUT');
+});
+
+test('Prime, Coupon, CODE and checkout show only the lowest independently stated price', () => {
+  const o = { ...failedObservation('B0HB8ZSCD2', '90003', '', 'complete'), priceCents: 14999,
+    memberPriceCents: 8999, couponText: 'Apply $60 coupon', codeText: 'Save 30% with promo code ROBOT30',
+    checkoutText: 'Save 41% at checkout Terms', activity: 'active' as const };
+  assert.deepEqual(displayPrice(o), { cents: 8849, label: '当前价 · 结账优惠估算', estimated: true, promoted: true });
+  assert.equal(promotionColorType(o), 'CHECKOUT');
+  assert.equal(displayPrice({ ...o, memberPriceCents: 7999 }).cents, 7999);
+  assert.equal(promotionColorType({ ...o, memberPriceCents: 7999 }), 'PRIME_DISCOUNT');
+});
+
+test('promotion colors distinguish each type and follow the displayed offer when types combine', () => {
+  const base = { ...failedObservation('B0DWX69JVG', '10001', '', 'complete'), priceCents: 29999, activity: 'active' as const };
+  assert.equal(promotionColorType({ ...base, dealText: 'Best Deal' }), 'BD');
+  assert.equal(promotionColorType({ ...base, dealText: 'Lightning Deal' }), 'LD');
+  assert.equal(promotionColorType({ ...base, memberPriceCents: 27999, dealText: 'Prime Member Price' }), 'PRIME_DISCOUNT');
+  assert.equal(promotionColorType({ ...base, estimatedPriceCents: 24999, couponText: 'Apply $50 coupon' }), 'COUPON');
+  assert.equal(promotionColorType({ ...base, estimatedPriceCents: 26999, estimatedPriceSource: 'code', codeText: 'Save 10% with promo code ROBOT10' }), 'CODE');
+  assert.equal(promotionColorType({ ...base, dealText: 'Best Deal', estimatedPriceCents: 24999, couponText: 'Apply $50 coupon' }), 'COUPON');
+});

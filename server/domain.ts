@@ -1,0 +1,116 @@
+import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
+import { classifyPromotions } from '../shared/promotions.ts';
+import { bestEstimatedOffer } from '../shared/discounts.ts';
+
+export function dayInShanghai(date: string | Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(date));
+}
+export function scheduleDue(now: string | Date, time: string, lastScheduledDay: string | null): boolean {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now));
+  return dayInShanghai(now) !== lastScheduledDay && clock >= time;
+}
+export function priceScheduleSlot(now: string | Date, time: string, intervalHours: Settings['priceIntervalHours']): string | null {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now));
+  const [hour, minute] = clock.split(':').map(Number);
+  const [baseHour, baseMinute] = time.split(':').map(Number);
+  const interval = intervalHours * 60;
+  const phase = (baseHour * 60 + baseMinute) % interval;
+  const current = hour * 60 + minute;
+  if (current < phase) return null;
+  const slot = phase + Math.floor((current - phase) / interval) * interval;
+  return `${dayInShanghai(now)}T${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
+}
+export function parseAsins(input: string): string[] {
+  if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或美国站商品链接');
+  const tokens = input.trim().split(/[\s,，;；]+/).filter(Boolean);
+  if (!tokens.length) throw new Error('请至少填写一个 ASIN');
+  const result = tokens.map(token => {
+    if (/^[A-Z0-9]{10}$/i.test(token)) return token.toUpperCase();
+    try {
+      const url = new URL(token);
+      if (!['www.amazon.com', 'amazon.com'].includes(url.hostname) || url.protocol !== 'https:') throw new Error();
+      const match = url.pathname.match(/\/(?:dp|gp\/product)\/([a-z0-9]{10})(?:\/|$)/i);
+      if (match) return match[1].toUpperCase();
+    } catch { /* Return one consistent validation message. */ }
+    throw new Error(`无法识别：${token.slice(0, 100)}。请填写 10 位 ASIN 或 amazon.com 商品链接。`);
+  });
+  return [...new Set(result)];
+}
+export function validateSettings(value: unknown): Settings {
+  const s = value as Settings;
+  if (!s || !/^\d{5}$/.test(s.zip) || !/^\d{5}$/.test(s.deZip) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || ![1, 2, 4, 24].includes(s.priceIntervalHours ?? 2) || typeof s.enabled !== 'boolean' || typeof s.silent !== 'boolean') throw new Error('美德两站邮编须为 5 位数字，时间须为 HH:mm，巡检间隔和采集模式须明确选择');
+  return { zip: s.zip, deZip: s.deZip, time: s.time, priceIntervalHours: s.priceIntervalHours ?? 2, enabled: s.enabled, silent: s.silent, timezone: 'Asia/Shanghai' };
+}
+export function failedObservation(asin: string, zip: string, error: string, status: Observation['status'] = 'failed', capturedAt = new Date().toISOString(), market: Market = 'US'): Observation {
+  return { asin, market, zip, capturedAt, day: dayInShanghai(capturedAt), status, error, missing: ['price', 'activity', 'rating', 'ratingsCount'],
+    priceCents: null, memberPriceCents: null, priceBasis: 'display', referencePriceCents: null, referencePriceLabel: null, strikethroughPresent: null, currency: null, couponText: '', estimatedPriceCents: null, dealText: '', codeText: '', checkoutText: '', promotionTypes: [], activity: 'unknown',
+    rating: null, ratingsCount: null, ratingsApproximate: false, ratingsRaw: '', availability: '', raw: null };
+}
+function readMoney(text: string, market: Market): { cents: number; currency: 'USD' | 'EUR' } | null {
+  const value = text.trim();
+  const currency = /(?:US\$|USD|\$)/i.test(value) ? 'USD' : /(?:EUR|€)/i.test(value) ? 'EUR' : null;
+  if (!currency || (market === 'US' && currency !== 'USD') || (market === 'DE' && currency !== 'EUR')) return null;
+  const number = value.replace(/(?:US\$|USD|EUR|\$|€)/gi, '').trim().match(/^[\d.,]+/);
+  if (!number) return null;
+  const raw = number[0];
+  const decimal = raw.lastIndexOf('.') > raw.lastIndexOf(',') ? '.' : ',';
+  const separator = raw.lastIndexOf(decimal);
+  const decimalLength = separator < 0 ? 0 : raw.length - separator - 1;
+  const amount = decimalLength > 0 && decimalLength <= 2
+    ? Number(raw.slice(0, separator).replace(/[.,]/g, '') + '.' + raw.slice(separator + 1))
+    : Number(raw.replace(/[.,]/g, ''));
+  return Number.isFinite(amount) ? { cents: Math.round(amount * 100), currency } : null;
+}
+export function parseObservation(asin: string, zip: string, raw: RawPage, capturedAt = new Date().toISOString(), market: Market = 'US'): Observation {
+  const result = failedObservation(asin, zip, '', 'failed', capturedAt, market);
+  result.raw = raw;
+  const reject = (message: string, status: Observation['status']) => { result.error = message; result.status = status; return result; };
+  if (raw.blocked) return reject('页面出现验证码或访问验证，未取得商品数据', 'blocked');
+  if (!raw.productLoaded) return reject('商品页未完整加载或页面不存在', 'failed');
+  let host = '';
+  try { host = new URL(raw.url).hostname; } catch { /* Rejected below. */ }
+  if (![market === 'DE' ? 'www.amazon.de' : 'www.amazon.com', market === 'DE' ? 'amazon.de' : 'amazon.com'].includes(host)) return reject('站点不符，未记录商品数据', 'mismatch');
+  if (raw.selectedAsin !== asin) return reject(`商品变体不符：期望 ${asin}，实际 ${raw.selectedAsin || '无法验证'}`, 'mismatch');
+  if (!new RegExp(`\\b${zip}\\b`).test(raw.locationText)) return reject(`配送邮编未验证为 ${zip}`, 'mismatch');
+  if (raw.signedIn) return reject('采集浏览器已登录，请退出账号以保持普通买家口径', 'mismatch');
+  const price = readMoney(raw.priceText, market);
+  if (raw.priceText.trim() && !price) return reject(market === 'DE' ? '德国站页面未显示欧元主报价，请检查页面币种设置' : '主报价币种或格式无法确认为美元', 'mismatch');
+  result.priceCents = price?.cents ?? null;
+  result.currency = price?.currency ?? null;
+  result.priceBasis = raw.priceBasis || 'display';
+  const member = readMoney(raw.memberPriceText || '', market);
+  result.memberPriceCents = member && (!price || member.currency === price.currency) ? member.cents : null;
+  result.strikethroughPresent = raw.strikethroughPresent ?? null;
+  const reference = raw.strikethroughPresent === false ? null : readMoney(raw.referencePriceText || '', market);
+  result.referencePriceCents = reference && (!price || reference.currency === price.currency) ? reference.cents : null;
+  result.referencePriceLabel = result.referencePriceCents !== null ? raw.referencePriceLabel || null : null;
+  const rating = raw.ratingText.match(/([0-5](?:[.,]\d+)?)\s+(?:out of|von)\s*5/i);
+  result.rating = rating ? Number(rating[1].replace(',', '.')) : null;
+  const count = raw.countText.trim().match(/^\(?\s*([\d.,]+)\s*([km]|Tsd\.?|Mio\.?)?(?:\s|\)|$)/i);
+  result.ratingsRaw = raw.countText;
+  result.ratingsApproximate = Boolean(count?.[2]);
+  const countNumber = count?.[2] ? Number(count[1].replace(',', '.')) : count ? Number(count[1].replace(/[.,]/g, '')) : null;
+  result.ratingsCount = countNumber == null || !Number.isFinite(countNumber) ? null : Math.round(countNumber * (/^(k|tsd)/i.test(count?.[2] || '') ? 1000 : /^(m|mio)/i.test(count?.[2] || '') ? 1000000 : 1));
+  const coupons = [...new Set(raw.couponTexts.map(s => s.trim()).filter(Boolean))];
+  const deals = [...new Set(raw.dealTexts.map(s => s.trim()).filter(Boolean))];
+  const codes = [...new Set((raw.codeTexts || []).map(s => s.trim()).filter(Boolean))];
+  const checkouts = [...new Set((raw.checkoutTexts || []).map(s => s.trim()).filter(Boolean))];
+  result.couponText = coupons.join(' · ');
+  result.dealText = deals.join(' · ');
+  result.codeText = codes.join(' · ');
+  result.checkoutText = checkouts.join(' · ');
+  result.promotionTypes = classifyPromotions(deals, coupons, codes, result.memberPriceCents != null, checkouts);
+  result.activity = result.promotionTypes.length ? 'active' : raw.promotionRegionLoaded ? 'none' : 'unknown';
+  const estimate = bestEstimatedOffer(result);
+  result.estimatedPriceCents = estimate?.cents ?? null;
+  result.estimatedPriceSource = estimate?.source ?? null;
+  result.availability = raw.availabilityText;
+  result.missing = [];
+  if (result.priceCents === null) result.missing.push('price');
+  if (result.activity === 'unknown') result.missing.push('activity');
+  if (result.rating === null) result.missing.push('rating');
+  if (result.ratingsCount === null) result.missing.push('ratingsCount');
+  result.status = result.missing.length ? 'partial' : 'complete';
+  result.error = null;
+  return result;
+}

@@ -1,0 +1,130 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { ReviewCapture, ReviewDay, ReviewEntry, ReviewRun, ReviewSnapshot, ReviewSummary, ReviewTarget } from '../shared/reviews.ts';
+import type { Market } from '../shared/types.ts';
+import { dayInShanghai } from './domain.ts';
+
+function reviewSku(value: string) {
+  const sku = value.trim();
+  if (sku.length > 80 || /[\x00-\x1f\x7f]/.test(sku)) throw new Error('SKU 名称最多 80 个字符，且不能包含换行或控制字符');
+  return sku;
+}
+function reviewMarket(value: string): Market {
+  if (value !== 'US' && value !== 'DE') throw new Error('请选择美国站或德国站');
+  return value;
+}
+
+export class ReviewStore {
+  db: DatabaseSync;
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS review_targets (asin TEXT PRIMARY KEY, market TEXT NOT NULL DEFAULT 'US', sku TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS review_runs (id INTEGER PRIMARY KEY, asin TEXT NOT NULL REFERENCES review_targets(asin), kind TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS one_review_run ON review_runs((1)) WHERE status IN ('running','paused');
+      CREATE UNIQUE INDEX IF NOT EXISTS one_review_scheduled_day ON review_runs(asin,day) WHERE kind='scheduled';
+      CREATE TABLE IF NOT EXISTS review_entries (asin TEXT NOT NULL, reviewId TEXT NOT NULL, firstSeen TEXT NOT NULL, lastSeen TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(asin,reviewId));
+      CREATE TABLE IF NOT EXISTS review_captures (id INTEGER PRIMARY KEY, asin TEXT NOT NULL, reviewId TEXT NOT NULL, runId INTEGER NOT NULL REFERENCES review_runs(id), capturedAt TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(runId,reviewId));
+      CREATE TABLE IF NOT EXISTS review_snapshots (runId INTEGER PRIMARY KEY REFERENCES review_runs(id), asin TEXT NOT NULL, day TEXT NOT NULL, capturedAt TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS review_snapshot_asin ON review_snapshots(asin,capturedAt);`);
+    const columns = new Set(db.prepare('PRAGMA table_info(review_targets)').all().map(row => String(row.name)));
+    if (!columns.has('market')) db.exec("ALTER TABLE review_targets ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
+    if (!columns.has('sku')) db.exec("ALTER TABLE review_targets ADD COLUMN sku TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('image')) db.exec('ALTER TABLE review_targets ADD COLUMN image TEXT');
+    if (!db.prepare("SELECT 1 FROM meta WHERE key='review-seeded-v1'").get()) {
+      this.addTarget('B0HB8ZSCD2');
+      db.prepare("INSERT INTO meta VALUES('review-seeded-v1','true')").run();
+    }
+  }
+  targets(): ReviewTarget[] { return this.db.prepare('SELECT * FROM review_targets ORDER BY createdAt,asin').all().map(r => ({ ...r, active: Boolean(r.active) })) as unknown as ReviewTarget[]; }
+  overview() {
+    const countEntries = this.db.prepare('SELECT COUNT(*) AS total FROM review_entries WHERE asin=?');
+    return this.targets().map(target => ({
+      target,
+      snapshot: this.snapshots(target.asin, 1)[0] || null,
+      storedReviews: Number(countEntries.get(target.asin)?.total || 0),
+    }));
+  }
+  addTarget(asin: string, market?: Market, sku = '') {
+    if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('请输入 10 位 ASIN');
+    const existing = this.targets().find(t => t.asin === asin);
+    const selectedMarket = reviewMarket(market ?? existing?.market ?? 'US'); const selectedSku = reviewSku(sku);
+    if (!existing && this.targets().length >= 50) throw new Error('新品评论最多关注 50 个 ASIN');
+    if (existing && existing.market !== selectedMarket) this.updateTargetDetails(asin, { market: selectedMarket });
+    if (existing) {
+      this.db.prepare('UPDATE review_targets SET active=1,sku=CASE WHEN ?<>\'\' THEN ? ELSE sku END WHERE asin=?').run(selectedSku, selectedSku, asin);
+    } else this.db.prepare('INSERT INTO review_targets(asin,market,sku,createdAt) VALUES(?,?,?,?)').run(asin, selectedMarket, selectedSku, new Date().toISOString());
+  }
+  updateTarget(asin: string, active: boolean) { if (!this.db.prepare('UPDATE review_targets SET active=? WHERE asin=?').run(Number(active), asin).changes) throw new Error('评论关注商品不存在'); }
+  updateTargetDetails(asin: string, patch: { market?: Market; sku?: string }) {
+    const current = this.targets().find(t => t.asin === asin);
+    if (!current) throw new Error('评论关注商品不存在');
+    const market = patch.market === undefined ? current.market : reviewMarket(patch.market);
+    const sku = patch.sku === undefined ? current.sku : reviewSku(patch.sku);
+    if (market !== current.market && this.db.prepare('SELECT 1 FROM review_runs WHERE asin=? LIMIT 1').get(asin)) throw new Error('该 ASIN 已有评论历史，不能更换站点');
+    this.db.prepare('UPDATE review_targets SET market=?,sku=?,image=CASE WHEN market<>? THEN NULL ELSE image END,title=CASE WHEN market<>? THEN \'\' ELSE title END WHERE asin=?').run(market, sku, market, market, asin);
+  }
+  updateTargetImage(asin: string, market: Market, image: string, title: string) {
+    const valid = /^[A-Z0-9]{10}$/.test(asin) && (market === 'US' || market === 'DE') && (
+      image === `/products/${asin}.jpeg` ||
+      new RegExp(`^/product-images/${asin}\\.png\\?v=\\d+$`).test(image) ||
+      new RegExp(`^/review-product-images/${market}-${asin}\\.png\\?v=\\d+$`).test(image)
+    );
+    if (!valid) throw new Error('商品主图地址无效');
+    this.db.prepare('UPDATE review_targets SET image=?,title=CASE WHEN ?<>\'\' THEN ? ELSE title END WHERE asin=? AND market=?').run(image, title, title, asin, market);
+  }
+  createRun(asin: string, kind: ReviewRun['kind'], silent: boolean, day = dayInShanghai(new Date())): ReviewRun {
+    if (this.activeRun()) throw new Error('已有评论采集任务，请先完成或取消');
+    if (!this.targets().some(t => t.asin === asin && t.active)) throw new Error('请先启用该商品的评论记录');
+    const market = this.targets().find(t => t.asin === asin)!.market;
+    const run: ReviewRun = { id: 0, asin, market, kind, silent, day, status: 'running', pauseReason: null, startedAt: new Date().toISOString(), finishedAt: null, nextPage: 1, reviewIds: [], newReviews: 0, message: '等待评论采集', errors: [] };
+    const result = this.db.prepare('INSERT INTO review_runs(asin,kind,day,status,payload) VALUES(?,?,?,?,?)').run(asin, kind, day, run.status, JSON.stringify(run));
+    return { ...run, id: Number(result.lastInsertRowid) };
+  }
+  decodeRun(row: Record<string, unknown> | undefined): ReviewRun | null { return row ? { market: 'US', ...JSON.parse(String(row.payload)), id: Number(row.id) } : null; }
+  activeRun() { return this.decodeRun(this.db.prepare("SELECT * FROM review_runs WHERE status IN ('running','paused')").get()); }
+  lastRun(asin: string) { return this.decodeRun(this.db.prepare('SELECT * FROM review_runs WHERE asin=? ORDER BY id DESC LIMIT 1').get(asin)); }
+  updateRun(run: ReviewRun) { this.db.prepare('UPDATE review_runs SET status=?,payload=? WHERE id=?').run(run.status, JSON.stringify(run), run.id); }
+  saveEntry(entry: ReviewEntry, runId: number) {
+    const existing = this.db.prepare('SELECT 1 FROM review_entries WHERE asin=? AND reviewId=?').get(entry.asin, entry.reviewId);
+    this.db.prepare('INSERT INTO review_captures(asin,reviewId,runId,capturedAt,payload) VALUES(?,?,?,?,?) ON CONFLICT(runId,reviewId) DO NOTHING').run(entry.asin, entry.reviewId, runId, entry.capturedAt, JSON.stringify(entry));
+    this.db.prepare('INSERT INTO review_entries VALUES(?,?,?,?,?) ON CONFLICT(asin,reviewId) DO UPDATE SET lastSeen=excluded.lastSeen,payload=excluded.payload').run(entry.asin, entry.reviewId, entry.capturedAt, entry.capturedAt, JSON.stringify(entry));
+    return !existing;
+  }
+  entries(asin: string): ReviewEntry[] {
+    return this.db.prepare('SELECT e.*, (SELECT COUNT(*) FROM review_captures c WHERE c.asin=e.asin AND c.reviewId=e.reviewId) AS captures FROM review_entries e WHERE asin=? ORDER BY json_extract(payload,\'$.date\') DESC,firstSeen DESC').all(asin).map(r => ({ ...JSON.parse(String(r.payload)), firstSeen: String(r.firstSeen), lastSeen: String(r.lastSeen), captures: Number(r.captures) }));
+  }
+  captures(asin: string, reviewId: string): ReviewCapture[] { return this.db.prepare('SELECT * FROM review_captures WHERE asin=? AND reviewId=? ORDER BY capturedAt DESC,id DESC').all(asin, reviewId).map(r => ({ ...JSON.parse(String(r.payload)), id: Number(r.id), runId: Number(r.runId) })); }
+  evidenceComplete(runId: number) { return this.db.prepare('SELECT payload FROM review_captures WHERE runId=?').all(runId).every(r => { const e: ReviewEntry = JSON.parse(String(r.payload)); return e.image && e.rating != null && e.date && e.title && (e.body || e.hasMedia) && e.kind !== 'UNKNOWN'; }); }
+  snapshots(asin: string, limit = 120): ReviewSnapshot[] { return this.db.prepare('SELECT payload FROM review_snapshots WHERE asin=? ORDER BY capturedAt DESC,runId DESC LIMIT ?').all(asin, limit).map(r => JSON.parse(String(r.payload))); }
+  snapshot(runId: number): ReviewSnapshot | null { const row = this.db.prepare('SELECT payload FROM review_snapshots WHERE runId=?').get(runId); return row ? JSON.parse(String(row.payload)) : null; }
+  saveSummary(summary: ReviewSummary, runId: number, title: string) {
+    if (this.snapshot(runId)) return;
+    const previous = this.snapshots(summary.asin).find(s => s.filtersVerified && s.ratingsTotal != null);
+    const comparable = summary.filtersVerified && summary.ratingsTotal != null && previous;
+    const snapshot: ReviewSnapshot = { ...summary, runId, day: dayInShanghai(new Date(summary.capturedAt)), capturedReviews: 0, coverage: 'collecting', latestReviewDate: null, latestReviewDateRaw: '', previousCapturedAt: comparable ? previous.capturedAt : null,
+      ratingsDelta: comparable ? summary.ratingsTotal! - previous.ratingsTotal! : null,
+      writtenDelta: comparable && summary.writtenTotal != null && previous.writtenTotal != null ? summary.writtenTotal - previous.writtenTotal : null,
+      ratingOnlyDelta: comparable && summary.ratingOnlyEstimate != null && previous.ratingOnlyEstimate != null ? summary.ratingOnlyEstimate - previous.ratingOnlyEstimate : null };
+    this.db.prepare('INSERT INTO review_snapshots VALUES(?,?,?,?,?)').run(runId, summary.asin, snapshot.day, summary.capturedAt, JSON.stringify(snapshot));
+    if (title) this.db.prepare('UPDATE review_targets SET title=? WHERE asin=?').run(title, summary.asin);
+  }
+  updateCoverage(run: ReviewRun, coverage: ReviewSnapshot['coverage']) {
+    const snapshot = this.snapshot(run.id); if (!snapshot) return;
+    const entries: ReviewEntry[] = this.db.prepare('SELECT payload FROM review_captures WHERE runId=?').all(run.id).map(r => JSON.parse(String(r.payload)));
+    const latest = entries.filter(e => e.date).sort((a, b) => b.date!.localeCompare(a.date!))[0];
+    const updated = { ...snapshot, coverage, capturedReviews: entries.length, latestReviewDate: latest?.date || null, latestReviewDateRaw: latest?.dateRaw || '' };
+    this.db.prepare('UPDATE review_snapshots SET payload=? WHERE runId=?').run(JSON.stringify(updated), run.id);
+  }
+  days(asin: string): ReviewDay[] {
+    const grouped = new Map<string, ReviewSnapshot[]>();
+    for (const snapshot of this.snapshots(asin, 1000)) grouped.set(snapshot.day, [...(grouped.get(snapshot.day) || []), snapshot]);
+    const sum = (rows: ReviewSnapshot[], key: 'ratingsDelta' | 'writtenDelta' | 'ratingOnlyDelta') => { const values = rows.map(r => r[key]).filter(v => v != null); return values.length ? values.reduce((a, b) => a + b, 0) : null; };
+    return [...grouped].map(([day, rows]) => ({ day, snapshot: rows[0], ratingsDelta: sum(rows, 'ratingsDelta'), writtenDelta: sum(rows, 'writtenDelta'), ratingOnlyDelta: sum(rows, 'ratingOnlyDelta'), attempts: rows.length }));
+  }
+  scheduledToday(asin: string, day: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND day=? AND kind='scheduled'").get(asin, day)); }
+  recover() {
+    const run = this.activeRun(); if (!run) return false;
+    if (run.day !== dayInShanghai(new Date())) { this.updateCoverage(run, 'partial'); this.updateRun({ ...run, status: 'partial', finishedAt: new Date().toISOString(), message: '已跨日，旧任务保留为部分采集' }); return false; }
+    if (run.status === 'paused') return run.pauseReason === 'interrupted';
+    this.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序上次中断，准备恢复评论采集' }); return true;
+  }
+}
