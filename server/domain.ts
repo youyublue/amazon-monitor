@@ -21,21 +21,31 @@ export function priceScheduleSlot(now: string | Date, time: string, intervalHour
   const slot = phase + Math.floor((current - phase) / interval) * interval;
   return `${dayInShanghai(now)}T${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
 }
-export function parseAsins(input: string): string[] {
-  if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或美国站商品链接');
+const marketHosts: Record<string, Market> = { 'www.amazon.com': 'US', 'amazon.com': 'US', 'www.amazon.de': 'DE', 'amazon.de': 'DE' };
+// Links carry their own marketplace; bare ASINs use the marketplace chosen in the add dialog.
+export function parseProductInput(input: string, defaultMarket: Market = 'US'): { asin: string; market: Market }[] {
+  if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或 amazon.com / amazon.de 商品链接');
+  if (defaultMarket !== 'US' && defaultMarket !== 'DE') throw new Error('请选择美国站或德国站');
   const tokens = input.trim().split(/[\s,，;；]+/).filter(Boolean);
   if (!tokens.length) throw new Error('请至少填写一个 ASIN');
-  const result = tokens.map(token => {
-    if (/^[A-Z0-9]{10}$/i.test(token)) return token.toUpperCase();
-    try {
-      const url = new URL(token);
-      if (!['www.amazon.com', 'amazon.com'].includes(url.hostname) || url.protocol !== 'https:') throw new Error();
-      const match = url.pathname.match(/\/(?:dp|gp\/product)\/([a-z0-9]{10})(?:\/|$)/i);
-      if (match) return match[1].toUpperCase();
-    } catch { /* Return one consistent validation message. */ }
-    throw new Error(`无法识别：${token.slice(0, 100)}。请填写 10 位 ASIN 或 amazon.com 商品链接。`);
-  });
-  return [...new Set(result)];
+  const result = new Map<string, Market>();
+  for (const token of tokens) {
+    let item: { asin: string; market: Market } | null = null;
+    if (/^[A-Z0-9]{10}$/i.test(token)) item = { asin: token.toUpperCase(), market: defaultMarket };
+    else {
+      try {
+        const url = new URL(token);
+        const market = marketHosts[url.hostname];
+        const match = url.pathname.match(/\/(?:dp|gp\/product)\/([a-z0-9]{10})(?:\/|$)/i);
+        if (url.protocol === 'https:' && market && match) item = { asin: match[1].toUpperCase(), market };
+      } catch { /* Return one consistent validation message. */ }
+    }
+    if (!item) throw new Error(`无法识别：${token.slice(0, 100)}。请填写 10 位 ASIN，或 amazon.com / amazon.de 商品链接。`);
+    const existing = result.get(item.asin);
+    if (existing && existing !== item.market) throw new Error(`${item.asin} 同时填写了美国站和德国站，请分开添加`);
+    result.set(item.asin, item.market);
+  }
+  return [...result].map(([asin, market]) => ({ asin, market }));
 }
 export function validateSettings(value: unknown): Settings {
   const s = value as Settings;

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { Product, Observation, DailyCell, Run, Settings } from '../shared/types.ts';
+import type { Product, Observation, DailyCell, Run, Settings, Market } from '../shared/types.ts';
 import { dayInShanghai, validateSettings } from './domain.ts';
 import { observedPromotionTypes } from '../shared/promotions.ts';
 import { availabilitySignal } from '../shared/availability.ts';
@@ -93,13 +93,24 @@ export class Store {
   products(includeRemoved = false): Product[] {
     return this.db.prepare(`SELECT * FROM products ${includeRemoved ? '' : 'WHERE removed=0'} ORDER BY createdAt, rowid`).all().map(r => ({ ...r, active: Boolean(r.active), removed: Boolean(r.removed) })) as unknown as Product[];
   }
-  addProducts(asins: string[]) {
-    const existing = new Set(this.products().map(p => p.asin));
+  // Without a marketplace an existing product keeps its own; new products default to US.
+  addProducts(asins: string[], markets: Partial<Record<string, Market>> = {}) {
+    const existing = new Map(this.products(true).map(p => [p.asin, p]));
+    const active = new Set(this.products().map(p => p.asin));
     const unique = [...new Set(asins)];
     if (unique.some(a => !/^[A-Z0-9]{10}$/.test(a))) throw new Error('ASIN 格式错误');
-    if (existing.size + unique.filter(a => !existing.has(a)).length > 50) throw new Error('最多关注 50 个 ASIN，请先移除不再关注的商品');
-    const stmt = this.db.prepare('INSERT INTO products(asin,createdAt) VALUES (?,?) ON CONFLICT(asin) DO UPDATE SET removed=0, active=1');
-    for (const asin of unique) stmt.run(asin, new Date().toISOString());
+    if (active.size + unique.filter(a => !active.has(a)).length > 50) throw new Error('最多关注 50 个 ASIN，请先移除不再关注的商品');
+    const label = (market: Market) => market === 'DE' ? '德国站' : '美国站';
+    for (const asin of unique) {
+      const current = existing.get(asin); const market = markets[asin];
+      if (current && market && current.market !== market && this.db.prepare('SELECT 1 FROM observations WHERE asin=? LIMIT 1').get(asin)) throw new Error(`${asin} 已有${label(current.market)}历史记录，不能改为${label(market)}；如需监控另一站点，请先移除`);
+    }
+    const stmt = this.db.prepare('INSERT INTO products(asin,market,createdAt) VALUES (?,?,?) ON CONFLICT(asin) DO UPDATE SET removed=0, active=1');
+    const move = this.db.prepare('UPDATE products SET market=? WHERE asin=?');
+    for (const asin of unique) {
+      stmt.run(asin, markets[asin] || 'US', new Date().toISOString());
+      if (markets[asin] && existing.get(asin)?.market !== markets[asin]) move.run(markets[asin]!, asin);
+    }
   }
   updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null; brand?: string }) {
     if (!this.db.prepare('SELECT 1 FROM products WHERE asin=?').get(asin)) throw new Error('商品不存在');

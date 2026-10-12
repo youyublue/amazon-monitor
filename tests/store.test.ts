@@ -207,3 +207,16 @@ test('existing products gain a brand from US titles once, while German titles wa
     assert.equal(store.products().find(p => p.asin === 'B0GGRSMXKN')?.brand, 'roborock');
   } finally { store.close(); rmSync(dir, { recursive: true }); }
 });
+test('adding products records their marketplace and refuses to move one with history', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0HGG56797', 'B0GDXV2KJ4'], { B0HGG56797: 'DE' });
+    assert.deepEqual(store.products().map(p => [p.asin, p.market]), [['B0HGG56797', 'DE'], ['B0GDXV2KJ4', 'US']]);
+    store.addProducts(['B0GDXV2KJ4'], { B0GDXV2KJ4: 'DE' });
+    assert.equal(store.products().find(p => p.asin === 'B0GDXV2KJ4')?.market, 'DE');
+    store.saveObservation(failedObservation('B0HGG56797', '10115', 'timeout', 'failed', '2026-10-13T01:00:00Z', 'DE'));
+    assert.throws(() => store.addProducts(['B0HGG56797'], { B0HGG56797: 'US' }), /历史/);
+    store.addProducts(['B0HGG56797']);
+    assert.equal(store.products().find(p => p.asin === 'B0HGG56797')?.market, 'DE');
+  } finally { store.close(); }
+});

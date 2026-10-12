@@ -6,7 +6,7 @@ import seed from '../shared/seed.json' with { type: 'json' };
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
 import { Queue } from './queue.ts';
-import { dayInShanghai, parseAsins } from './domain.ts';
+import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
 import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
@@ -56,7 +56,7 @@ app.get('/api/dashboard', (req, res) => {
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 1 });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 2 });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -69,7 +69,12 @@ app.get('/api/evidence/:id/image', (req, res) => {
   if (!image || !/^\d{4}-\d{2}-\d{2}\/[A-Z0-9]{10}-\d+-[a-f0-9]{8}\.png$/.test(image)) { res.status(404).json({ error: '这次记录没有保存截图' }); return; }
   res.sendFile(path.join(dataDir, 'screenshots', image));
 });
-app.post('/api/products', (req, res) => { const asins = parseAsins(req.body?.input); store.addProducts(asins); imageWorker.enqueue(asins); res.json({ added: asins.length }); });
+app.post('/api/products', (req, res) => {
+  const entries = parseProductInput(req.body?.input, req.body?.market ?? 'US');
+  const asins = entries.map(e => e.asin);
+  store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market]))); imageWorker.enqueue(asins);
+  res.json({ added: asins.length, markets: entries });
+});
 app.patch('/api/products/:asin', (req, res) => {
   const patch: { active?: boolean; removed?: boolean; brand?: string } = {};
   if (typeof req.body.active === 'boolean') patch.active = req.body.active;

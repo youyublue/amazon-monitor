@@ -219,3 +219,4 @@
 .day-rating em{margin-left:4px;font-size:10px;font-style:normal;font-weight:600}
 .day-rating .rating-up{color:#2f7d4a}.day-rating .rating-down{color:#c0392b}
 .compact-table .day-rating{border-top:0;padding-top:0}
+.add-market{margin:14px 0 0}.add-market select{height:34px;padding:0 8px;border:1px solid #dce3dc;border-radius:7px;background:#fff;color:#263e36;font:inherit;font-size:12px}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseObservation, parseAsins, dayInShanghai, scheduleDue, priceScheduleSlot } from '../server/domain.ts';
+import { parseObservation, parseProductInput, dayInShanghai, scheduleDue, priceScheduleSlot } from '../server/domain.ts';
 import type { RawPage } from '../shared/types.ts';
 
 const base = (change: Partial<RawPage> = {}): RawPage => ({
@@ -152,9 +152,17 @@ test('German page verifies site, ZIP and EUR, and parses German ratings', () => 
   assert.equal(parseObservation('B0GDXV2KJ4', '10115', { ...raw, locationText: 'Liefern nach 10001' }, '2026-09-18T01:00:00Z', 'DE').status, 'mismatch');
 });
 test('ASIN input accepts US product URLs, deduplicates and rejects foreign or malformed entries', () => {
-  assert.deepEqual(parseAsins('B0GDXV2KJ4\nhttps://www.amazon.com/dp/B0GGRSMXKN?th=1 B0GDXV2KJ4'), ['B0GDXV2KJ4', 'B0GGRSMXKN']);
-  assert.throws(() => parseAsins('https://www.amazon.de/dp/B0GGRSMXKN'));
-  assert.throws(() => parseAsins('garbage'));
+  assert.deepEqual(parseProductInput('B0GDXV2KJ4\nhttps://www.amazon.com/dp/B0GGRSMXKN?th=1 B0GDXV2KJ4'), [{ asin: 'B0GDXV2KJ4', market: 'US' }, { asin: 'B0GGRSMXKN', market: 'US' }]);
+  assert.throws(() => parseProductInput('garbage'));
+  assert.throws(() => parseProductInput('https://www.amazon.co.uk/dp/B0GGRSMXKN'), /amazon\.com|amazon\.de/);
+});
+test('links choose their own marketplace while bare ASINs follow the selected one', () => {
+  assert.deepEqual(parseProductInput('https://www.amazon.de/dp/B0HGG56797 B0F2TF7RJP https://amazon.com/gp/product/b0ggrsmxkn', 'DE'), [
+    { asin: 'B0HGG56797', market: 'DE' }, { asin: 'B0F2TF7RJP', market: 'DE' }, { asin: 'B0GGRSMXKN', market: 'US' },
+  ]);
+  assert.deepEqual(parseProductInput('https://www.amazon.de/-/en/Some-Title/dp/B0HGG56797/ref=sr_1_1'), [{ asin: 'B0HGG56797', market: 'DE' }]);
+  assert.throws(() => parseProductInput('https://www.amazon.de/dp/B0HGG56797 https://www.amazon.com/dp/B0HGG56797'), /同时/);
+  assert.throws(() => parseProductInput('B0GDXV2KJ4', 'UK' as never));
 });
 test('schedule uses Shanghai calendar date and catches up only today', () => {
   assert.equal(dayInShanghai('2026-09-17T17:00:00Z'), '2026-09-18');

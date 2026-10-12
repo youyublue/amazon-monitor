@@ -18,6 +18,15 @@ const activity = { active: '有活动', none: '未发现活动', unknown: '活�
 const status = { complete: '完整记录', partial: '部分字段缺失', failed: '采集失败', blocked: '待人工验证', mismatch: '口径核验失败' };
 type BrowserStatus = { runId: number; asin: string; market: 'US' | 'DE'; open: boolean; visible: boolean; pages: { index: number; selected: boolean; state: 'product' | 'verification' | 'other' | 'loading'; url: string; asin: string | null; location: string; price: string }[] };
 const missingNames: Record<string, string> = { price: '普通买家价', activity: '活动', rating: '星级', ratingsCount: '评价总数' };
+// Mirrors the server's link rule only to preview the result; the server still validates every line.
+const detectedMarkets = (text: string, fallback: 'US' | 'DE' = 'US') => {
+  const counts = new Map<string, number>();
+  for (const token of new Set(text.trim().split(/[\s,，;；]+/).filter(Boolean))) {
+    const market = /^https:\/\/(?:www\.)?amazon\.de\//i.test(token) ? 'DE' : /^https:\/\/(?:www\.)?amazon\.com\//i.test(token) ? 'US' : /^[A-Z0-9]{10}$/i.test(token) ? fallback : null;
+    if (market) counts.set(market, (counts.get(market) || 0) + 1);
+  }
+  return [...counts];
+};
 const lanMode = !['127.0.0.1', 'localhost'].includes(window.location.hostname);
 async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -88,7 +97,7 @@ function App() {
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem('asin-diary:density') !== 'detail'; } catch { return true; } });
   const [captionOpen, setCaptionOpen] = useState(false);
   useEffect(() => { try { localStorage.setItem('asin-diary:density', compact ? 'compact' : 'detail'); } catch { /* Density is only a per-browser convenience. */ } }, [compact]);
-  const [input, setInput] = useState(''); const [settings, setSettings] = useState<Settings | null>(null);
+  const [input, setInput] = useState(''); const [addMarket, setAddMarket] = useState<'US' | 'DE'>('US'); const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0); const scrollRef = useRef<HTMLDivElement>(null); const scrollKey = useRef('');
   const query = `from=${from}&to=${to}&archived=${archived}`;
@@ -202,7 +211,7 @@ function App() {
         {data && data.queueDeferralVersion !== 2 && !collectorNeedsRestart && <div className="restart-alert">德国站访问验证流程已更新，后台仍是旧版本。请在原 iTerm2 窗口停止并重新运行“启动亚马逊监控-局域网.command”；重启后才能暂停供人工验证并沿用同一浏览器继续采集。</div>}
         {data && data.checkoutDetectionVersion !== 1 && <div className="restart-alert">结账优惠识别已修正，当前后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行“启动亚马逊监控-局域网.command”；历史修正已保存，重启后新采集才会使用修正后的规则。</div>}
         {data && data.dailyLowestPriceVersion !== 1 && <div className="restart-alert">当天最低价口径已更新，后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本；重启后历史每日表和 Excel 会按当天最低价显示。</div>}
-        {data && data.catalogVersion !== 1 && <div className="restart-alert">品牌筛选和 BSR 排名已更新，后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本；重启后才会识别品牌并记录 BSR，历史价格记录不受影响。</div>}
+        {data && data.catalogVersion !== 2 && <div className="restart-alert">品牌、BSR 和按站点添加商品已更新，后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本；重启后才能添加德国站链接、识别品牌并记录 BSR，历史价格记录不受影响。</div>}
         {data && data.germanVisibleVersion !== 1 && <div className="restart-alert">德国站可见采集已更新，但后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本；重启后德国站价格采集将使用可见 Chrome。</div>}
         {collectorNeedsRestart && <div className="restart-alert">验证采集逻辑已更新，当前后台仍在运行旧版本。请在原 iTerm2 窗口按 Ctrl+C，再重新运行“启动亚马逊监控-局域网.command”；暂停任务和已有数据会保留。</div>}
         {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="关闭错误提示">×</button></div>}
@@ -239,14 +248,16 @@ function App() {
       </div>}
     </main>{notice && <div className="toast" role="status">{notice}</div>}
     {dialog === 'add' && <Modal title="新增关注商品" close={closeAdd}>
-      <p className="muted">输入美国站 ASIN 或商品链接，每行一个。重复项会自动合并，已移除的商品会恢复关注。</p>
+      <p className="muted">输入 ASIN 或商品链接，每行一个。链接按域名自动识别站点（amazon.com 为美国站，amazon.de 为德国站）；只填 ASIN 的按下方选择的站点添加。重复项会自动合并，已移除的商品会恢复关注。</p>
       <form onSubmit={async e => {
         e.preventDefault();
-        if (await action(() => api('/api/products', 'POST', { input }), '已加入关注清单，正在后台获取主图')) {
+        if (await action(() => api('/api/products', 'POST', { input, market: addMarket }), '已加入关注清单，正在后台获取主图')) {
           setInput(''); setDialog(addFromManage ? 'manage' : null);
         }
       }}>
-        <textarea autoFocus rows={7} placeholder={'B0GDXV2KJ4\nhttps://www.amazon.com/dp/B0GGRSMXKN'} value={input} onChange={e => setInput(e.target.value)} required aria-label="ASIN 或商品链接"/>
+        <textarea autoFocus rows={7} placeholder={'B0GDXV2KJ4\nhttps://www.amazon.com/dp/B0GGRSMXKN\nhttps://www.amazon.de/dp/B0HGG56797'} value={input} onChange={e => setInput(e.target.value)} required aria-label="ASIN 或商品链接"/>
+        <label className="field-label add-market">只填 ASIN 时的站点<select value={addMarket} onChange={e => setAddMarket(e.target.value as 'US' | 'DE')}><option value="US">美国站 · amazon.com</option><option value="DE">德国站 · amazon.de</option></select></label>
+        {detectedMarkets(input, addMarket).length > 0 && <p className="muted small">识别结果：{detectedMarkets(input, addMarket).map(([market, count]) => `${market === 'DE' ? '德国站' : '美国站'} ${count} 个`).join('，')}</p>}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions"><span className="muted small">最多关注 50 个 ASIN</span><div className="modal-actions-buttons"><button className="button" type="button" onClick={closeAdd}>{addFromManage ? '返回清单' : '取消'}</button><button className="button primary" disabled={busy}>确认新增</button></div></div>
       </form>
