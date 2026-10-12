@@ -16,6 +16,7 @@ import { ReviewCollector } from './review-collector.ts';
 import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
+import { filterProducts, type BrandGroup } from '../shared/catalog.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
@@ -55,7 +56,7 @@ app.get('/api/dashboard', (req, res) => {
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1 });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 1 });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -70,10 +71,11 @@ app.get('/api/evidence/:id/image', (req, res) => {
 });
 app.post('/api/products', (req, res) => { const asins = parseAsins(req.body?.input); store.addProducts(asins); imageWorker.enqueue(asins); res.json({ added: asins.length }); });
 app.patch('/api/products/:asin', (req, res) => {
-  const patch: { active?: boolean; removed?: boolean } = {};
+  const patch: { active?: boolean; removed?: boolean; brand?: string } = {};
   if (typeof req.body.active === 'boolean') patch.active = req.body.active;
   if (req.body.removed === true) patch.removed = true;
-  if (!Object.keys(patch).length) throw new Error('请指定暂停、启用或移除');
+  if (req.body.brand !== undefined) { if (typeof req.body.brand !== 'string') throw new Error('品牌格式错误'); patch.brand = req.body.brand; }
+  if (!Object.keys(patch).length) throw new Error('请指定暂停、启用、移除或品牌');
   store.updateProduct(String(req.params.asin), patch); res.json({ ok: true });
 });
 app.put('/api/settings', (req, res) => { if (store.activeRun() || reviews.activeRun()) throw new Error('请先结束当前采集任务，再修改采集设置'); res.json(store.setSettings(req.body)); });
@@ -115,7 +117,10 @@ app.get('/api/browser/status', async (_req, res) => {
 });
 app.get('/api/export', async (req, res) => {
   const { from, to, days } = range(req.query);
-  const buffer = await exportWorkbook(store.products(req.query.archived === 'true'), days, store.daily(from, to));
+  const group = typeof req.query.group === 'string' ? req.query.group : 'all';
+  if (!['all', 'own', 'competitor'].includes(group)) throw new Error('筛选分组错误');
+  const products = filterProducts(store.products(req.query.archived === 'true'), { group: group as BrandGroup, brand: typeof req.query.brand === 'string' ? req.query.brand : '' });
+  const buffer = await exportWorkbook(products, days, store.daily(from, to));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
 });

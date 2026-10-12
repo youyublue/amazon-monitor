@@ -173,3 +173,12 @@ test('price schedule uses the latest Beijing-time slot without backfilling misse
   assert.equal(priceScheduleSlot('2026-09-18T02:25:00Z', '09:30', 1), '2026-09-18T09:30');
   assert.equal(priceScheduleSlot('2026-09-18T02:31:00Z', '09:30', 1), '2026-09-18T10:30');
 });
+test('BSR ranks are kept with their source text and do not affect record completeness', () => {
+  const ranked = parse({ bsrText: 'Best Sellers Rank #375 in Home & Kitchen (See Top 100 in Home & Kitchen) #2 in Robotic Vacuums' });
+  assert.deepEqual(ranked.bsrRanks, [{ rank: 375, category: 'Home & Kitchen' }, { rank: 2, category: 'Robotic Vacuums' }]);
+  assert.match(ranked.bsrText || '', /#2 in Robotic Vacuums/);
+  assert.equal(ranked.status, 'complete');
+  const missing = parse();
+  assert.deepEqual(missing.bsrRanks, []);
+  assert.equal(missing.status, 'complete');
+});

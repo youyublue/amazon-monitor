@@ -68,6 +68,10 @@ export function readProductPage(): RawPage {
   const body = document.body.innerText.slice(0, 1500);
   const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access/i.test(body);
   const title = text('#productTitle');
+  // Best Sellers Rank sits in a collapsed product-details expander, so it is read
+  // from the DOM text rather than requiring the row to be visible.
+  const bsrRow = [...document.querySelectorAll('#prodDetails tr, #productDetails_detailBullets_sections1 tr, #detailBulletsWrapper_feature_div li, #detailBullets_feature_div li')]
+    .find(e => /Best Sellers Rank|Bestseller-Rang/i.test(e.textContent || ''));
   const account = text('#nav-link-accountList-nav-line-1');
   // This function is serialized into Chrome by page.evaluate, so offer selection
   // must stay inside it rather than reference a server-side helper.
@@ -81,7 +85,7 @@ export function readProductPage(): RawPage {
     ...selectedPrice, memberPriceText: priceIn(prime),
     referencePriceText: reference?.text || '', referencePriceLabel: reference?.label, strikethroughPresent: priceRoot && priceIn(priceRoot) ? Boolean(reference) : null,
     ratingText: find('#acrPopover')?.getAttribute('title') || text('#averageCustomerReviews .a-icon-alt'),
-    countText: text('#acrCustomerReviewText'), couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
+    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
     availabilityText: text('#availability'), productLoaded: Boolean(title),
     promotionRegionLoaded: Boolean(buybox && priceRoot), blocked,
     signedIn: Boolean(account && !/sign in|anmelden/i.test(account)),

@@ -2,6 +2,7 @@ import { Store } from './store.ts';
 import type { Run, Settings, Observation, Market } from '../shared/types.ts';
 import { dayInShanghai, failedObservation, priceScheduleSlot } from './domain.ts';
 import { VisitGate } from './visit-gate.ts';
+import { brandFromByline } from '../shared/catalog.ts';
 
 export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void> }
 export class Queue {
@@ -95,7 +96,11 @@ export class Queue {
       this.store.db.exec('BEGIN');
       try {
         this.store.saveObservation(observation, run.id);
-        if (['complete', 'partial'].includes(observation.status)) this.store.updateProduct(asin, { ...(observation.raw?.title ? { title: observation.raw.title } : {}), ...(image ? { image } : {}) });
+        if (['complete', 'partial'].includes(observation.status)) {
+          this.store.updateProduct(asin, { ...(observation.raw?.title ? { title: observation.raw.title } : {}), ...(image ? { image } : {}) });
+          const brand = brandFromByline(observation.raw?.bylineText || '');
+          if (brand) this.store.updateAutoBrand(asin, brand);
+        }
         this.store.updateRun({ ...run, nextIndex: run.nextIndex + 1,
           successes: run.successes + Number(observation.status === 'complete'), partials: run.partials + Number(observation.status === 'partial'),
           failures: run.failures + Number(!['complete', 'partial'].includes(observation.status)), message: ['complete', 'partial'].includes(observation.status) ? `${asin} 已记录` : `${asin} 末尾重试仍未成功，已保留失败记录` });

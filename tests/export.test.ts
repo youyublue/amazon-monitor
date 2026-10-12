@@ -6,7 +6,7 @@ import { failedObservation } from '../server/domain.ts';
 import { Store } from '../server/store.ts';
 test('Excel preserves numeric prices, approximate counts, missing values and distinct Prime pricing', async () => {
   const o = { ...failedObservation('B0GDXV2KJ4', '10001', '', 'complete', '2026-09-18T01:00:00Z'), id: 1, priceCents: 13699, memberPriceCents: 9999, referencePriceCents: 13799, referencePriceLabel: 'List Price' as const, strikethroughPresent: true, rating: 4.3, ratingsCount: 1800, ratingsApproximate: true, ratingsRaw: '1.8k', activity: 'active' as const, dealText: 'Prime Member Price', codeText: 'Use code SAVE5', error: null };
-  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'Robot', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt }], ['2026-09-17', '2026-09-18'], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
+  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'Robot', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt, brand: '', brandSource: '' }], ['2026-09-17', '2026-09-18'], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   assert.deepEqual(workbook.worksheets.map(s => s.name), ['竞品活动', '竞品评分']);
   assert.equal(workbook.getWorksheet('竞品活动')!.getCell('O3').value, 99.99);
@@ -25,7 +25,7 @@ test('Excel preserves numeric prices, approximate counts, missing values and dis
 });
 test('Excel headline matches the coupon estimate displayed in the daily cell', async () => {
   const o = { ...failedObservation('B0DWX69JVG', '10001', '', 'complete', '2026-09-25T09:11:43Z'), id: 1, priceCents: 29999, currency: 'USD' as const, estimatedPriceCents: 24999, couponText: 'Apply $50 coupon', activity: 'active' as const, strikethroughPresent: false, missing: [], error: null };
-  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'Robot', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
+  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'Robot', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt, brand: '', brandSource: '' }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   const sheet = workbook.getWorksheet('竞品活动')!;
   assert.equal(sheet.getCell('C3').value, 249.99);
@@ -38,7 +38,7 @@ test('Excel headline matches the coupon estimate displayed in the daily cell', a
 });
 test('Excel keeps an automatic checkout discount separate from claim codes and the page quote', async () => {
   const o = { ...failedObservation('B0GZVZZJDL', '90003', '', 'complete', '2026-09-27T23:38:50.334Z'), id: 311, priceCents: 27999, currency: 'USD' as const, estimatedPriceCents: 17079, estimatedPriceSource: 'checkout' as const, checkoutText: 'Save 39% at checkout Terms', promotionTypes: ['CHECKOUT' as const], activity: 'active' as const, missing: [], error: null };
-  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'ILIFE D90', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
+  const buffer = await exportWorkbook([{ asin: o.asin, market: 'US', title: 'ILIFE D90', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt, brand: '', brandSource: '' }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   const sheet = workbook.getWorksheet('竞品活动')!;
   assert.equal(sheet.getCell('C3').value, 170.79);
@@ -68,7 +68,7 @@ test('historical coupon plus checkout row exports the same daily minimum as the 
 });
 test('German Excel row links to amazon.de and preserves an RRP strikethrough in euros', async () => {
   const o = { ...failedObservation('B0H4PYWXWZ', '10115', '', 'complete', '2026-09-18T01:00:00Z', 'DE'), id: 1, priceCents: 22900, referencePriceCents: 29900, referencePriceLabel: 'RRP', strikethroughPresent: true, currency: 'EUR' as const, missing: [], error: null };
-  const buffer = await exportWorkbook([{ asin: o.asin, market: 'DE', title: 'S90', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
+  const buffer = await exportWorkbook([{ asin: o.asin, market: 'DE', title: 'S90', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt, brand: '', brandSource: '' }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   const sheet = workbook.getWorksheet('竞品活动')!;
   assert.deepEqual(sheet.getCell('A3').value, { text: o.asin, hyperlink: 'https://www.amazon.de/dp/B0H4PYWXWZ' });

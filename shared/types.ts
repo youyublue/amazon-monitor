@@ -1,3 +1,4 @@
+import type { BsrRank } from './catalog.ts';
 export type Activity = 'active' | 'none' | 'unknown';
 export type PromotionType = 'BD' | 'LD' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'UNCLASSIFIED';
 export type Market = 'US' | 'DE';
@@ -6,7 +7,7 @@ export interface OcrLine { text: string; confidence: number; x: number; y: numbe
 export interface Evidence { image: string; ocr: OcrLine[]; warning: string | null; sources: Record<string, 'dom' | 'ocr' | 'manual'> }
 export interface RawPage {
   url: string; selectedAsin: string | null; title: string; image: string | null;
-  locationText: string; priceText: string; memberPriceText?: string; priceBasis?: 'regular' | 'display'; referencePriceText?: string; referencePriceLabel?: string; strikethroughPresent?: boolean | null; ratingText: string; countText: string;
+  locationText: string; priceText: string; memberPriceText?: string; priceBasis?: 'regular' | 'display'; referencePriceText?: string; referencePriceLabel?: string; strikethroughPresent?: boolean | null; ratingText: string; countText: string; bylineText?: string; bsrText?: string;
   couponTexts: string[]; dealTexts: string[]; codeTexts?: string[]; checkoutTexts?: string[]; availabilityText: string;
   productLoaded: boolean; promotionRegionLoaded: boolean; blocked: boolean; signedIn: boolean;
 }
@@ -17,10 +18,12 @@ export interface Observation {
   estimatedPriceCents: number | null; estimatedPriceSource?: 'coupon' | 'code' | 'checkout' | null; dealText: string; codeText?: string; checkoutText?: string; promotionTypes?: PromotionType[]; activity: Activity;
   rating: number | null; ratingsCount: number | null; ratingsApproximate: boolean; ratingsRaw: string;
   availability: string; raw: RawPage | null; evidence?: Evidence;
+  bsrText?: string; bsrRanks?: BsrRank[];
   correctionOf?: number; correctionNote?: string;
 }
 export interface Product {
   asin: string; market: Market; title: string; image: string | null; active: boolean; removed: boolean; createdAt: string; note: string;
+  brand: string; brandSource: 'auto' | 'manual' | '';
 }
 export interface Settings { zip: string; deZip: string; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai' }
 export interface Run {
@@ -34,4 +37,4 @@ export interface Run {
 export interface DailyPromotion { type: PromotionType; observedAt: string; priceCents: number | null; currency: Observation['currency'] }
 export interface DailyAvailability { outOfStock: boolean; capturedAt: string; rawText: string }
 export interface DailyCell { asin: string; day: string; selected: Observation | null; lowestPrice?: Observation | null; latest: Observation; attempts: number; observedPromotions?: DailyPromotion[]; availability?: DailyAvailability | null }
-export interface Dashboard { products: Product[]; days: string[]; cells: DailyCell[]; settings: Settings; run: Run | null; lastRun: Run | null; today: string; reviewBusy?: boolean; retryAsins?: string[]; collectorVerificationVersion?: number; queueDeferralVersion?: number; checkoutDetectionVersion?: number; dailyLowestPriceVersion?: number; germanVisibleVersion?: number }
+export interface Dashboard { products: Product[]; days: string[]; cells: DailyCell[]; settings: Settings; run: Run | null; lastRun: Run | null; today: string; reviewBusy?: boolean; retryAsins?: string[]; collectorVerificationVersion?: number; queueDeferralVersion?: number; checkoutDetectionVersion?: number; dailyLowestPriceVersion?: number; germanVisibleVersion?: number; catalogVersion?: number }

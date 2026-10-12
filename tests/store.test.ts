@@ -187,3 +187,23 @@ test('failed ASIN selection survives restart and uses the last attempt within it
     assert.deepEqual(store.failedAsins(run.id), [failed]); assert.equal(store.run(run.id)?.status, 'completed');
   } finally { store.close(); rmSync(dir, { recursive: true }); }
 });
+test('existing products gain a brand from US titles once, while German titles wait for the store byline', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-brand-')); const file = path.join(dir, 'old.sqlite');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE products (asin TEXT PRIMARY KEY, market TEXT NOT NULL DEFAULT 'US', title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, removed INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, note TEXT NOT NULL DEFAULT ''); INSERT INTO meta VALUES ('seeded','true'); INSERT INTO meta VALUES ('german-market-v1','true'); INSERT INTO products VALUES ('B0GGRSMXKN','US','roborock 2026 New Qrevo S Pro',NULL,1,0,'2026-09-18',''); INSERT INTO products VALUES ('B0F2TF7RJP','DE','E3 Saugroboter ohne Wischfunktion',NULL,1,0,'2026-09-18','');");
+  old.close();
+  let store = new Store(file);
+  try {
+    store.seed([]);
+    assert.deepEqual(store.products().map(p => [p.asin, p.brand, p.brandSource]), [['B0GGRSMXKN', 'roborock', 'auto'], ['B0F2TF7RJP', '', '']]);
+    store.updateAutoBrand('B0F2TF7RJP', 'EASINE');
+    store.updateProduct('B0GGRSMXKN', { brand: 'Roborock' });
+    store.updateAutoBrand('B0GGRSMXKN', 'roborock');
+    store.close(); store = new Store(file); store.seed([]);
+    assert.deepEqual(store.products().map(p => [p.asin, p.brand, p.brandSource]), [['B0GGRSMXKN', 'Roborock', 'manual'], ['B0F2TF7RJP', 'EASINE', 'auto']]);
+    store.updateProduct('B0GGRSMXKN', { brand: '' });
+    assert.deepEqual(store.products().find(p => p.asin === 'B0GGRSMXKN')?.brandSource, '');
+    store.updateAutoBrand('B0GGRSMXKN', 'roborock');
+    assert.equal(store.products().find(p => p.asin === 'B0GGRSMXKN')?.brand, 'roborock');
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});

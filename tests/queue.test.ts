@@ -210,13 +210,14 @@ test('a successful later capture fills a missing product image without changing 
   const queue = new Queue(store, { async open() {}, async close() {}, async captureMainImage() { return screenshot; }, async capture(asin, settings) {
     return { ...failedObservation(asin, settings.zip, '', 'complete'), error: null, raw: {
       url: `https://www.amazon.com/dp/${asin}`, selectedAsin: asin, title: 'Robot vacuum', image,
-      locationText: 'New York 10001', priceText: '$99.99', ratingText: '4.5', countText: '1,000 ratings', couponTexts: [], dealTexts: [], availabilityText: 'In Stock', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+      locationText: 'New York 10001', priceText: '$99.99', ratingText: '4.5', countText: '1,000 ratings', couponTexts: [], dealTexts: [], availabilityText: 'In Stock', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false, bylineText: 'Visit the EASINE Store',
     } };
   } }, async (_asin, captured) => { assert.equal(captured, screenshot); return '/product-images/B0GDXV2KJ4.png?v=1'; });
   try {
     const run = queue.start('manual'); await queue.processing;
     assert.equal(store.products()[0].image, '/product-images/B0GDXV2KJ4.png?v=1');
     assert.equal(store.products()[0].title, 'Robot vacuum');
+    assert.equal(store.products()[0].brand, 'EASINE');
     assert.equal(store.observations('B0GDXV2KJ4', run.day)[0].raw?.image, image);
   } finally { await queue.stop(); store.close(); }
 });

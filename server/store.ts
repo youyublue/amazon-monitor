@@ -6,6 +6,7 @@ import { dayInShanghai, validateSettings } from './domain.ts';
 import { observedPromotionTypes } from '../shared/promotions.ts';
 import { availabilitySignal } from '../shared/availability.ts';
 import { displayPrice } from '../shared/pricing.ts';
+import { brandFromTitle, normalizeBrand } from '../shared/catalog.ts';
 
 export const defaults: Settings = { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
@@ -23,6 +24,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS observations_day ON observations(day,asin,capturedAt);`);
     if (!this.db.prepare('PRAGMA table_info(products)').all().some(row => row.name === 'market')) this.db.exec("ALTER TABLE products ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
     if (!this.db.prepare('PRAGMA table_info(runs)').all().some(row => row.name === 'slot')) this.db.exec('ALTER TABLE runs ADD COLUMN slot TEXT');
+    const productColumns = new Set(this.db.prepare('PRAGMA table_info(products)').all().map(row => String(row.name)));
+    if (!productColumns.has('brand')) this.db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
+    if (!productColumns.has('brandSource')) this.db.exec("ALTER TABLE products ADD COLUMN brandSource TEXT NOT NULL DEFAULT ''");
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT id,day,payload FROM runs WHERE kind='scheduled' AND slot IS NULL").all()) {
@@ -58,6 +62,7 @@ export class Store {
     this.migrateGermanProducts();
   }
   migrateGermanProducts() {
+    this.migrateBrands();
     if (this.db.prepare("SELECT 1 FROM meta WHERE key='german-market-v1'").get()) return;
     this.db.exec('BEGIN');
     try {
@@ -66,6 +71,24 @@ export class Store {
       this.db.prepare("INSERT INTO meta VALUES ('german-market-v1','true')").run();
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  // One-time backfill from US titles; German titles start with model numbers, so
+  // those products get their brand from the store byline on the next capture.
+  migrateBrands() {
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key='brand-v1'").get()) return;
+    this.db.exec('BEGIN');
+    try {
+      const update = this.db.prepare("UPDATE products SET brand=?, brandSource='auto' WHERE asin=? AND brandSource=''");
+      for (const row of this.db.prepare("SELECT asin,title FROM products WHERE market='US'").all()) {
+        const brand = brandFromTitle(String(row.title));
+        if (brand) update.run(brand, String(row.asin));
+      }
+      this.db.prepare("INSERT INTO meta VALUES ('brand-v1','true')").run();
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  updateAutoBrand(asin: string, brand: string) {
+    this.db.prepare("UPDATE products SET brand=?, brandSource='auto' WHERE asin=? AND brandSource<>'manual'").run(normalizeBrand(brand), asin);
   }
   products(includeRemoved = false): Product[] {
     return this.db.prepare(`SELECT * FROM products ${includeRemoved ? '' : 'WHERE removed=0'} ORDER BY createdAt, rowid`).all().map(r => ({ ...r, active: Boolean(r.active), removed: Boolean(r.removed) })) as unknown as Product[];
@@ -78,8 +101,10 @@ export class Store {
     const stmt = this.db.prepare('INSERT INTO products(asin,createdAt) VALUES (?,?) ON CONFLICT(asin) DO UPDATE SET removed=0, active=1');
     for (const asin of unique) stmt.run(asin, new Date().toISOString());
   }
-  updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null }) {
+  updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null; brand?: string }) {
     if (!this.db.prepare('SELECT 1 FROM products WHERE asin=?').get(asin)) throw new Error('商品不存在');
+    // A manual brand is kept until it is cleared; clearing lets the next capture fill it again.
+    if (patch.brand !== undefined) { const brand = normalizeBrand(patch.brand); this.db.prepare('UPDATE products SET brand=?, brandSource=? WHERE asin=?').run(brand, brand ? 'manual' : '', asin); }
     for (const key of ['active', 'removed', 'title', 'image'] as const) {
       if (patch[key] !== undefined) this.db.prepare(`UPDATE products SET ${key}=? WHERE asin=?`).run(typeof patch[key] === 'boolean' ? Number(patch[key]) : patch[key] as string | null, asin);
     }

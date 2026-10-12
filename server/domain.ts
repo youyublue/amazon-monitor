@@ -1,6 +1,7 @@
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { classifyPromotions } from '../shared/promotions.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
+import { parseBsr } from '../shared/catalog.ts';
 
 export function dayInShanghai(date: string | Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(date));
@@ -105,6 +106,8 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   result.estimatedPriceCents = estimate?.cents ?? null;
   result.estimatedPriceSource = estimate?.source ?? null;
   result.availability = raw.availabilityText;
+  result.bsrText = (raw.bsrText || '').trim().replace(/\s+/g, ' ').slice(0, 600);
+  result.bsrRanks = parseBsr(result.bsrText);
   result.missing = [];
   if (result.priceCents === null) result.missing.push('price');
   if (result.activity === 'unknown') result.missing.push('activity');
