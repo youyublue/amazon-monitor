@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brandFromByline, brandFromTitle, filterProducts, isOwnBrand, normalizeBrand, parseBsr, roboticRank, sortByRoboticRank } from '../shared/catalog.ts';
+import { brandFromByline, brandFromTitle, filterProducts, isOwnBrand, normalizeBrand, parseBsr, roboticRank, sortByRoboticRank, tableProducts } from '../shared/catalog.ts';
 import type { Product } from '../shared/types.ts';
 
 test('brand comes from the store byline in English and German', () => {
@@ -65,4 +65,29 @@ test('own, competitor and single-brand filters', () => {
 test('rank sorting groups by marketplace and leaves unranked products last in original order', () => {
   const ranks = new Map([['A000000001', 12], ['A000000002', 3], ['A000000003', 1]]);
   assert.deepEqual(sortByRoboticRank(list, asin => ranks.get(asin) ?? null).map(p => p.asin), ['A000000002', 'A000000001', 'A000000003', 'A000000004']);
+});
+test('Japanese and Mexican store bylines resolve to the brand', () => {
+  assert.equal(brandFromByline('アイライフ(Ilife)のストアを表示'), 'Ilife');
+  assert.equal(isOwnBrand(brandFromByline('アイライフ(Ilife)のストアを表示')!), true);
+  assert.equal(brandFromByline('ブランド: Anker'), 'Anker');
+  assert.equal(brandFromByline('Visita la tienda de ILIFE'), 'ILIFE');
+  assert.equal(brandFromByline('Marca: Tapo'), 'Tapo');
+});
+test('Japanese and Mexican BSR formats keep every category rank', () => {
+  assert.deepEqual(parseBsr('Amazon 売れ筋ランキング ホーム＆キッチン - 7,126位 (ホーム＆キッチンの売れ筋ランキングを見る) ロボット型クリーナー - 13位'), [
+    { rank: 7126, category: 'ホーム＆キッチン' }, { rank: 13, category: 'ロボット型クリーナー' },
+  ]);
+  assert.deepEqual(parseBsr('Clasificación en los más vendidos de Amazon nº164 en Hogar y Cocina (Ver el Top 100 en Hogar y Cocina) nº1 en Robots Aspiradores'), [
+    { rank: 164, category: 'Hogar y Cocina' }, { rank: 1, category: 'Robots Aspiradores' },
+  ]);
+  assert.deepEqual(roboticRank([{ rank: 13, category: 'ロボット型クリーナー' }]), { rank: 13, category: 'ロボット型クリーナー' });
+  assert.deepEqual(roboticRank([{ rank: 1, category: 'Robots Aspiradores' }]), { rank: 1, category: 'Robots Aspiradores' });
+});
+test('each marketplace tab splits own products from competitors, unknown brands go to competitors', () => {
+  const items = [product('A000000001', 'ILIFE'), product('A000000002', 'roborock'), product('A000000003', 'EASINE', 'DE'), product('A000000004', ''), product('A000000005', 'ILIFE', 'JP')];
+  assert.deepEqual(tableProducts(items, 'US', 'own').map(p => p.asin), ['A000000001']);
+  assert.deepEqual(tableProducts(items, 'US', 'competitor').map(p => p.asin), ['A000000002', 'A000000004']);
+  assert.deepEqual(tableProducts(items, 'DE', 'own').map(p => p.asin), ['A000000003']);
+  assert.deepEqual(tableProducts(items, 'JP', 'own').map(p => p.asin), ['A000000005']);
+  assert.deepEqual(tableProducts(items, 'MX', 'competitor'), []);
 });

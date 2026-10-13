@@ -1,4 +1,5 @@
-import type { Product } from './types.ts';
+import type { Market, Product } from './types.ts';
+import { marketConfig, markets } from './markets.ts';
 
 // Brands, competitor grouping and Best Sellers Rank parsing shared by server, UI and export.
 export const ownBrands = ['ILIFE', 'EASINE'];
@@ -14,8 +15,14 @@ export function brandFromByline(text: string): string | null {
   const value = text.trim().replace(/\s+/g, ' ');
   const match = value.match(/^Visit the (.+?) Store$/i)
     || value.match(/^Besuche(?:n Sie)? den (.+?)-Store$/i)
-    || value.match(/^(?:Brand|Marke):\s*(.+)$/i);
-  return match?.[1].trim() ? normalizeBrand(match[1]) : null;
+    || value.match(/^Visita la tienda de (.+)$/i)
+    || value.match(/^(.+?)のストアを表示$/)
+    || value.match(/^(?:Brand|Marke|Marca|ブランド)[:：]\s*(.+)$/i);
+  let brand = match?.[1].trim() || '';
+  // Japanese store names add the Latin brand in brackets: アイライフ(Ilife)
+  const latin = brand.match(/[(（]([A-Za-z][A-Za-z0-9 &.-]*)[)）]/);
+  if (latin) brand = latin[1];
+  return brand ? normalizeBrand(brand) : null;
 }
 // Fallback for products captured before the byline was recorded: the leading word
 // of US titles is the brand, but German titles often start with a model number.
@@ -26,7 +33,16 @@ export function brandFromTitle(title: string): string | null {
 export const isOwnBrand = (brand: string) => ownBrands.includes(brand.trim().toUpperCase());
 
 export function parseBsr(text: string): BsrRank[] {
-  const value = text.replace(/\s+/g, ' ').replace(/\((?:See|Siehe) Top 100[^)]*\)/gi, ' ');
+  const value = text.replace(/\s+/g, ' ').replace(/\((?:See|Siehe|Ver el) Top 100[^)]*\)|\([^)]*売れ筋ランキングを見る\)/gi, ' ');
+  const jp = value.search(/売れ筋ランキング/);
+  if (jp >= 0) return [...value.slice(jp).replace(/^売れ筋ランキング\s*/, '').matchAll(/(.+?)\s+-\s+(\d{1,3}(?:,\d{3})+|\d+)位/g)]
+    .map(m => ({ rank: Number(m[2].replace(/,/g, '')), category: m[1].trim() })).filter(r => r.rank > 0 && r.category);
+  const mx = value.search(/Clasificaci[oó]n en los m[aá]s vendidos/i);
+  if (mx >= 0) return [...value.slice(mx).matchAll(/nº\s*(\d{1,3}(?:,\d{3})+|\d+) en (.+?)(?=\s+nº|\s*$)/g)]
+    .map(m => ({ rank: Number(m[1].replace(/,/g, '')), category: m[2].trim() })).filter(r => r.rank > 0 && r.category);
+  return westernRanks(value);
+}
+function westernRanks(value: string): BsrRank[] {
   const ranks: BsrRank[] = [];
   const pattern = /(?:#|Nr\.\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+) in (.+?)(?=\s+(?:#|Nr\.\s*)?(?:\d{1,3}(?:[.,]\d{3})+|\d+) in |\s*$)/g;
   const start = value.search(/Best Sellers Rank|Bestseller-Rang/i);
@@ -39,8 +55,9 @@ export function parseBsr(text: string): BsrRank[] {
   }
   return ranks;
 }
+const roboticNames = new Set(markets.flatMap(m => marketConfig[m].roboticCategories.map(name => name.toLowerCase())));
 export function roboticRank(ranks: BsrRank[] | null | undefined): BsrRank | null {
-  return ranks?.find(r => /^(?:Robotic Vacuums|Staubsaugroboter|Saugroboter|Staubsauger-Roboter)$/i.test(r.category)) || null;
+  return ranks?.find(r => roboticNames.has(r.category.toLowerCase())) || null;
 }
 
 export function filterProducts(products: Product[], filter: { group: BrandGroup; brand: string }): Product[] {
@@ -52,10 +69,15 @@ export function filterProducts(products: Product[], filter: { group: BrandGroup;
     return !brand || (p.brand || '').toUpperCase() === brand;
   });
 }
-// US and German ranks are separate lists, so ranked products are grouped by marketplace.
+// Each marketplace has its own ranking, so ranked products are grouped by marketplace.
 export function sortByRoboticRank(products: Product[], rankOf: (asin: string) => number | null): Product[] {
-  const order = (market: Product['market']) => market === 'US' ? 0 : 1;
+  const order = (market: Product['market']) => markets.indexOf(market);
   const ranked = products.filter(p => rankOf(p.asin) != null)
     .sort((a, b) => order(a.market) - order(b.market) || rankOf(a.asin)! - rankOf(b.asin)!);
   return [...ranked, ...products.filter(p => rankOf(p.asin) == null)];
+}
+export type TableSide = 'own' | 'competitor';
+// Products without a recognised brand stay visible in the competitor table.
+export function tableProducts(products: Product[], market: Market, side: TableSide): Product[] {
+  return products.filter(p => p.market === market && (side === 'own') === isOwnBrand(p.brand || ''));
 }
