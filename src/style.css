@@ -220,3 +220,10 @@
 .day-rating .rating-up{color:#2f7d4a}.day-rating .rating-down{color:#c0392b}
 .compact-table .day-rating{border-top:0;padding-top:0}
 .add-market{margin:14px 0 0}.add-market select{height:34px;padding:0 8px;border:1px solid #dce3dc;border-radius:7px;background:#fff;color:#263e36;font:inherit;font-size:12px}
+.market-tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.market-tabs button{padding:9px 16px;border:0;border-bottom:2px solid transparent;background:none;color:#6d7d74;font:inherit;font-size:13px}
+.market-tabs button.selected{border-bottom-color:var(--green);color:var(--green);font-weight:600}
+.market-tabs button span{margin-left:6px;color:#98a299;font-size:11px}
+.brand-chip.pending{background:#f6f1e6;color:#a07d43;font-weight:400}
+.day-points{color:#8a978d;font-size:10px}
+.add-brand-input{width:100%;margin-top:8px}
