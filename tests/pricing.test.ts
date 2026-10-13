@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { failedObservation } from '../server/domain.ts';
 import { displayPrice, promotionColorType } from '../shared/pricing.ts';
+import { availabilitySignal } from '../shared/availability.ts';
+import { bestEstimatedOffer } from '../shared/discounts.ts';
+import { classifyPromotions } from '../shared/promotions.ts';
 
 test('the prominent price uses a clear coupon estimate while preserving the page quote', () => {
   const o = { ...failedObservation('B0DWX69JVG', '10001', '', 'complete'), priceCents: 29999, estimatedPriceCents: 24999, couponText: 'Apply $50 coupon', activity: 'active' as const };
@@ -49,4 +52,21 @@ test('promotion colors distinguish each type and follow the displayed offer when
   assert.equal(promotionColorType({ ...base, estimatedPriceCents: 24999, couponText: 'Apply $50 coupon' }), 'COUPON');
   assert.equal(promotionColorType({ ...base, estimatedPriceCents: 26999, estimatedPriceSource: 'code', codeText: 'Save 10% with promo code ROBOT10' }), 'CODE');
   assert.equal(promotionColorType({ ...base, dealText: 'Best Deal', estimatedPriceCents: 24999, couponText: 'Apply $50 coupon' }), 'COUPON');
+});
+test('Japanese and Mexican stock text is understood', () => {
+  const o = (market: 'JP' | 'MX', availability: string) => ({ ...failedObservation('B0DZ2D6P65', '100-0001', '', 'complete', '2026-10-13T01:00:00Z', market), availability, error: null });
+  assert.equal(availabilitySignal(o('JP', '在庫あり。')), false);
+  assert.equal(availabilitySignal(o('JP', '現在お取り扱いできません。')), true);
+  assert.equal(availabilitySignal(o('JP', '一時的に在庫切れ; 入荷時期は未定です。')), true);
+  assert.equal(availabilitySignal(o('MX', 'Disponible')), false);
+  assert.equal(availabilitySignal(o('MX', 'No disponible por el momento.')), true);
+});
+test('no coupon estimate is made for Japan or Mexico', () => {
+  const o = { ...failedObservation('B0DHKQXMF9', '06600', '', 'complete', '2026-10-13T01:00:00Z', 'MX'), priceCents: 235840, couponText: 'Apply 10% coupon', error: null };
+  assert.equal(bestEstimatedOffer(o), null);
+});
+test('Japanese sale badges stay unclassified unless the type is explicit', () => {
+  assert.deepEqual(classifyPromotions(['タイムセール'], [], [], false), ['UNCLASSIFIED']);
+  assert.deepEqual(classifyPromotions(['プライム感謝祭先行セール'], [], [], false), ['UNCLASSIFIED']);
+  assert.deepEqual(classifyPromotions([], ['10%OFF クーポン'], [], false), ['COUPON']);
 });

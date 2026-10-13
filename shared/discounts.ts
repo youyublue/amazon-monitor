@@ -27,6 +27,7 @@ function estimateDiscountedPrice(text: string, priceCents: number, market: Marke
 
 export function bestEstimatedOffer(o: Observation): OfferEstimate | null {
   if (o.priceCents === null || o.priceCents <= 0) return null;
+  if (o.market === 'JP' || o.market === 'MX') return null; // Estimates are only verified for US and DE wording.
   const candidates: OfferEstimate[] = [];
   const add = (source: Source, text: string) => {
     const cents = estimateDiscountedPrice(text, o.priceCents!, o.market, source);
