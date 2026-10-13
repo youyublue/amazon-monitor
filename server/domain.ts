@@ -1,4 +1,5 @@
-import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
+import type { Currency, Market, Observation, RawPage, Settings } from '../shared/types.ts';
+import { marketConfig, marketFromHost } from '../shared/markets.ts';
 import { classifyPromotions } from '../shared/promotions.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
 import { parseBsr } from '../shared/catalog.ts';
@@ -51,15 +52,21 @@ export { validateSettings } from './settings.ts';
 export function failedObservation(asin: string, zip: string, error: string, status: Observation['status'] = 'failed', capturedAt = new Date().toISOString(), market: Market = 'US'): Observation {
   return { asin, market, zip, capturedAt, day: dayInShanghai(capturedAt), status, error, missing: ['price', 'activity', 'rating', 'ratingsCount'],
     priceCents: null, memberPriceCents: null, priceBasis: 'display', referencePriceCents: null, referencePriceLabel: null, strikethroughPresent: null, currency: null, couponText: '', estimatedPriceCents: null, dealText: '', codeText: '', checkoutText: '', promotionTypes: [], activity: 'unknown',
-    rating: null, ratingsCount: null, ratingsApproximate: false, ratingsRaw: '', availability: '', raw: null };
+    rating: null, ratingsCount: null, ratingsApproximate: false, ratingsRaw: '', availability: '', raw: null, pointsText: '', pointsRate: null };
 }
-function readMoney(text: string, market: Market): { cents: number; currency: 'USD' | 'EUR' } | null {
-  const value = text.trim();
-  const currency = /(?:US\$|USD|\$)/i.test(value) ? 'USD' : /(?:EUR|€)/i.test(value) ? 'EUR' : null;
-  if (!currency || (market === 'US' && currency !== 'USD') || (market === 'DE' && currency !== 'EUR')) return null;
-  const number = value.replace(/(?:US\$|USD|EUR|\$|€)/gi, '').trim().match(/^[\d.,]+/);
+const currencyMarks: Record<Currency, RegExp> = { USD: /US\$|USD|\$/i, EUR: /EUR|€/i, JPY: /JPY|￥|¥|円/i, MXN: /MXN|MX\$|\$/i };
+const foreignMarks: Record<Currency, RegExp> = { USD: /MX\$|MXN|€|EUR|￥|¥|JPY/i, EUR: /\$|USD|￥|¥|JPY|MXN/i, JPY: /\$|USD|€|EUR|MXN/i, MXN: /US\$|USD|€|EUR|￥|¥|JPY/i };
+// The marketplace decides the currency: Mexican pages also write pesos as "$".
+function readMoney(text: string, market: Market): { cents: number; currency: Currency } | null {
+  const value = text.trim(); const { currency, fractionDigits } = marketConfig[market];
+  if (!currencyMarks[currency].test(value) || foreignMarks[currency].test(value)) return null;
+  const number = value.replace(/US\$|MX\$|USD|EUR|JPY|MXN|\$|€|￥|¥|円/gi, '').trim().match(/^[\d.,]+/);
   if (!number) return null;
   const raw = number[0];
+  if (fractionDigits === 0) {
+    if (!/^(?:\d{1,3}(?:,\d{3})*|\d+)$/.test(raw)) return null;
+    return { cents: Number(raw.replace(/,/g, '')) * 100, currency };
+  }
   const decimal = raw.lastIndexOf('.') > raw.lastIndexOf(',') ? '.' : ',';
   const separator = raw.lastIndexOf(decimal);
   const decimalLength = separator < 0 ? 0 : raw.length - separator - 1;
@@ -76,12 +83,12 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   if (!raw.productLoaded) return reject('商品页未完整加载或页面不存在', 'failed');
   let host = '';
   try { host = new URL(raw.url).hostname; } catch { /* Rejected below. */ }
-  if (![market === 'DE' ? 'www.amazon.de' : 'www.amazon.com', market === 'DE' ? 'amazon.de' : 'amazon.com'].includes(host)) return reject('站点不符，未记录商品数据', 'mismatch');
+  if (marketFromHost(host) !== market) return reject('站点不符，未记录商品数据', 'mismatch');
   if (raw.selectedAsin !== asin) return reject(`商品变体不符：期望 ${asin}，实际 ${raw.selectedAsin || '无法验证'}`, 'mismatch');
   if (!new RegExp(`\\b${zip}\\b`).test(raw.locationText)) return reject(`配送邮编未验证为 ${zip}`, 'mismatch');
   if (raw.signedIn) return reject('采集浏览器已登录，请退出账号以保持普通买家口径', 'mismatch');
   const price = readMoney(raw.priceText, market);
-  if (raw.priceText.trim() && !price) return reject(market === 'DE' ? '德国站页面未显示欧元主报价，请检查页面币种设置' : '主报价币种或格式无法确认为美元', 'mismatch');
+  if (raw.priceText.trim() && !price) return reject(market === 'DE' ? '德国站页面未显示欧元主报价，请检查页面币种设置' : market === 'US' ? '主报价币种或格式无法确认为美元' : `${marketConfig[market].label}主报价币种或格式无法确认为 ${marketConfig[market].currency}`, 'mismatch');
   result.priceCents = price?.cents ?? null;
   result.currency = price?.currency ?? null;
   result.priceBasis = raw.priceBasis || 'display';
@@ -91,7 +98,7 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   const reference = raw.strikethroughPresent === false ? null : readMoney(raw.referencePriceText || '', market);
   result.referencePriceCents = reference && (!price || reference.currency === price.currency) ? reference.cents : null;
   result.referencePriceLabel = result.referencePriceCents !== null ? raw.referencePriceLabel || null : null;
-  const rating = raw.ratingText.match(/([0-5](?:[.,]\d+)?)\s+(?:out of|von)\s*5/i);
+  const rating = raw.ratingText.match(/([0-5](?:[.,]\d+)?)\s+(?:out of|von|de)\s*5/i) || raw.ratingText.match(/5つ星のうち\s*([0-5](?:\.\d+)?)/);
   result.rating = rating ? Number(rating[1].replace(',', '.')) : null;
   const count = raw.countText.trim().match(/^\(?\s*([\d.,]+)\s*([km]|Tsd\.?|Mio\.?)?(?:\s|\)|$)/i);
   result.ratingsRaw = raw.countText;
@@ -112,6 +119,9 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   result.estimatedPriceCents = estimate?.cents ?? null;
   result.estimatedPriceSource = estimate?.source ?? null;
   result.availability = raw.availabilityText;
+  result.pointsText = (raw.pointsText || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+  const pointsRate = result.pointsText.match(/\((\d+(?:\.\d+)?)\s*%\)/);
+  result.pointsRate = pointsRate ? Number(pointsRate[1]) : null;
   result.bsrText = (raw.bsrText || '').trim().replace(/\s+/g, ' ').slice(0, 600);
   result.bsrRanks = parseBsr(result.bsrText);
   result.missing = [];

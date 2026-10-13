@@ -8,7 +8,7 @@ export interface OcrLine { text: string; confidence: number; x: number; y: numbe
 export interface Evidence { image: string; ocr: OcrLine[]; warning: string | null; sources: Record<string, 'dom' | 'ocr' | 'manual'> }
 export interface RawPage {
   url: string; selectedAsin: string | null; title: string; image: string | null;
-  locationText: string; priceText: string; memberPriceText?: string; priceBasis?: 'regular' | 'display'; referencePriceText?: string; referencePriceLabel?: string; strikethroughPresent?: boolean | null; ratingText: string; countText: string; bylineText?: string; bsrText?: string;
+  locationText: string; priceText: string; memberPriceText?: string; priceBasis?: 'regular' | 'display'; referencePriceText?: string; referencePriceLabel?: string; strikethroughPresent?: boolean | null; ratingText: string; countText: string; bylineText?: string; bsrText?: string; pointsText?: string;
   couponTexts: string[]; dealTexts: string[]; codeTexts?: string[]; checkoutTexts?: string[]; availabilityText: string;
   productLoaded: boolean; promotionRegionLoaded: boolean; blocked: boolean; signedIn: boolean;
 }
@@ -19,7 +19,7 @@ export interface Observation {
   estimatedPriceCents: number | null; estimatedPriceSource?: 'coupon' | 'code' | 'checkout' | null; dealText: string; codeText?: string; checkoutText?: string; promotionTypes?: PromotionType[]; activity: Activity;
   rating: number | null; ratingsCount: number | null; ratingsApproximate: boolean; ratingsRaw: string;
   availability: string; raw: RawPage | null; evidence?: Evidence;
-  bsrText?: string; bsrRanks?: BsrRank[];
+  bsrText?: string; bsrRanks?: BsrRank[]; pointsText?: string; pointsRate?: number | null;
   correctionOf?: number; correctionNote?: string;
 }
 export interface Product {

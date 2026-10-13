@@ -190,3 +190,48 @@ test('BSR ranks are kept with their source text and do not affect record complet
   assert.deepEqual(missing.bsrRanks, []);
   assert.equal(missing.status, 'complete');
 });
+const jp = (change: Partial<RawPage> = {}) => parseObservation('B0DZ2D6P65', '100-0001', base({
+  url: 'https://www.amazon.co.jp/dp/B0DZ2D6P65?language=ja_JP', selectedAsin: 'B0DZ2D6P65', locationText: 'お届け先 100-0001‌',
+  priceText: '￥21,831', ratingText: '5つ星のうち4.1', countText: '(195)', referencePriceText: '￥28,980', referencePriceLabel: '参考価格', strikethroughPresent: true,
+  availabilityText: '在庫あり。', ...change,
+}), '2026-10-13T01:00:00.000Z', 'JP');
+const mx = (change: Partial<RawPage> = {}) => parseObservation('B0DHKQXMF9', '06600', base({
+  url: 'https://www.amazon.com.mx/dp/B0DHKQXMF9?language=es_MX', selectedAsin: 'B0DHKQXMF9', locationText: 'Enviar a Ciudad de México 06600',
+  priceText: '$2,358.40', ratingText: '4.4 de 5 estrellas', countText: '(2,022)', referencePriceText: '$3,209.51', referencePriceLabel: 'Precio anterior', strikethroughPresent: true,
+  availabilityText: 'Disponible', ...change,
+}), '2026-10-13T01:00:00.000Z', 'MX');
+
+test('Japanese yen has no decimals and Japanese rating text is understood', () => {
+  const o = jp();
+  assert.equal(o.status, 'complete');
+  assert.equal(o.currency, 'JPY');
+  assert.equal(o.priceCents, 2183100);
+  assert.equal(o.referencePriceCents, 2898000);
+  assert.equal(o.rating, 4.1);
+  assert.equal(o.ratingsCount, 195);
+  assert.equal(jp({ priceText: '￥21,831.5' }).status, 'mismatch');
+});
+test('Mexican pesos keep their own currency even though the symbol is $', () => {
+  const o = mx();
+  assert.equal(o.currency, 'MXN');
+  assert.equal(o.priceCents, 235840);
+  assert.equal(o.rating, 4.4);
+  assert.equal(o.ratingsCount, 2022);
+  assert.equal(mx({ priceText: 'US$129.99' }).status, 'mismatch');
+  assert.equal(mx({ url: 'https://www.amazon.com/dp/B0DHKQXMF9' }).status, 'mismatch');
+});
+test('US and German money parsing is unchanged', () => {
+  assert.equal(parse().currency, 'USD');
+  assert.equal(parse({ priceText: 'MX$2,358.40' }).status, 'mismatch');
+  const de = parseObservation('B0F2TF7RJP', '10115', base({ url: 'https://www.amazon.de/dp/B0F2TF7RJP', selectedAsin: 'B0F2TF7RJP', locationText: 'Liefern an Berlin 10115', priceText: '129,99 €', ratingText: '4,2 von 5 Sternen' }), '2026-10-13T01:00:00.000Z', 'DE');
+  assert.equal(de.priceCents, 12999); assert.equal(de.currency, 'EUR'); assert.equal(de.rating, 4.2);
+});
+test('Japanese product points are recorded but never count as a promotion', () => {
+  const o = jp({ pointsText: '218pt (1%)' });
+  assert.equal(o.pointsText, '218pt (1%)');
+  assert.equal(o.pointsRate, 1);
+  assert.equal(o.activity, 'none');
+  assert.deepEqual(o.promotionTypes, []);
+  assert.equal(jp({ pointsText: '2,183pt (10%)' }).pointsRate, 10);
+  assert.equal(jp().pointsRate, null);
+});
