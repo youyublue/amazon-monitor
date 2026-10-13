@@ -1,8 +1,8 @@
 import type { ReviewEntry, ReviewFilters, ReviewSummary } from '../shared/reviews.ts';
-import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 
-export const reviewHost = (market: Market) => market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
-export const reviewUrl = (asin: string, page = 1, market: Market = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=all_formats&pageNumber=${page}`;
+export const reviewHost = (market: ReviewMarket) => market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
+export const reviewUrl = (asin: string, page = 1, market: ReviewMarket = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=all_formats&pageNumber=${page}`;
 export function exactReviewCount(raw: string, type: 'ratings' | 'reviews'): number | null {
   const match = raw.trim().match(type === 'ratings'
     ? /^([\d.,]+)\s+(?:(?:global|globale|weltweite)\s+)?(?:ratings?|Bewertung(?:en)?|Sternebewertung(?:en)?)\b/i

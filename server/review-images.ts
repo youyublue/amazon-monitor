@@ -1,4 +1,4 @@
-import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
@@ -11,13 +11,13 @@ export class ReviewImageWorker {
   private store: Store;
   private reviews: ReviewStore;
   private collector: ImageLookupClient;
-  private saveImage: (asin: string, market: Market, screenshot: Uint8Array) => Promise<string>;
+  private saveImage: (asin: string, market: ReviewMarket, screenshot: Uint8Array) => Promise<string>;
   private visitGate: VisitGate;
   constructor(
     store: Store,
     reviews: ReviewStore,
     collector: ImageLookupClient,
-    saveImage: (asin: string, market: Market, screenshot: Uint8Array) => Promise<string>,
+    saveImage: (asin: string, market: ReviewMarket, screenshot: Uint8Array) => Promise<string>,
     visitGate = new VisitGate(),
   ) { this.store = store; this.reviews = reviews; this.collector = collector; this.saveImage = saveImage; this.visitGate = visitGate; }
   enqueue(asins: string[]) {

@@ -2,6 +2,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { VisitGate } from './visit-gate.ts';
 
@@ -23,7 +24,7 @@ export async function cacheProductImage(dataDir: string, asin: string, screensho
   if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('ASIN 格式错误');
   return cachePng(dataDir, 'product-images', `${asin}.png`, screenshot);
 }
-export async function cacheReviewProductImage(dataDir: string, asin: string, market: Market, screenshot: Uint8Array): Promise<string> {
+export async function cacheReviewProductImage(dataDir: string, asin: string, market: ReviewMarket, screenshot: Uint8Array): Promise<string> {
   if (!/^[A-Z0-9]{10}$/.test(asin) || !['US', 'DE'].includes(market)) throw new Error('ASIN 或站点格式错误');
   return cachePng(dataDir, 'review-product-images', `${market}-${asin}.png`, screenshot);
 }

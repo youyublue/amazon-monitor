@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewCapture, ReviewDay, ReviewEntry, ReviewRun, ReviewSnapshot, ReviewSummary, ReviewTarget } from '../shared/reviews.ts';
-import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 import { dayInShanghai } from './domain.ts';
 
 function reviewSku(value: string) {
@@ -8,7 +8,7 @@ function reviewSku(value: string) {
   if (sku.length > 80 || /[\x00-\x1f\x7f]/.test(sku)) throw new Error('SKU 名称最多 80 个字符，且不能包含换行或控制字符');
   return sku;
 }
-function reviewMarket(value: string): Market {
+function reviewMarket(value: string): ReviewMarket {
   if (value !== 'US' && value !== 'DE') throw new Error('请选择美国站或德国站');
   return value;
 }
@@ -43,7 +43,7 @@ export class ReviewStore {
       storedReviews: Number(countEntries.get(target.asin)?.total || 0),
     }));
   }
-  addTarget(asin: string, market?: Market, sku = '') {
+  addTarget(asin: string, market?: ReviewMarket, sku = '') {
     if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('请输入 10 位 ASIN');
     const existing = this.targets().find(t => t.asin === asin);
     const selectedMarket = reviewMarket(market ?? existing?.market ?? 'US'); const selectedSku = reviewSku(sku);
@@ -54,7 +54,7 @@ export class ReviewStore {
     } else this.db.prepare('INSERT INTO review_targets(asin,market,sku,createdAt) VALUES(?,?,?,?)').run(asin, selectedMarket, selectedSku, new Date().toISOString());
   }
   updateTarget(asin: string, active: boolean) { if (!this.db.prepare('UPDATE review_targets SET active=? WHERE asin=?').run(Number(active), asin).changes) throw new Error('评论关注商品不存在'); }
-  updateTargetDetails(asin: string, patch: { market?: Market; sku?: string }) {
+  updateTargetDetails(asin: string, patch: { market?: ReviewMarket; sku?: string }) {
     const current = this.targets().find(t => t.asin === asin);
     if (!current) throw new Error('评论关注商品不存在');
     const market = patch.market === undefined ? current.market : reviewMarket(patch.market);
@@ -62,7 +62,7 @@ export class ReviewStore {
     if (market !== current.market && this.db.prepare('SELECT 1 FROM review_runs WHERE asin=? LIMIT 1').get(asin)) throw new Error('该 ASIN 已有评论历史，不能更换站点');
     this.db.prepare('UPDATE review_targets SET market=?,sku=?,image=CASE WHEN market<>? THEN NULL ELSE image END,title=CASE WHEN market<>? THEN \'\' ELSE title END WHERE asin=?').run(market, sku, market, market, asin);
   }
-  updateTargetImage(asin: string, market: Market, image: string, title: string) {
+  updateTargetImage(asin: string, market: ReviewMarket, image: string, title: string) {
     const valid = /^[A-Z0-9]{10}$/.test(asin) && (market === 'US' || market === 'DE') && (
       image === `/products/${asin}.jpeg` ||
       new RegExp(`^/product-images/${asin}\\.png\\?v=\\d+$`).test(image) ||

@@ -18,10 +18,10 @@ export interface ReviewPage {
   status: 'ready' | 'login' | 'captcha'; title: string; summary: ReviewSummary | null;
   entries: ReviewEntry[]; hasNext: boolean; listLoaded: boolean;
 }
-import type { Market } from './types.ts';
-export interface ReviewTarget { asin: string; market: Market; sku: string; title: string; image: string | null; active: boolean; createdAt: string }
+export type ReviewMarket = 'US' | 'DE';
+export interface ReviewTarget { asin: string; market: ReviewMarket; sku: string; title: string; image: string | null; active: boolean; createdAt: string }
 export interface ReviewRun {
-  id: number; asin: string; market: Market; kind: 'manual' | 'scheduled'; day: string;
+  id: number; asin: string; market: ReviewMarket; kind: 'manual' | 'scheduled'; day: string;
   status: 'running' | 'paused' | 'completed' | 'partial' | 'failed' | 'cancelled';
   pauseReason: 'login' | 'captcha' | 'interrupted' | null;
   startedAt: string; finishedAt: string | null; nextPage: number; reviewIds: string[];

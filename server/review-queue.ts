@@ -1,11 +1,11 @@
 import type { ReviewPage, ReviewRun } from '../shared/reviews.ts';
-import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
 import { dayInShanghai, scheduleDue } from './domain.ts';
 
-export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: Market): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: Market): Promise<void>; close(): Promise<void> }
+export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void> }
 export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;

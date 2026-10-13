@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { Market } from '../shared/types';
+import type { ReviewMarket } from '../shared/reviews';
 import type { ReviewCapture, ReviewDashboard, ReviewEntry, ReviewKind, ReviewOverviewRow, ReviewSnapshot, ReviewTarget } from '../shared/reviews';
 import { reviewKindLabels } from '../shared/reviews';
 
@@ -7,7 +7,7 @@ const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'As
 const count = (n: number | null | undefined) => n == null ? '—' : n.toLocaleString();
 const delta = (n: number | null) => n == null ? '基线 / 未取得' : `${n > 0 ? '+' : ''}${n}`;
 const imageUrl = (file: string) => `/api/reviews/image?file=${encodeURIComponent(file)}`;
-const marketLabel = (market: Market) => market === 'DE' ? '德国站' : '美国站';
+const marketLabel = (market: ReviewMarket) => market === 'DE' ? '德国站' : '美国站';
 const productUrl = (target: ReviewTarget) => `https://www.amazon.${target.market === 'DE' ? 'de' : 'com'}/dp/${target.asin}`;
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
@@ -56,7 +56,7 @@ export function ReviewPanel() {
   const overviewRefresh = useRef({ key: '', at: 0 });
   const [loadedAsin, setLoadedAsin] = useState('');
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
-  const [add, setAdd] = useState(false); const [input, setInput] = useState(''); const [market, setMarket] = useState<Market>('US'); const [sku, setSku] = useState(''); const [editingSku, setEditingSku] = useState(false); const [skuDraft, setSkuDraft] = useState(''); const [filter, setFilter] = useState<ReviewKind | 'ALL'>('ALL');
+  const [add, setAdd] = useState(false); const [input, setInput] = useState(''); const [market, setMarket] = useState<ReviewMarket>('US'); const [sku, setSku] = useState(''); const [editingSku, setEditingSku] = useState(false); const [skuDraft, setSkuDraft] = useState(''); const [filter, setFilter] = useState<ReviewKind | 'ALL'>('ALL');
   const [search, setSearch] = useState(''); const [snapshotId, setSnapshotId] = useState<number | null>(null);
   useEffect(() => {
     let disposed = false; let timer: ReturnType<typeof setTimeout>;
@@ -113,7 +113,7 @@ export function ReviewPanel() {
     <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE · NEW PRODUCT REVIEWS</div><h1>新品评论记录</h1><p>先看全部关注商品，再展开各 ASIN 的每日变化和评论证据。</p></div><div className="heading-actions"><button className="button" disabled={!reviewServerReady} onClick={() => setAdd(v => !v)}>＋ 新增 ASIN</button></div></div>
     {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {data && !reviewServerReady && <div className="alert warning-text" role="status">后台仍在运行旧版代码。请在 item2 中停止并重新启动监控程序，然后再添加站点或 SKU；现有评论记录仍可查看。</div>}
-    {add && <form className="review-add" onSubmit={async e => { e.preventDefault(); if (!reviewServerReady) return; const next = input.trim().toUpperCase(); if (await action('/api/reviews/targets', { asin: next, market, sku })) { selectTarget(next); setAdd(false); setInput(''); setSku(''); } }}><label>新增 ASIN<input autoFocus aria-label="新增评论 ASIN" placeholder="B0HB8ZSCD2" pattern="[A-Za-z0-9]{10}" maxLength={10} required value={input} onChange={e => setInput(e.target.value)}/></label><label>站点<select aria-label="评论站点" value={market} onChange={e => setMarket(e.target.value as Market)}><option value="US">美国站</option><option value="DE">德国站</option></select></label><label>自定义 SKU（可选）<input aria-label="自定义 SKU 名称" placeholder="例如：V2-Black" maxLength={80} value={sku} onChange={e => setSku(e.target.value)}/></label><button className="button primary" disabled={busy || !reviewServerReady}>添加</button><button className="button" type="button" onClick={() => setAdd(false)}>取消</button><p>添加后在后台获取商品主图；评论采集仍需单独启动。</p></form>}
+    {add && <form className="review-add" onSubmit={async e => { e.preventDefault(); if (!reviewServerReady) return; const next = input.trim().toUpperCase(); if (await action('/api/reviews/targets', { asin: next, market, sku })) { selectTarget(next); setAdd(false); setInput(''); setSku(''); } }}><label>新增 ASIN<input autoFocus aria-label="新增评论 ASIN" placeholder="B0HB8ZSCD2" pattern="[A-Za-z0-9]{10}" maxLength={10} required value={input} onChange={e => setInput(e.target.value)}/></label><label>站点<select aria-label="评论站点" value={market} onChange={e => setMarket(e.target.value as ReviewMarket)}><option value="US">美国站</option><option value="DE">德国站</option></select></label><label>自定义 SKU（可选）<input aria-label="自定义 SKU 名称" placeholder="例如：V2-Black" maxLength={80} value={sku} onChange={e => setSku(e.target.value)}/></label><button className="button primary" disabled={busy || !reviewServerReady}>添加</button><button className="button" type="button" onClick={() => setAdd(false)}>取消</button><p>添加后在后台获取商品主图；评论采集仍需单独启动。</p></form>}
     {last && <section className={`run-panel ${last.status === 'paused' ? 'paused-run' : ''}`}><div className="run-info"><strong>{last.asin} · {({ running: '正在采集', paused: '需要处理', completed: '本轮全部留存', partial: '部分留存', failed: '本轮失败', cancelled: '已取消' })[last.status]}</strong><p>{last.message}</p></div><div className="run-actions">{run?.status === 'paused' && <><button className="button small-button" disabled={busy} onClick={() => action('/api/reviews/browser/open', { asin: run.asin })}>打开评论浏览器</button><button className="button primary small-button" disabled={busy} onClick={() => action('/api/reviews/runs/resume')}>登录 / 验证后继续</button></>}{run && <button className="text-button" disabled={busy} onClick={() => action('/api/reviews/runs/cancel')}>取消本轮</button>}</div></section>}
     <ReviewOverviewTable targets={data?.targets || []} rows={overviewRows} choose={next => selectTarget(next, true)}/>
     <p className="review-scope">固定选择 All reviewers · All stars · Text, image, video · Most recent，翻页至可访问末页。VP / Vine 依据页面标签；“直评”表示未显示 VP。疑似点星 = ratings − 文字评论，只记录总数和净变化，不生成虚构的个人评论。发现日期使用北京时间。</p>

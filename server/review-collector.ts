@@ -4,7 +4,7 @@ import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { ReviewEntry, ReviewFilters, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
-import type { Market } from '../shared/types.ts';
+import type { ReviewMarket } from '../shared/reviews.ts';
 import { allReviewFilters, exactReviewCount, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
 
@@ -50,9 +50,9 @@ export function readReviewPage(): RawReviewPage {
 }
 
 export class ReviewCollector {
-  directory: string; context: BrowserContext | null = null; page: Page | null = null; visible: boolean | null = null; market: Market | null = null;
+  directory: string; context: BrowserContext | null = null; page: Page | null = null; visible: boolean | null = null; market: ReviewMarket | null = null;
   constructor(directory: string) { this.directory = directory; }
-  async open(visible = true, market: Market = 'US') {
+  async open(visible = true, market: ReviewMarket = 'US') {
     if (this.context && this.page && !this.page.isClosed() && this.visible === visible && this.market === market) { if (visible) await this.page.bringToFront(); return; }
     await this.close();
     const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), { channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true });
@@ -60,14 +60,14 @@ export class ReviewCollector {
     context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.visible = null; this.market = null; } });
   }
   async close() { const context = this.context; this.context = null; this.page = null; this.visible = null; this.market = null; await context?.close().catch(() => {}); }
-  async openForLogin(asin: string, page = 1, market: Market = 'US') { await this.open(true, market); await this.page!.goto(reviewUrl(asin, page, market), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}); }
+  async openForLogin(asin: string, page = 1, market: ReviewMarket = 'US') { await this.open(true, market); await this.page!.goto(reviewUrl(asin, page, market), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}); }
   async image(asin: string, locator: import('playwright').Locator, capturedAt: string) {
     const image = `${dayInShanghai(new Date(capturedAt))}/${asin}-${randomUUID()}.png`;
     const filename = path.join(this.directory, 'review-screenshots', image);
     await mkdir(path.dirname(filename), { recursive: true });
     await locator.screenshot({ path: filename, animations: 'disabled', timeout: 15000 }); return image;
   }
-  async capture(asin: string, pageNumber: number, silent: boolean, market: Market = 'US'): Promise<ReviewPage> {
+  async capture(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
     await this.open(!silent, market);
     const page = this.page!;
     const response = await page.goto(reviewUrl(asin, pageNumber, market), { waitUntil: 'domcontentloaded', timeout: 45000 });

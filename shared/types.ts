@@ -1,7 +1,8 @@
 import type { BsrRank } from './catalog.ts';
 export type Activity = 'active' | 'none' | 'unknown';
 export type PromotionType = 'BD' | 'LD' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'UNCLASSIFIED';
-export type Market = 'US' | 'DE';
+export type Market = 'US' | 'DE' | 'JP' | 'MX';
+export type Currency = 'USD' | 'EUR' | 'JPY' | 'MXN';
 export type ObservationStatus = 'complete' | 'partial' | 'failed' | 'blocked' | 'mismatch';
 export interface OcrLine { text: string; confidence: number; x: number; y: number; width: number; height: number }
 export interface Evidence { image: string; ocr: OcrLine[]; warning: string | null; sources: Record<string, 'dom' | 'ocr' | 'manual'> }
@@ -14,7 +15,7 @@ export interface RawPage {
 export interface Observation {
   id?: number; runId?: number; asin: string; market: Market; day: string; capturedAt: string; zip: string;
   status: ObservationStatus; error: string | null; missing: string[];
-  priceCents: number | null; memberPriceCents: number | null; priceBasis: 'regular' | 'display'; referencePriceCents?: number | null; referencePriceLabel?: string | null; strikethroughPresent?: boolean | null; currency: 'USD' | 'EUR' | null; couponText: string;
+  priceCents: number | null; memberPriceCents: number | null; priceBasis: 'regular' | 'display'; referencePriceCents?: number | null; referencePriceLabel?: string | null; strikethroughPresent?: boolean | null; currency: Currency | null; couponText: string;
   estimatedPriceCents: number | null; estimatedPriceSource?: 'coupon' | 'code' | 'checkout' | null; dealText: string; codeText?: string; checkoutText?: string; promotionTypes?: PromotionType[]; activity: Activity;
   rating: number | null; ratingsCount: number | null; ratingsApproximate: boolean; ratingsRaw: string;
   availability: string; raw: RawPage | null; evidence?: Evidence;
