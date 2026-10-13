@@ -242,3 +242,21 @@ test('the Japanese postal code is typed only after the popover inputs appear, an
   assert.ok(order('click #GLUXZipUpdate') < order('address-change'), events.join(' → '));
   assert.ok(order('address-change') < events.lastIndexOf('navigate'), events.join(' → '));
 });
+test('a Mexican page showing US dollars triggers one switch back to pesos', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0DHKQXMF9'; let switched: string | null = null;
+  collector.page = { isClosed: () => false, waitForLoadState: async () => {}, waitForTimeout: async () => {}, getByRole: () => ({ first: () => ({ click: async () => {} }) }) } as unknown as NonNullable<Collector['page']>;
+  collector.context = {} as Collector['context']; collector.market = 'MX'; collector.visible = true;
+  collector.navigate = async () => null;
+  collector.ensureCurrency = async market => { switched = market; };
+  collector.readPage = async () => ({
+    url: `https://www.amazon.com.mx/dp/${asin}?language=es_MX`, selectedAsin: asin, title: 'Tapo', image: null,
+    locationText: 'Enviar a Ciudad de México 06600', priceText: switched ? '$2,358.40' : 'US$129.99', ratingText: '4.2 de 5 estrellas',
+    countText: '(137)', couponTexts: [], dealTexts: [], availabilityText: 'Disponible', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+  });
+  collector.finish = async observation => observation;
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'MX');
+  assert.equal(switched, 'MX');
+  assert.equal(result.currency, 'MXN');
+  assert.equal(result.priceCents, 235840);
+});

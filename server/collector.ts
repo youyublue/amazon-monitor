@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { marketConfig, marketFromHost, pageRules, productUrl, type PageRules } from '../shared/markets.ts';
-import { failedObservation, parseObservation } from './domain.ts';
+import { failedObservation, pageShowsMarketCurrency, parseObservation } from './domain.ts';
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
 
@@ -241,14 +241,14 @@ export class Collector {
   }
   // Amazon can show another currency (e.g. USD on amazon.de); switch once to the marketplace currency.
   async ensureCurrency(market: Market) {
-    const page = this.page!; const currency = marketConfig[market].currency; const token = new RegExp(pageRules[market].currencyToken, 'i');
+    const page = this.page!; const currency = marketConfig[market].currency;
     if (await page.locator(`a[href="#switch-currency=${currency}"][aria-current="true"]`).count()) return;
     await page.locator('#icp-nav-flyout').hover({ timeout: 7000 });
     await page.locator(`a[href="#switch-currency=${currency}"]:visible`).first().click({ timeout: 7000 });
     await page.waitForURL(url => new URL(url).searchParams.get('currency') === currency, { timeout: 20000 });
     for (let attempt = 0; attempt < 20; attempt++) {
       const raw = await this.readPage();
-      if (token.test(raw.priceText)) return;
+      if (pageShowsMarketCurrency(raw.priceText, market)) return;
       if (raw.blocked) return;
       await page.waitForTimeout(900);
     }
@@ -339,7 +339,7 @@ export class Collector {
         }
       }
     }
-    if (raw.productLoaded && !raw.blocked && raw.priceText && !new RegExp(pageRules[market].currencyToken, 'i').test(raw.priceText)) {
+    if (raw.productLoaded && !raw.blocked && raw.priceText && !pageShowsMarketCurrency(raw.priceText, market)) {
       await this.ensureCurrency(market).catch(() => {});
       raw = await this.readPage();
     }

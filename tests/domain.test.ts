@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseObservation, parseProductInput, dayInShanghai, scheduleDue, priceScheduleSlot } from '../server/domain.ts';
+import { parseObservation, parseProductInput, pageShowsMarketCurrency, dayInShanghai, scheduleDue, priceScheduleSlot } from '../server/domain.ts';
 import type { RawPage } from '../shared/types.ts';
 
 const base = (change: Partial<RawPage> = {}): RawPage => ({
@@ -239,4 +239,13 @@ test('Japanese and Mexican links are recognised', () => {
   assert.deepEqual(parseProductInput('https://www.amazon.co.jp/dp/B0DZ2D6P65 https://www.amazon.com.mx/dp/B0DXPXTD87 B0GDXV2KJ4', 'JP'), [
     { asin: 'B0DZ2D6P65', market: 'JP' }, { asin: 'B0DXPXTD87', market: 'MX' }, { asin: 'B0GDXV2KJ4', market: 'JP' },
   ]);
+});
+test('the collector can tell when a page shows another currency than the marketplace uses', () => {
+  assert.equal(pageShowsMarketCurrency('$2,358.40', 'MX'), true);
+  assert.equal(pageShowsMarketCurrency('US$129.99', 'MX'), false);
+  assert.equal(pageShowsMarketCurrency('USD 129.99', 'MX'), false);
+  assert.equal(pageShowsMarketCurrency('$129.99', 'DE'), false);
+  assert.equal(pageShowsMarketCurrency('129,99 €', 'DE'), true);
+  assert.equal(pageShowsMarketCurrency('￥21,831', 'JP'), true);
+  assert.equal(pageShowsMarketCurrency('$129.99', 'US'), true);
 });

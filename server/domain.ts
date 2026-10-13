@@ -55,6 +55,11 @@ export function failedObservation(asin: string, zip: string, error: string, stat
 }
 const currencyMarks: Record<Currency, RegExp> = { USD: /US\$|USD|\$/i, EUR: /EUR|€/i, JPY: /JPY|￥|¥|円/i, MXN: /MXN|MX\$|\$/i };
 const foreignMarks: Record<Currency, RegExp> = { USD: /MX\$|MXN|€|EUR|￥|¥|JPY/i, EUR: /\$|USD|￥|¥|JPY|MXN/i, JPY: /\$|USD|€|EUR|MXN/i, MXN: /US\$|USD|€|EUR|￥|¥|JPY/i };
+// True when a price text is in the marketplace's own currency (e.g. not "US$" on amazon.com.mx).
+export function pageShowsMarketCurrency(text: string, market: Market): boolean {
+  const { currency } = marketConfig[market];
+  return currencyMarks[currency].test(text) && !foreignMarks[currency].test(text);
+}
 // The marketplace decides the currency: Mexican pages also write pesos as "$".
 function readMoney(text: string, market: Market): { cents: number; currency: Currency } | null {
   const value = text.trim(); const { currency, fractionDigits } = marketConfig[market];

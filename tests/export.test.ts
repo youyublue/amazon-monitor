@@ -105,4 +105,5 @@ test('Japanese rows use yen, link to amazon.co.jp and keep the points text', asy
   assert.match(String((prices.getCell('A3').value as { hyperlink?: string })?.hyperlink || ''), /amazon\.co\.jp\/dp\/B0DZ2D6P65/);
   assert.equal(ratings.getCell('C4').value, '积分原文');
   assert.equal(ratings.getCell('D4').value, '218pt (1%)');
+  assert.match(String(prices.getCell('N3').value), /日本站；邮编 100-0001；JPY/);
 });
