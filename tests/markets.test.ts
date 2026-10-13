@@ -13,6 +13,7 @@ test('every marketplace has one host, currency and default postal code', () => {
   assert.ok(marketConfig.MX.zipPattern.test('06600'));
   assert.equal(marketConfig.DE.requiresVisible, true);
   assert.equal(marketConfig.JP.requiresVisible, false);
+  assert.equal(marketConfig.MX.requiresVisible, true); // amazon.com.mx shows a 'Continuar a Compras' interstitial to headless Chrome (live check 2026-10-13)
 });
 test('hosts map back to their marketplace with or without www', () => {
   assert.equal(marketFromHost('www.amazon.co.jp'), 'JP');

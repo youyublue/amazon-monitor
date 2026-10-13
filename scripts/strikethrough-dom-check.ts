@@ -36,6 +36,10 @@ try {
   await page.setContent(`<input id="ASIN" value="B0DZ2D6P65"><div id="productTitle">ILIFE</div><div id="buybox"><div class="a-accordion-row-container" id="primeSavingsUpsellAccordionRow">取引価格 ${parts('￥', '21,831')} このセールはAmazonプライム会員限定です。</div><div class="a-accordion-row-container" data-a-accordion-row-name="regular">非セール価格 ${parts('￥', '28,980')} ポイント: 580pt (2%)</div></div><div id="corePriceDisplay_desktop_feature_div">${parts('￥', '21,831')}</div>`);
   const jpPrime = await page.evaluate(readProductPage, pageRules.JP);
   assert.equal(jpPrime.priceBasis, 'regular'); assert.equal(jpPrime.priceText, '￥28,980'); assert.equal(jpPrime.memberPriceText, '￥21,831');
+  // Mexico (live 2026-10-13): Prime-only price with a "Precio sin oferta" regular row and an installment amount nearby.
+  await page.setContent(`<input id="ASIN" value="B0DXPXTD87"><div id="productTitle">ILIFE</div><div id="buybox"><div class="a-accordion-row-container" id="primeSavingsUpsellAccordionRow">Precio para miembros Prime ${parts('$', '4,799.', '00')}</div><div class="a-accordion-row-container" data-a-accordion-row-name="regular">Precio sin oferta ${parts('$', '5,998.', '00')}</div></div><div id="corePriceDisplay_desktop_feature_div">${parts('$', '4,799.', '00')}<div>Precio de lista: ${amount('$5,998.00', 'data-a-strike="true"')}</div></div>`);
+  const mxPrime = await page.evaluate(readProductPage, pageRules.MX);
+  assert.equal(mxPrime.priceText, '$5,998.00'); assert.equal(mxPrime.memberPriceText, '$4,799.00'); assert.equal(mxPrime.referencePriceLabel, 'Precio de lista');
   console.log('Strikethrough DOM checks passed: List Price, RRP, other labels, plain text, installment, hidden and missing price block; JP and MX price blocks');
 } finally {
   await browser.close();

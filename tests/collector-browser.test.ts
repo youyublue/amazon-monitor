@@ -197,7 +197,7 @@ test('each marketplace opens its own profile, language and visibility', async ()
   for (const [asin, market] of [['B0DZ2D6P65', 'JP'], ['B0DHKQXMF9', 'MX'], ['B0F2TF7RJP', 'DE']] as const) {
     await assert.rejects(() => collector.capture(asin, settings, market), /stop before network/);
   }
-  assert.deepEqual(openings, [{ market: 'JP', visible: false }, { market: 'MX', visible: false }, { market: 'DE', visible: true }]);
+  assert.deepEqual(openings, [{ market: 'JP', visible: false }, { market: 'MX', visible: true }, { market: 'DE', visible: true }]);
   assert.deepEqual(visits, ['https://www.amazon.co.jp/dp/B0DZ2D6P65?language=ja_JP', 'https://www.amazon.com.mx/dp/B0DHKQXMF9?language=es_MX', 'https://www.amazon.de/dp/B0F2TF7RJP?language=de_DE']);
 });
 test('a postal-code change that applies late is picked up by reloading instead of failing the product', async () => {
