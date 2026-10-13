@@ -47,11 +47,7 @@ export function parseProductInput(input: string, defaultMarket: Market = 'US'): 
   }
   return [...result].map(([asin, market]) => ({ asin, market }));
 }
-export function validateSettings(value: unknown): Settings {
-  const s = value as Settings;
-  if (!s || !/^\d{5}$/.test(s.zip) || !/^\d{5}$/.test(s.deZip) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || ![1, 2, 4, 24].includes(s.priceIntervalHours ?? 2) || typeof s.enabled !== 'boolean' || typeof s.silent !== 'boolean') throw new Error('美德两站邮编须为 5 位数字，时间须为 HH:mm，巡检间隔和采集模式须明确选择');
-  return { zip: s.zip, deZip: s.deZip, time: s.time, priceIntervalHours: s.priceIntervalHours ?? 2, enabled: s.enabled, silent: s.silent, timezone: 'Asia/Shanghai' };
-}
+export { validateSettings } from './settings.ts';
 export function failedObservation(asin: string, zip: string, error: string, status: Observation['status'] = 'failed', capturedAt = new Date().toISOString(), market: Market = 'US'): Observation {
   return { asin, market, zip, capturedAt, day: dayInShanghai(capturedAt), status, error, missing: ['price', 'activity', 'rating', 'ratingsCount'],
     priceCents: null, memberPriceCents: null, priceBasis: 'display', referencePriceCents: null, referencePriceLabel: null, strikethroughPresent: null, currency: null, couponText: '', estimatedPriceCents: null, dealText: '', codeText: '', checkoutText: '', promotionTypes: [], activity: 'unknown',

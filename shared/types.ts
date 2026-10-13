@@ -26,7 +26,7 @@ export interface Product {
   asin: string; market: Market; title: string; image: string | null; active: boolean; removed: boolean; createdAt: string; note: string;
   brand: string; brandSource: 'auto' | 'manual' | '';
 }
-export interface Settings { zip: string; deZip: string; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai' }
+export interface Settings { zip: string; deZip: string; zips: Record<Market, string>; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai' }
 export interface Run {
   id: number; kind: 'manual' | 'scheduled'; day: string; status: 'running' | 'paused' | 'completed' | 'cancelled';
   pauseReason?: 'interrupted' | 'verification' | null;

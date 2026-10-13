@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { failedObservation, parseObservation } from './domain.ts';
 import { recognize, supplementFromOcr } from './ocr.ts';
+import { zipFor } from './settings.ts';
 
 // Runs in the page. Only visible product/offer regions are read; hidden variants,
 // recommendations and credit-card offers are excluded. Reference prices are kept separately.
@@ -275,7 +276,7 @@ export class Collector {
     const manualVisibleContext = this.verificationAsin !== null && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
     if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible)) await this.open(market, visible);
     const page = this.page!;
-    const zip = market === 'DE' ? settings.deZip : settings.zip;
+    const zip = zipFor(settings, market);
     const url = market === 'DE' ? `https://www.amazon.de/dp/${asin}` : `https://www.amazon.com/dp/${asin}?language=en_US`;
     let raw: RawPage | null = verificationWindow ? await this.readVerificationPage(asin, market) : null;
     if (!raw) {

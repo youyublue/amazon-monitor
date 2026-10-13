@@ -1,0 +1,23 @@
+import type { Market, Settings } from '../shared/types.ts';
+import { isMarket, marketConfig, markets } from '../shared/markets.ts';
+
+const legacyZip = (s: Partial<Settings>, market: Market) => market === 'US' ? s.zip : market === 'DE' ? s.deZip : undefined;
+// Run snapshots written before per-market postal codes only carry zip/deZip.
+export function zipFor(settings: Partial<Settings>, market: Market): string {
+  return settings.zips?.[market] || legacyZip(settings, market) || marketConfig[market].defaultZip;
+}
+export function normalizeSettings(stored: Partial<Settings>): Settings {
+  const zips = Object.fromEntries(markets.map(m => [m, zipFor(stored, m)])) as Record<Market, string>;
+  return { zip: zips.US, deZip: zips.DE, time: stored.time ?? '09:00', priceIntervalHours: stored.priceIntervalHours ?? 2, enabled: stored.enabled ?? true, silent: stored.silent ?? true, timezone: 'Asia/Shanghai', zips };
+}
+export function validateSettings(value: unknown): Settings {
+  const s = value as Partial<Settings>;
+  if (!s || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time || '') || ![1, 2, 4, 24].includes(s.priceIntervalHours ?? 2) || typeof s.enabled !== 'boolean' || typeof s.silent !== 'boolean') throw new Error('时间须为 HH:mm，巡检间隔和采集模式须明确选择');
+  const zips: Partial<Record<string, unknown>> = s.zips ?? { US: s.zip, DE: s.deZip };
+  if (Object.keys(zips).some(key => !isMarket(key))) throw new Error('邮编站点不正确');
+  for (const market of markets) {
+    const zip = zips[market] ?? (s.zips ? undefined : marketConfig[market].defaultZip);
+    if (typeof zip !== 'string' || !marketConfig[market].zipPattern.test(zip)) throw new Error(`${marketConfig[market].label}配送邮编格式不正确：${marketConfig[market].zipHint}`);
+  }
+  return normalizeSettings({ ...s, zips: zips as Record<Market, string> });
+}

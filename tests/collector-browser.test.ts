@@ -15,7 +15,7 @@ test('German price visits use one visible browser while silent US visits stay hi
     collector.visible = visible;
   };
   collector.navigate = async () => { throw new Error('stop before network'); };
-  const settings: Settings = { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2,
+  const settings: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2,
     enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 
   await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
@@ -88,13 +88,13 @@ test('resuming after verification keeps the visible browser for the next German 
 
   await collector.openForVerification(asin, 'DE');
   body = 'E3 Saugroboter ohne Wischfunktion';
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(result.priceCents, 9498);
   assert.deepEqual(openings, [true]);
   assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}`]);
 
-  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
+  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
   assert.deepEqual(openings, [true]);
   assert.equal(visits.at(-1), 'https://www.amazon.de/dp/B0H4PYWXWZ');
 });
@@ -121,7 +121,7 @@ test('verification resume selects the matching product tab instead of an older c
   collector.page = challenge; collector.market = 'DE'; collector.visible = true; collector.verificationAsin = asin;
   collector.navigate = async () => { throw new Error('Should not navigate to a challenge again'); };
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(result.priceCents, 9498);
   assert.equal(collector.page, product);
@@ -179,7 +179,7 @@ test('verification resume keeps an open product tab when the original challenge 
   collector.page = closedChallenge; collector.visible = true; collector.market = 'DE'; collector.verificationAsin = asin;
   collector.open = async () => { throw new Error('Visible context must not be relaunched'); };
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(collector.page, product);
 });

@@ -3,12 +3,13 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Product, Observation, DailyCell, Run, Settings, Market } from '../shared/types.ts';
 import { dayInShanghai, validateSettings } from './domain.ts';
+import { normalizeSettings } from './settings.ts';
 import { observedPromotionTypes } from '../shared/promotions.ts';
 import { availabilitySignal } from '../shared/availability.ts';
 import { displayPrice } from '../shared/pricing.ts';
 import { brandFromTitle, normalizeBrand } from '../shared/catalog.ts';
 
-export const defaults: Settings = { zip: '10001', deZip: '10115', time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
+export const defaults: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
 export class Store {
   db: DatabaseSync;
@@ -38,7 +39,7 @@ export class Store {
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
   close() { this.db.close(); }
-  settings(): Settings { const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get(); return row ? { ...defaults, ...JSON.parse(String(row.value)) } : { ...defaults }; }
+  settings(): Settings { const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get(); if (!row) return normalizeSettings(defaults); const stored = JSON.parse(String(row.value)); return normalizeSettings({ ...defaults, zips: undefined, ...stored }); }
   setSettings(value: unknown) { const settings = validateSettings(value); this.db.prepare("INSERT INTO meta VALUES ('settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(settings)); return settings; }
   seed(products: { asin: string; image?: string | null; active?: boolean; note?: string; market?: string }[]) {
     if (this.db.prepare("SELECT 1 FROM meta WHERE key='seeded'").get()) { this.migrateGermanProducts(); return; }

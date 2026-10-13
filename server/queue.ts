@@ -2,6 +2,7 @@ import { Store } from './store.ts';
 import type { Run, Settings, Observation, Market } from '../shared/types.ts';
 import { dayInShanghai, failedObservation, priceScheduleSlot } from './domain.ts';
 import { VisitGate } from './visit-gate.ts';
+import { zipFor } from './settings.ts';
 import { brandFromByline } from '../shared/catalog.ts';
 
 export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void> }
@@ -56,7 +57,7 @@ export class Queue {
         catch (error) {
           if (this.store.activeRun()?.status !== 'running') return;
           const message = error instanceof Error ? error.message.split('\n')[0] : String(error);
-          observation = failedObservation(asin, product.market === 'DE' ? run.settings.deZip : run.settings.zip, message, 'failed', new Date().toISOString(), product.market);
+          observation = failedObservation(asin, zipFor(run.settings, product.market), message, 'failed', new Date().toISOString(), product.market);
           const transient = /timeout|timed out|ERR_(CONNECTION|NETWORK|INTERNET|PROXY|TIMED|NAME_NOT)|HTTP 5\d\d/i.test(message);
           if (!transient || attempt === 2) break;
           this.store.saveObservation(observation, run.id);
