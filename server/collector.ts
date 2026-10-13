@@ -28,7 +28,7 @@ export function readProductPage(rules: PageRules): RawPage {
     return symbol && whole && (!fraction || /^\d{2}$/.test(fraction)) ? `${symbol}${whole}${fraction ? '.' + fraction : ''}` : '';
   };
   const buybox = find('#buybox');
-  const regular = buybox && [...buybox.querySelectorAll('[data-a-accordion-row-name], .a-accordion-row-container')].find(e => visible(e) && /^(?:Regular Price|Normalpreis)\b/i.test((e as HTMLElement).innerText.trim()));
+  const regular = buybox && [...buybox.querySelectorAll('[data-a-accordion-row-name], .a-accordion-row-container')].find(e => visible(e) && new RegExp(`^(?:${rules.regularLabels})`, 'i').test((e as HTMLElement).innerText.trim()));
   const prime = find('#primeSavingsUpsellAccordionRow');
   const priceRoot = find('#corePriceDisplay_desktop_feature_div') || find('#corePrice_feature_div');
   const isStruck = (el: Element) => [el, ...el.querySelectorAll('span, s, del')].some(node =>
@@ -301,15 +301,19 @@ export class Collector {
     if (raw.productLoaded && !new RegExp(`\\b${zip}\\b`).test(raw.locationText)) {
       try {
         await page.locator('#nav-global-location-popover-link').click({ timeout: 7000 });
-        // Japan may split the postal code into two inputs (3 + 4 digits).
+        // The popover builds its inputs after opening; typing earlier is lost. Japan splits the code (3 + 4 digits).
+        await page.locator('#GLUXZipUpdateInput, #GLUXZipUpdateInput_0').first().waitFor({ state: 'visible', timeout: 10000 });
+        await page.waitForTimeout(800);
         const single = page.locator('#GLUXZipUpdateInput');
-        if (await single.isVisible({ timeout: 3000 }).catch(() => false)) await single.fill(zip, { timeout: 7000 });
+        if (await single.isVisible().catch(() => false)) await single.fill(zip, { timeout: 7000 });
         else {
           const [first, second] = zip.split('-');
           await page.locator('#GLUXZipUpdateInput_0').fill(first, { timeout: 7000 });
           await page.locator('#GLUXZipUpdateInput_1').fill(second || '', { timeout: 7000 });
         }
+        const applied = page.waitForResponse(response => /\/glow\/address-change/.test(response.url()), { timeout: 10000 }).catch(() => null);
         await page.locator('#GLUXZipUpdate').click({ timeout: 7000 });
+        await applied;
         const confirm = page.locator('#GLUXConfirmClose:visible').first();
         await confirm.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
         if (await confirm.isVisible()) await confirm.click();
@@ -318,6 +322,14 @@ export class Collector {
         await page.waitForTimeout(1200);
         await rejectCookies();
         raw = await this.readPage();
+        // Amazon.co.jp can apply the new address only after a later page load; reload up to twice.
+        for (let retry = 0; retry < 2 && raw.productLoaded && !raw.blocked && !new RegExp(`\\b${zip}\\b`).test(raw.locationText); retry++) {
+          await page.waitForTimeout(3000);
+          await this.navigate(url);
+          await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+          await page.waitForTimeout(1200);
+          raw = await this.readPage();
+        }
       } catch (error) {
         raw = await this.readPage();
         if (!raw.blocked && !new RegExp(`\\b${zip}\\b`).test(raw.locationText)) {

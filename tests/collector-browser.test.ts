@@ -200,3 +200,45 @@ test('each marketplace opens its own profile, language and visibility', async ()
   assert.deepEqual(openings, [{ market: 'JP', visible: false }, { market: 'MX', visible: false }, { market: 'DE', visible: true }]);
   assert.deepEqual(visits, ['https://www.amazon.co.jp/dp/B0DZ2D6P65?language=ja_JP', 'https://www.amazon.com.mx/dp/B0DHKQXMF9?language=es_MX', 'https://www.amazon.de/dp/B0F2TF7RJP?language=de_DE']);
 });
+test('a postal-code change that applies late is picked up by reloading instead of failing the product', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0DZ2D6P65'; const locations = ['お届け先: 南品川 140-0001', 'お届け先: 南品川 140-0001', 'お届け先 千代田区千代田 100-0001'];
+  let reads = 0; let visits = 0;
+  const control = { click: async () => {}, fill: async () => {}, isVisible: async () => true, waitFor: async () => {}, first() { return control; } };
+  collector.page = { isClosed: () => false, locator: () => control, getByRole: () => control, waitForLoadState: async () => {}, waitForTimeout: async () => {}, waitForResponse: async () => null } as unknown as NonNullable<Collector['page']>;
+  collector.context = {} as Collector['context']; collector.market = 'JP'; collector.visible = false;
+  collector.navigate = async () => { visits++; return null; };
+  collector.readPage = async () => ({
+    url: `https://www.amazon.co.jp/dp/${asin}?language=ja_JP`, selectedAsin: asin, title: 'ILIFE', image: null,
+    locationText: locations[Math.min(reads++, locations.length - 1)], priceText: '￥21,831', ratingText: '5つ星のうち4.1',
+    countText: '(195)', couponTexts: [], dealTexts: [], availabilityText: '', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+  });
+  collector.finish = async observation => observation;
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
+  assert.equal(result.status, 'complete');
+  assert.equal(visits, 3);
+});
+test('the Japanese postal code is typed only after the popover inputs appear, and the page reloads after Amazon confirms', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const asin = 'B0DZ2D6P65'; const events: string[] = []; let reads = 0; let reply = () => {};
+  const control = (selector: string) => {
+    const self = { click: async () => { events.push(`click ${selector}`); if (selector === '#GLUXZipUpdate') setTimeout(reply, 0); }, fill: async (value: string) => { events.push(`fill ${selector} ${value}`); },
+      isVisible: async () => false, waitFor: async () => { events.push(`wait ${selector}`); }, first: () => self };
+    return self;
+  };
+  collector.page = { isClosed: () => false, locator: control, getByRole: () => control('role'), waitForLoadState: async () => {}, waitForTimeout: async () => {},
+    waitForResponse: () => new Promise(resolve => { reply = () => { events.push('address-change'); resolve(null); }; }) } as unknown as NonNullable<Collector['page']>;
+  collector.context = {} as Collector['context']; collector.market = 'JP'; collector.visible = false;
+  collector.navigate = async () => { events.push('navigate'); return null; };
+  collector.readPage = async () => ({
+    url: `https://www.amazon.co.jp/dp/${asin}?language=ja_JP`, selectedAsin: asin, title: 'ILIFE', image: null,
+    locationText: reads++ === 0 ? 'お届け先: 南品川 140-0001' : 'お届け先 千代田区千代田 100-0001', priceText: '￥21,831', ratingText: '5つ星のうち4.1',
+    countText: '(195)', couponTexts: [], dealTexts: [], availabilityText: '', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
+  });
+  collector.finish = async observation => observation;
+  await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
+  const order = (event: string) => events.findIndex(e => e.startsWith(event));
+  assert.ok(order('wait #GLUXZipUpdateInput') >= 0 && order('wait #GLUXZipUpdateInput') < order('fill #GLUXZipUpdateInput_0 100'), events.join(' → '));
+  assert.ok(order('click #GLUXZipUpdate') < order('address-change'), events.join(' → '));
+  assert.ok(order('address-change') < events.lastIndexOf('navigate'), events.join(' → '));
+});

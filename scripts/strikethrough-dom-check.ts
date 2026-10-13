@@ -32,6 +32,10 @@ try {
   await page.setContent(`<input id="ASIN" value="B0DHKQXMF9"><div id="productTitle">Tapo</div><div id="buybox"></div><div id="corePriceDisplay_desktop_feature_div">${parts('$', '2,358.', '40')}<div>Precio anterior: ${amount('$3,209.51', 'data-a-strike="true"')}</div></div>`);
   const mx = await page.evaluate(readProductPage, pageRules.MX);
   assert.equal(mx.priceText, '$2,358.40'); assert.equal(mx.referencePriceLabel, 'Precio anterior'); assert.equal(mx.pointsText, '');
+  // Prime-only sale in Japan: the buy box has a Prime row and a "非セール価格" (regular) row.
+  await page.setContent(`<input id="ASIN" value="B0DZ2D6P65"><div id="productTitle">ILIFE</div><div id="buybox"><div class="a-accordion-row-container" id="primeSavingsUpsellAccordionRow">取引価格 ${parts('￥', '21,831')} このセールはAmazonプライム会員限定です。</div><div class="a-accordion-row-container" data-a-accordion-row-name="regular">非セール価格 ${parts('￥', '28,980')} ポイント: 580pt (2%)</div></div><div id="corePriceDisplay_desktop_feature_div">${parts('￥', '21,831')}</div>`);
+  const jpPrime = await page.evaluate(readProductPage, pageRules.JP);
+  assert.equal(jpPrime.priceBasis, 'regular'); assert.equal(jpPrime.priceText, '￥28,980'); assert.equal(jpPrime.memberPriceText, '￥21,831');
   console.log('Strikethrough DOM checks passed: List Price, RRP, other labels, plain text, installment, hidden and missing price block; JP and MX price blocks');
 } finally {
   await browser.close();

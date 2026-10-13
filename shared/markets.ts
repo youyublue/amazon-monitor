@@ -29,10 +29,10 @@ export function productUrl(market: Market, asin: string): string {
 export const isMarket = (value: unknown): value is Market => typeof value === 'string' && (markets as readonly string[]).includes(value);
 
 // Plain strings only: these are passed into the product page by Playwright.
-export interface PageRules { currencyToken: string; referenceLabels: string; dealWords: string; couponWords: string; bsrLabel: string; readPoints: boolean }
+export interface PageRules { regularLabels: string; currencyToken: string; referenceLabels: string; dealWords: string; couponWords: string; bsrLabel: string; readPoints: boolean }
 export const pageRules: Record<Market, PageRules> = {
-  US: { currencyToken: 'US\\$|USD|\\$', referenceLabels: 'List Price|Typical Price|RRP|MSRP|Was Price|Regular Price', dealWords: 'deal|prime|limited time|early access', couponWords: 'coupon', bsrLabel: 'Best Sellers Rank', readPoints: false },
-  DE: { currencyToken: 'EUR|€', referenceLabels: 'UVP|Statt|Unverb\\. Preisempf\\.|RRP|List Price|Typical Price|Was Price', dealWords: 'deal|prime|angebot|aktion|rabatt|zeitlich begrenzt|limited time', couponWords: 'gutschein|coupon', bsrLabel: 'Bestseller-Rang|Best Sellers Rank', readPoints: false },
-  JP: { currencyToken: '￥|¥|JPY|円', referenceLabels: '参考価格|過去価格|通常価格', dealWords: 'セール|タイムセール|特価|プライム|deal', couponWords: 'クーポン', bsrLabel: '売れ筋ランキング', readPoints: true },
-  MX: { currencyToken: 'MX\\$|MXN|\\$', referenceLabels: 'Precio anterior|Precio de lista|Precio sugerido', dealWords: 'oferta|promoci[oó]n|prime|tiempo limitado', couponWords: 'cup[oó]n', bsrLabel: 'Clasificaci[oó]n en los m[aá]s vendidos', readPoints: false },
+  US: { regularLabels: 'Regular Price', currencyToken: 'US\\$|USD|\\$', referenceLabels: 'List Price|Typical Price|RRP|MSRP|Was Price|Regular Price', dealWords: 'deal|prime|limited time|early access', couponWords: 'coupon', bsrLabel: 'Best Sellers Rank', readPoints: false },
+  DE: { regularLabels: 'Normalpreis|Regular Price', currencyToken: 'EUR|€', referenceLabels: 'UVP|Statt|Unverb\\. Preisempf\\.|RRP|List Price|Typical Price|Was Price', dealWords: 'deal|prime|angebot|aktion|rabatt|zeitlich begrenzt|limited time', couponWords: 'gutschein|coupon', bsrLabel: 'Bestseller-Rang|Best Sellers Rank', readPoints: false },
+  JP: { regularLabels: '非セール価格|通常価格', currencyToken: '￥|¥|JPY|円', referenceLabels: '参考価格|過去価格|通常価格', dealWords: 'セール|タイムセール|特価|プライム|deal', couponWords: 'クーポン', bsrLabel: '売れ筋ランキング', readPoints: true },
+  MX: { regularLabels: 'Precio regular|Precio normal|Precio sin oferta', currencyToken: 'MX\\$|MXN|\\$', referenceLabels: 'Precio anterior|Precio de lista|Precio sugerido', dealWords: 'oferta|promoci[oó]n|prime|tiempo limitado', couponWords: 'cup[oó]n', bsrLabel: 'Clasificaci[oó]n en los m[aá]s vendidos', readPoints: false },
 };
