@@ -272,3 +272,24 @@ test('cancelled runs do not list deferred but unfinished or unvisited ASINs as f
     assert.equal(store.observations(asins[2], first.day).length, 0);
   } finally { await queue.stop(); store.close(); }
 });
+test('a Japanese ASIN that stays blocked becomes a failure without pausing the run', async () => {
+  const store = new Store(':memory:'); const asin = 'B0DZ2D6P65'; store.addProducts([asin], { [asin]: 'JP' });
+  const queue = new Queue(store, { async open() {}, async close() {}, async capture(target, _settings, market) {
+    return failedObservation(target, '100-0001', 'captcha', 'blocked', undefined, market);
+  } });
+  try {
+    const run = queue.start('manual'); await queue.processing;
+    assert.equal(store.lastRun()?.status, 'completed');
+    assert.equal(store.lastRun()?.failures, 1);
+    assert.deepEqual(store.lastRun()?.verificationMarkets, []);
+    assert.equal(store.observations(asin, run.day).length, 2);
+  } finally { await queue.stop(); store.close(); }
+});
+test('a Japanese capture that throws records its failure with the Japanese postal code', async () => {
+  const store = new Store(':memory:'); const asin = 'B0DZ2D6P65'; store.addProducts([asin], { [asin]: 'JP' });
+  const queue = new Queue(store, { async open() {}, async close() {}, async capture() { throw new Error('page crashed'); } });
+  try {
+    const run = queue.start('manual'); await queue.processing;
+    assert.ok(store.observations(asin, run.day).every(o => o.zip === '100-0001' && o.market === 'JP'));
+  } finally { await queue.stop(); store.close(); }
+});

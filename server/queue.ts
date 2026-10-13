@@ -3,6 +3,7 @@ import type { Run, Settings, Observation, Market } from '../shared/types.ts';
 import { dayInShanghai, failedObservation, priceScheduleSlot } from './domain.ts';
 import { VisitGate } from './visit-gate.ts';
 import { zipFor } from './settings.ts';
+import { marketConfig } from '../shared/markets.ts';
 import { brandFromByline } from '../shared/catalog.ts';
 
 export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void> }
@@ -78,13 +79,13 @@ export class Queue {
         } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
         continue;
       }
-      if (product.market === 'DE' && observation.status === 'blocked' && !run.verificationMarkets?.includes('DE')) {
+      if (marketConfig[product.market].requiresVisible && observation.status === 'blocked' && !run.verificationMarkets?.includes(product.market)) {
         this.store.db.exec('BEGIN');
         try {
           this.store.saveObservation(observation, run.id);
           this.store.updateRun({ ...run, status: 'paused', pauseReason: 'verification',
-            verificationMarkets: [...(run.verificationMarkets || []), 'DE'],
-            message: `${asin} 德国站再次出现访问验证。请在服务 Mac 打开采集浏览器，处理后检查目标商品页，再继续本轮采集` });
+            verificationMarkets: [...(run.verificationMarkets || []), product.market],
+            message: `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 打开采集浏览器，处理后检查目标商品页，再继续本轮采集` });
           this.store.db.exec('COMMIT');
         } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
         return;
