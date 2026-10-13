@@ -1,5 +1,7 @@
 import ExcelJS from 'exceljs';
-import type { Product, DailyCell } from '../shared/types.ts';
+import type { Currency, Product, DailyCell } from '../shared/types.ts';
+import { marketConfig } from '../shared/markets.ts';
+const numberFormats: Record<Currency, string> = { USD: '$#,##0.00', EUR: '€#,##0.00', JPY: '¥#,##0', MXN: '"MX$"#,##0.00' };
 import { observedPromotionTypes, promotionLabels } from '../shared/promotions.ts';
 import { displayPrice } from '../shared/pricing.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
@@ -39,13 +41,17 @@ export async function exportWorkbook(products: Product[], days: string[], cells:
     for (let d = 0; d < days.length; d++) {
       const cell = map.get(`${product.asin}:${days[d]}`);
       const currency = (cell?.lowestPrice || cell?.selected)?.currency;
-      for (const offset of [0, 1, 2, 4, 7]) row.getCell(3 + d * fields.length + offset).numFmt = currency === 'EUR' ? '€#,##0.00' : '$#,##0.00';
+      for (const offset of [0, 1, 2, 4, 7]) row.getCell(3 + d * fields.length + offset).numFmt = numberFormats[currency || marketConfig[product.market].currency];
     }
-    const link = `https://www.amazon.${product.market === 'DE' ? 'de' : 'com'}/dp/${product.asin}`;
+    const link = `https://${marketConfig[product.market].host}/dp/${product.asin}`; // People open these links; no forced page language.
     row.getCell(1).value = { text: product.asin, hyperlink: link };
     const a = ratings.addRow(stars); const b = ratings.addRow(counts);
+    // Japanese product points are recorded per day but are not a promotion, so they get their own row.
+    const last = product.market === 'JP'
+      ? ratings.addRow([null, null, '积分原文', ...days.map(day => { const cell = map.get(`${product.asin}:${day}`); return cell?.selected?.pointsText || (cell ? '—' : '未采集'); })])
+      : b;
     a.getCell(1).value = { text: product.asin, hyperlink: link };
-    ratings.mergeCells(a.number, 1, b.number, 1); ratings.mergeCells(a.number, 2, b.number, 2);
+    ratings.mergeCells(a.number, 1, last.number, 1); ratings.mergeCells(a.number, 2, last.number, 2);
     for (let col = 4; col <= days.length + 3; col++) { a.getCell(col).numFmt = '0.0'; b.getCell(col).numFmt = '#,##0'; ratings.getColumn(col).width = 23; }
     a.height = 27; b.height = 27;
   }

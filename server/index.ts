@@ -16,7 +16,8 @@ import { ReviewCollector } from './review-collector.ts';
 import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
-import { filterProducts, type BrandGroup } from '../shared/catalog.ts';
+import { filterProducts, tableProducts, type BrandGroup } from '../shared/catalog.ts';
+import { isMarket } from '../shared/markets.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
@@ -125,7 +126,11 @@ app.get('/api/export', async (req, res) => {
   const { from, to, days } = range(req.query);
   const group = typeof req.query.group === 'string' ? req.query.group : 'all';
   if (!['all', 'own', 'competitor'].includes(group)) throw new Error('筛选分组错误');
-  const products = filterProducts(store.products(req.query.archived === 'true'), { group: group as BrandGroup, brand: typeof req.query.brand === 'string' ? req.query.brand : '' });
+  const market = req.query.market === undefined ? null : isMarket(req.query.market) ? req.query.market : (() => { throw new Error('站点错误'); })();
+  const side = req.query.side === undefined ? null : req.query.side === 'own' || req.query.side === 'competitor' ? req.query.side : (() => { throw new Error('我方或竞品参数错误'); })();
+  let products = store.products(req.query.archived === 'true');
+  if (market && side) products = tableProducts(products, market, side);
+  products = filterProducts(products, { group: market && side ? 'all' : group as BrandGroup, brand: typeof req.query.brand === 'string' ? req.query.brand : '' });
   const buffer = await exportWorkbook(products, days, store.daily(from, to));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
