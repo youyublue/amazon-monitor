@@ -8,6 +8,7 @@ import { observedPromotionTypes } from '../shared/promotions.ts';
 import { availabilitySignal } from '../shared/availability.ts';
 import { displayPrice } from '../shared/pricing.ts';
 import { brandFromTitle, normalizeBrand } from '../shared/catalog.ts';
+import { marketConfig } from '../shared/markets.ts';
 
 export const defaults: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
@@ -95,16 +96,21 @@ export class Store {
     return this.db.prepare(`SELECT * FROM products ${includeRemoved ? '' : 'WHERE removed=0'} ORDER BY createdAt, rowid`).all().map(r => ({ ...r, active: Boolean(r.active), removed: Boolean(r.removed) })) as unknown as Product[];
   }
   // Without a marketplace an existing product keeps its own; new products default to US.
-  addProducts(asins: string[], markets: Partial<Record<string, Market>> = {}) {
+  // The 50-product limit applies to each marketplace; restoring a removed product counts again.
+  addProducts(asins: string[], markets: Partial<Record<string, Market>> = {}, brand = '') {
     const existing = new Map(this.products(true).map(p => [p.asin, p]));
-    const active = new Set(this.products().map(p => p.asin));
     const unique = [...new Set(asins)];
     if (unique.some(a => !/^[A-Z0-9]{10}$/.test(a))) throw new Error('ASIN 格式错误');
-    if (active.size + unique.filter(a => !active.has(a)).length > 50) throw new Error('最多关注 50 个 ASIN，请先移除不再关注的商品');
-    const label = (market: Market) => market === 'DE' ? '德国站' : '美国站';
+    if (brand) normalizeBrand(brand);
+    const target = (asin: string): Market => markets[asin] || existing.get(asin)?.market || 'US';
+    for (const market of new Set(unique.map(target))) {
+      const active = new Set(this.products().filter(p => p.market === market).map(p => p.asin));
+      const incoming = unique.filter(a => target(a) === market && !active.has(a));
+      if (active.size + incoming.length > 50) throw new Error(`${marketConfig[market].label}最多关注 50 个 ASIN，请先移除不再关注的商品`);
+    }
     for (const asin of unique) {
       const current = existing.get(asin); const market = markets[asin];
-      if (current && market && current.market !== market && this.db.prepare('SELECT 1 FROM observations WHERE asin=? LIMIT 1').get(asin)) throw new Error(`${asin} 已有${label(current.market)}历史记录，不能改为${label(market)}；如需监控另一站点，请先移除`);
+      if (current && market && current.market !== market && this.db.prepare('SELECT 1 FROM observations WHERE asin=? LIMIT 1').get(asin)) throw new Error(`${asin} 已有${marketConfig[current.market].label}历史记录，不能改为${marketConfig[market].label}；如需监控另一站点，请先移除`);
     }
     const stmt = this.db.prepare('INSERT INTO products(asin,market,createdAt) VALUES (?,?,?) ON CONFLICT(asin) DO UPDATE SET removed=0, active=1');
     const move = this.db.prepare('UPDATE products SET market=? WHERE asin=?');
@@ -112,6 +118,7 @@ export class Store {
       stmt.run(asin, markets[asin] || 'US', new Date().toISOString());
       if (markets[asin] && existing.get(asin)?.market !== markets[asin]) move.run(markets[asin]!, asin);
     }
+    if (brand.trim()) for (const asin of unique) this.updateProduct(asin, { brand });
   }
   updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null; brand?: string }) {
     if (!this.db.prepare('SELECT 1 FROM products WHERE asin=?').get(asin)) throw new Error('商品不存在');

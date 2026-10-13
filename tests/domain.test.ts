@@ -154,7 +154,7 @@ test('German page verifies site, ZIP and EUR, and parses German ratings', () => 
 test('ASIN input accepts US product URLs, deduplicates and rejects foreign or malformed entries', () => {
   assert.deepEqual(parseProductInput('B0GDXV2KJ4\nhttps://www.amazon.com/dp/B0GGRSMXKN?th=1 B0GDXV2KJ4'), [{ asin: 'B0GDXV2KJ4', market: 'US' }, { asin: 'B0GGRSMXKN', market: 'US' }]);
   assert.throws(() => parseProductInput('garbage'));
-  assert.throws(() => parseProductInput('https://www.amazon.co.uk/dp/B0GGRSMXKN'), /amazon\.com|amazon\.de/);
+  assert.throws(() => parseProductInput('https://www.amazon.co.uk/dp/B0GGRSMXKN'), /amazon\.co\.jp/);
 });
 test('links choose their own marketplace while bare ASINs follow the selected one', () => {
   assert.deepEqual(parseProductInput('https://www.amazon.de/dp/B0HGG56797 B0F2TF7RJP https://amazon.com/gp/product/b0ggrsmxkn', 'DE'), [
@@ -234,4 +234,9 @@ test('Japanese product points are recorded but never count as a promotion', () =
   assert.deepEqual(o.promotionTypes, []);
   assert.equal(jp({ pointsText: '2,183pt (10%)' }).pointsRate, 10);
   assert.equal(jp().pointsRate, null);
+});
+test('Japanese and Mexican links are recognised', () => {
+  assert.deepEqual(parseProductInput('https://www.amazon.co.jp/dp/B0DZ2D6P65 https://www.amazon.com.mx/dp/B0DXPXTD87 B0GDXV2KJ4', 'JP'), [
+    { asin: 'B0DZ2D6P65', market: 'JP' }, { asin: 'B0DXPXTD87', market: 'MX' }, { asin: 'B0GDXV2KJ4', market: 'JP' },
+  ]);
 });

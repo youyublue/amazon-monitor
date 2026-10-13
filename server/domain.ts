@@ -1,5 +1,5 @@
 import type { Currency, Market, Observation, RawPage, Settings } from '../shared/types.ts';
-import { marketConfig, marketFromHost } from '../shared/markets.ts';
+import { isMarket, marketConfig, marketFromHost } from '../shared/markets.ts';
 import { classifyPromotions } from '../shared/promotions.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
 import { parseBsr } from '../shared/catalog.ts';
@@ -22,11 +22,10 @@ export function priceScheduleSlot(now: string | Date, time: string, intervalHour
   const slot = phase + Math.floor((current - phase) / interval) * interval;
   return `${dayInShanghai(now)}T${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
 }
-const marketHosts: Record<string, Market> = { 'www.amazon.com': 'US', 'amazon.com': 'US', 'www.amazon.de': 'DE', 'amazon.de': 'DE' };
 // Links carry their own marketplace; bare ASINs use the marketplace chosen in the add dialog.
 export function parseProductInput(input: string, defaultMarket: Market = 'US'): { asin: string; market: Market }[] {
-  if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或 amazon.com / amazon.de 商品链接');
-  if (defaultMarket !== 'US' && defaultMarket !== 'DE') throw new Error('请选择美国站或德国站');
+  if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或 amazon.com / amazon.de / amazon.co.jp / amazon.com.mx 商品链接');
+  if (!isMarket(defaultMarket)) throw new Error('请选择站点');
   const tokens = input.trim().split(/[\s,，;；]+/).filter(Boolean);
   if (!tokens.length) throw new Error('请至少填写一个 ASIN');
   const result = new Map<string, Market>();
@@ -36,14 +35,14 @@ export function parseProductInput(input: string, defaultMarket: Market = 'US'): 
     else {
       try {
         const url = new URL(token);
-        const market = marketHosts[url.hostname];
+        const market = marketFromHost(url.hostname);
         const match = url.pathname.match(/\/(?:dp|gp\/product)\/([a-z0-9]{10})(?:\/|$)/i);
         if (url.protocol === 'https:' && market && match) item = { asin: match[1].toUpperCase(), market };
       } catch { /* Return one consistent validation message. */ }
     }
-    if (!item) throw new Error(`无法识别：${token.slice(0, 100)}。请填写 10 位 ASIN，或 amazon.com / amazon.de 商品链接。`);
+    if (!item) throw new Error(`无法识别：${token.slice(0, 100)}。请填写 10 位 ASIN，或 amazon.com / amazon.de / amazon.co.jp / amazon.com.mx 商品链接。`);
     const existing = result.get(item.asin);
-    if (existing && existing !== item.market) throw new Error(`${item.asin} 同时填写了美国站和德国站，请分开添加`);
+    if (existing && existing !== item.market) throw new Error(`${item.asin} 同时填写了 ${marketConfig[existing].label}和${marketConfig[item.market].label}，请分开添加`);
     result.set(item.asin, item.market);
   }
   return [...result].map(([asin, market]) => ({ asin, market }));

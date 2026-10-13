@@ -220,3 +220,23 @@ test('adding products records their marketplace and refuses to move one with his
     assert.equal(store.products().find(p => p.asin === 'B0HGG56797')?.market, 'DE');
   } finally { store.close(); }
 });
+test('the 50-product limit applies to each marketplace separately and a brand can be set on add', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(Array.from({ length: 50 }, (_, i) => `B${String(i).padStart(9, '0')}`));
+    assert.throws(() => store.addProducts(['B999999999']), /美国站最多关注 50 个/);
+    store.addProducts(['B0DZ2D6P65'], { B0DZ2D6P65: 'JP' }, 'ILIFE');
+    const jp = store.products().find(p => p.asin === 'B0DZ2D6P65')!;
+    assert.equal(jp.market, 'JP'); assert.equal(jp.brand, 'ILIFE'); assert.equal(jp.brandSource, 'manual');
+    store.updateProduct('B000000001', { removed: true });
+    store.addProducts(['B999999999']);
+    assert.throws(() => store.addProducts(['B000000001']), /美国站最多关注 50 个/);
+  } finally { store.close(); }
+});
+test('an invalid brand on add is rejected before any product is saved', () => {
+  const store = new Store(':memory:');
+  try {
+    assert.throws(() => store.addProducts(['B0DZ2D6P65'], { B0DZ2D6P65: 'JP' }, 'x'.repeat(41)), /40/);
+    assert.equal(store.products().length, 0);
+  } finally { store.close(); }
+});

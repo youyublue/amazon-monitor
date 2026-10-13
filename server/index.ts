@@ -70,9 +70,10 @@ app.get('/api/evidence/:id/image', (req, res) => {
   res.sendFile(path.join(dataDir, 'screenshots', image));
 });
 app.post('/api/products', (req, res) => {
+  if (req.body?.brand !== undefined && typeof req.body.brand !== 'string') throw new Error('品牌格式错误');
   const entries = parseProductInput(req.body?.input, req.body?.market ?? 'US');
   const asins = entries.map(e => e.asin);
-  store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market]))); imageWorker.enqueue(asins);
+  store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market])), req.body?.brand ?? ''); imageWorker.enqueue(asins);
   res.json({ added: asins.length, markets: entries });
 });
 app.patch('/api/products/:asin', (req, res) => {
