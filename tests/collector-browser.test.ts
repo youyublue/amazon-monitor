@@ -40,7 +40,7 @@ test('verification browser navigates a blank visible tab to the paused product',
 
   const result = await collector.openForVerification(asin, 'DE');
   assert.equal(opened, 1);
-  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}`]);
+  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}?language=de_DE`]);
   assert.equal(result.url, visits[0]);
   assert.equal(focused, 1);
 });
@@ -92,11 +92,11 @@ test('resuming after verification keeps the visible browser for the next German 
   assert.equal(result.status, 'complete');
   assert.equal(result.priceCents, 9498);
   assert.deepEqual(openings, [true]);
-  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}`]);
+  assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}?language=de_DE`]);
 
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
   assert.deepEqual(openings, [true]);
-  assert.equal(visits.at(-1), 'https://www.amazon.de/dp/B0H4PYWXWZ');
+  assert.equal(visits.at(-1), 'https://www.amazon.de/dp/B0H4PYWXWZ?language=de_DE');
 });
 
 test('verification resume selects the matching product tab instead of an older challenge tab', async () => {
@@ -182,4 +182,21 @@ test('verification resume keeps an open product tab when the original challenge 
   const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(collector.page, product);
+});
+test('each marketplace opens its own profile, language and visibility', async () => {
+  const collector = new Collector('/tmp/collector-browser-test');
+  const openings: Array<{ market: string; visible: boolean }> = []; const visits: string[] = [];
+  collector.open = async (market, visible) => {
+    openings.push({ market: market!, visible: visible! });
+    collector.context = {} as Collector['context'];
+    collector.page = { isClosed: () => false } as NonNullable<Collector['page']>;
+    collector.market = market!; collector.visible = visible!;
+  };
+  collector.navigate = async (url: string) => { visits.push(url); throw new Error('stop before network'); };
+  const settings = { zip: '90003', deZip: '10115', zips: { US: '90003', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2 as const, enabled: true, silent: true, timezone: 'Asia/Shanghai' as const };
+  for (const [asin, market] of [['B0DZ2D6P65', 'JP'], ['B0DHKQXMF9', 'MX'], ['B0F2TF7RJP', 'DE']] as const) {
+    await assert.rejects(() => collector.capture(asin, settings, market), /stop before network/);
+  }
+  assert.deepEqual(openings, [{ market: 'JP', visible: false }, { market: 'MX', visible: false }, { market: 'DE', visible: true }]);
+  assert.deepEqual(visits, ['https://www.amazon.co.jp/dp/B0DZ2D6P65?language=ja_JP', 'https://www.amazon.com.mx/dp/B0DHKQXMF9?language=es_MX', 'https://www.amazon.de/dp/B0F2TF7RJP?language=de_DE']);
 });

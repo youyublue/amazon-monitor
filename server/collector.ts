@@ -4,13 +4,15 @@ import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
+import { marketConfig, marketFromHost, pageRules, productUrl, type PageRules } from '../shared/markets.ts';
 import { failedObservation, parseObservation } from './domain.ts';
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
 
 // Runs in the page. Only visible product/offer regions are read; hidden variants,
 // recommendations and credit-card offers are excluded. Reference prices are kept separately.
-export function readProductPage(): RawPage {
+export function readProductPage(rules: PageRules): RawPage {
+  const money = new RegExp(rules.currencyToken, 'i');
   const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
   const find = (selector: string, root: ParentNode = document) => [...root.querySelectorAll(selector)].find(visible) as HTMLElement | undefined;
   const text = (selector: string, root: ParentNode = document) => find(selector, root)?.innerText.trim() || '';
@@ -20,9 +22,10 @@ export function readProductPage(): RawPage {
     const accessible = el?.querySelector('.a-offscreen')?.textContent?.trim();
     if (accessible) return accessible;
     const symbol = el?.querySelector('.a-price-symbol')?.textContent?.trim();
-    const whole = el?.querySelector('.a-price-whole')?.textContent?.replace(/[^\d]/g, '');
+    const whole = el?.querySelector('.a-price-whole')?.textContent?.replace(/[^\d,]/g, '').replace(/,$/, '');
     const fraction = el?.querySelector('.a-price-fraction')?.textContent?.trim();
-    return symbol && whole && /^\d{2}$/.test(fraction || '') ? `${symbol}${whole}.${fraction}` : '';
+    // Yen prices have no fraction element; other currencies always show two digits.
+    return symbol && whole && (!fraction || /^\d{2}$/.test(fraction)) ? `${symbol}${whole}${fraction ? '.' + fraction : ''}` : '';
   };
   const buybox = find('#buybox');
   const regular = buybox && [...buybox.querySelectorAll('[data-a-accordion-row-name], .a-accordion-row-container')].find(e => visible(e) && /^(?:Regular Price|Normalpreis)\b/i.test((e as HTMLElement).innerText.trim()));
@@ -36,21 +39,21 @@ export function readProductPage(): RawPage {
     for (let depth = 0; row && depth < 4; depth++, row = row.parentElement) {
       const rowText = (row as HTMLElement).innerText.trim().replace(/\s+/g, ' ');
       if (rowText.length > 220) continue;
-      label = rowText.match(/\b(List Price|Typical Price|RRP|MSRP|Was Price|Regular Price|UVP|Statt)\s*:/i)?.[1]
-        || rowText.match(/^([\p{L}\p{M}\s.\-]{2,40}):\s*(?:US\$|USD|\$|EUR|€)/iu)?.[1].trim();
+      label = rowText.match(new RegExp(`(${rules.referenceLabels})\\s*[:：]`, 'iu'))?.[1]
+        || rowText.match(new RegExp(`^([\\p{L}\\p{M}\\s.\\-]{2,40})[:：]\\s*(?:${rules.currencyToken})`, 'iu'))?.[1].trim();
       if (label) break;
     }
     return { label, text: el.querySelector('.a-offscreen')?.textContent?.trim() || (el as HTMLElement).innerText.trim() };
-  }).filter(item => item.text && /(?:US\$|USD|\$|EUR|€)/i.test(item.text)) : [];
+  }).filter(item => item.text && money.test(item.text)) : [];
   const reference = references.find(item => item.label) || references[0];
   const dealSelectors = '[id*="dealBadge"], [id*="DealBadge"], #primeSavingsUpsellCaption_feature_div, #primeExclusivePricingMessage_feature_div, .dealBadge';
-  const dealTexts = [...document.querySelectorAll(dealSelectors)].filter(visible).map(e => (e as HTMLElement).innerText.trim()).filter(t => /deal|prime|limited time|early access|angebot|aktion|rabatt|zeitlich begrenzt/i.test(t) && t.length < 350);
+  const dealTexts = [...document.querySelectorAll(dealSelectors)].filter(visible).map(e => (e as HTMLElement).innerText.trim()).filter(t => new RegExp(rules.dealWords, 'i').test(t) && t.length < 350);
   const buyboxDealLabels = buybox ? [...buybox.querySelectorAll('strong, span, div, h4, h5, h6')]
     .filter(visible).map(e => (e as HTMLElement).innerText.trim())
     .filter(t => /^(?:Lightning Deal|Best Deal|7[- ]Day Deal|Prime Member Price)$/i.test(t)) : [];
   dealTexts.push(...buyboxDealLabels);
   if (prime && !dealTexts.some(t => /prime/i.test(t))) dealTexts.push('Prime Member Price');
-  const couponTexts = [...document.querySelectorAll('#couponTextpctch, .couponLabelText, #vpcButton, #promoPriceBlockMessage_feature_div, #couponsInBuybox_feature_div')].filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' ')).filter(t => /coupon|gutschein/i.test(t) && t.length < 800);
+  const couponTexts = [...document.querySelectorAll('#couponTextpctch, .couponLabelText, #vpcButton, #promoPriceBlockMessage_feature_div, #couponsInBuybox_feature_div')].filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' ')).filter(t => new RegExp(rules.couponWords, 'i').test(t) && t.length < 800);
   const uniqueCoupons = [...new Set(couponTexts)].filter((t, _, all) => !all.some(other => other !== t && other.includes(t)));
   const codeTexts = [...document.querySelectorAll('#promotions_feature_div, #promoPriceBlockMessage_feature_div, #promotionPriceBlockMessage_feature_div, #applicablePromotionList')]
     .filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' '))
@@ -67,12 +70,18 @@ export function readProductPage(): RawPage {
   }
   const checkoutTexts = [...checkoutOffers.values()];
   const body = document.body.innerText.slice(0, 1500);
-  const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access/i.test(body);
+  const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|入力された文字|ロボットではありません|no soy un robot|introduce los caracteres/i.test(body);
   const title = text('#productTitle');
   // Best Sellers Rank sits in a collapsed product-details expander, so it is read
   // from the DOM text rather than requiring the row to be visible.
   const bsrRow = [...document.querySelectorAll('#prodDetails tr, #productDetails_detailBullets_sections1 tr, #detailBulletsWrapper_feature_div li, #detailBullets_feature_div li')]
-    .find(e => /Best Sellers Rank|Bestseller-Rang/i.test(e.textContent || ''));
+    .find(e => new RegExp(rules.bsrLabel, 'i').test(e.textContent || ''));
+  // Japanese product points look like "218pt (1%)"; site-wide point campaign banners never match.
+  const pointsText = rules.readPoints
+    ? [...document.querySelectorAll('#points_feature_div, #pointsInsideBuyBox_feature_div, #buybox [id*="points"], #corePriceDisplay_desktop_feature_div')]
+        .map(e => (e as HTMLElement).innerText.replace(/\s+/g, ' ').match(/[\d,]+\s*pt\s*\(\d+(?:\.\d+)?%\)/)?.[0] || '')
+        .find(Boolean) || ''
+    : '';
   const account = text('#nav-link-accountList-nav-line-1');
   // This function is serialized into Chrome by page.evaluate, so offer selection
   // must stay inside it rather than reference a server-side helper.
@@ -86,10 +95,10 @@ export function readProductPage(): RawPage {
     ...selectedPrice, memberPriceText: priceIn(prime),
     referencePriceText: reference?.text || '', referencePriceLabel: reference?.label, strikethroughPresent: priceRoot && priceIn(priceRoot) ? Boolean(reference) : null,
     ratingText: find('#acrPopover')?.getAttribute('title') || text('#averageCustomerReviews .a-icon-alt'),
-    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
+    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), pointsText, couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
     availabilityText: text('#availability'), productLoaded: Boolean(title),
     promotionRegionLoaded: Boolean(buybox && priceRoot), blocked,
-    signedIn: Boolean(account && !/sign in|anmelden/i.test(account)),
+    signedIn: Boolean(account && !/sign in|anmelden|ログイン|identif[ií]cate/i.test(account)),
   };
 }
 
@@ -109,8 +118,9 @@ export class Collector {
       return;
     }
     if (this.context) await this.close();
-    const context = await chromium.launchPersistentContext(path.join(this.directory, market === 'DE' ? 'browser-profile-de' : 'browser-profile'), {
-      channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York',
+    const config = marketConfig[market];
+    const context = await chromium.launchPersistentContext(path.join(this.directory, config.profileDir), {
+      channel: 'chrome', headless: !visible, locale: config.locale, timezoneId: config.timezoneId,
       viewport: { width: 1440, height: 1000 }, chromiumSandbox: true,
     });
     this.context = context; this.market = market; this.visible = visible;
@@ -120,8 +130,8 @@ export class Collector {
   async close() { const context = this.context; this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; await context?.close().catch(() => {}); }
   async openForVerification(asin: string, market: Market): Promise<{ url: string }> {
     this.verificationAsin = null;
-    const host = market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
-    const productUrl = `https://${host}/dp/${asin}`;
+    const host = marketConfig[market].host;
+    const targetUrl = productUrl(market, asin);
     const previousUrl = this.page && !this.page.isClosed() ? this.page.url() : undefined;
     const wasVisible = this.visible === true && this.market === market;
     const relevantUrl = (value: string | undefined) => {
@@ -136,7 +146,7 @@ export class Collector {
     if (!page || page.isClosed()) throw new Error('采集浏览器未能打开页面，请重试');
     const currentText = await page.locator('body').innerText({ timeout: 5000 }).catch(() => '');
     if (!wasVisible || !relevantUrl(page.url()) || !currentText.trim()) {
-      const target = relevantUrl(previousUrl) ? previousUrl! : productUrl;
+      const target = relevantUrl(previousUrl) ? previousUrl! : targetUrl;
       try { await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 20000 }); }
       catch (error) { throw new Error(`验证页打开失败（${market} ${asin}）：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`); }
     }
@@ -175,7 +185,7 @@ export class Collector {
   async readPage(): Promise<RawPage> {
     for (let attempt = 0; attempt < 8; attempt++) {
       try {
-        const raw = await this.page!.evaluate(readProductPage);
+        const raw = await this.page!.evaluate(readProductPage, pageRules[this.market ?? 'US']);
         if (raw.productLoaded || raw.blocked || attempt === 7) return raw;
       } catch (error) {
         if (!/Execution context was destroyed|navigation/i.test(error instanceof Error ? error.message : String(error)) || attempt === 7) throw error;
@@ -185,7 +195,6 @@ export class Collector {
     throw new Error('商品页面读取失败');
   }
   async readVerificationPage(asin: string, market: Market): Promise<RawPage | null> {
-    const host = market === 'DE' ? 'amazon.de' : 'amazon.com';
     const started = Date.now();
     let challenge: { page: Page; raw: RawPage } | null = null;
     do {
@@ -193,12 +202,12 @@ export class Collector {
       for (const tab of tabs) {
         if (!tab || tab.isClosed()) continue;
         let raw: RawPage;
-        try { raw = tab === this.page ? await this.readPage() : await tab.evaluate(readProductPage); }
+        try { raw = tab === this.page ? await this.readPage() : await tab.evaluate(readProductPage, pageRules[market]); }
         catch { continue; }
         let correctSite = false;
         try {
           const current = new URL(raw.url);
-          correctSite = current.protocol === 'https:' && current.hostname.replace(/^www\./, '') === host;
+          correctSite = current.protocol === 'https:' && marketFromHost(current.hostname) === market;
         } catch { /* Ignore unrelated tabs. */ }
         if (raw.productLoaded && correctSite && raw.selectedAsin === asin) {
           this.page = tab;
@@ -216,12 +225,11 @@ export class Collector {
     if (this.context && (!this.page || this.page.isClosed())) this.page = this.context.pages().find(page => !page.isClosed()) || null;
     const open = Boolean(this.context && this.page && !this.page.isClosed());
     if (!open) return { open: false, visible: false, pages: [] };
-    const host = market === 'DE' ? 'amazon.de' : 'amazon.com';
     const pages = await Promise.all(this.context!.pages().filter(page => !page.isClosed()).map(async (page, index) => {
       try {
-        const raw = await page.evaluate(readProductPage);
+        const raw = await page.evaluate(readProductPage, pageRules[market]);
         const url = new URL(raw.url);
-        if (url.protocol !== 'https:' || url.hostname.replace(/^www\./, '') !== host) return { index: index + 1, selected: page === this.page, state: 'other', url: '', asin: null, location: '', price: '' };
+        if (url.protocol !== 'https:' || marketFromHost(url.hostname) !== market) return { index: index + 1, selected: page === this.page, state: 'other', url: '', asin: null, location: '', price: '' };
         return {
           index: index + 1, selected: page === this.page,
           state: raw.blocked ? 'verification' : raw.productLoaded && raw.selectedAsin === asin ? 'product' : raw.productLoaded ? 'other' : 'loading',
@@ -231,19 +239,20 @@ export class Collector {
     }));
     return { open: true, visible: this.visible === true, pages };
   }
-  async ensureGermanEuro() {
-    const page = this.page!;
-    if (await page.locator('a[href="#switch-currency=EUR"][aria-current="true"]').count()) return;
+  // Amazon can show another currency (e.g. USD on amazon.de); switch once to the marketplace currency.
+  async ensureCurrency(market: Market) {
+    const page = this.page!; const currency = marketConfig[market].currency; const token = new RegExp(pageRules[market].currencyToken, 'i');
+    if (await page.locator(`a[href="#switch-currency=${currency}"][aria-current="true"]`).count()) return;
     await page.locator('#icp-nav-flyout').hover({ timeout: 7000 });
-    await page.locator('a[href="#switch-currency=EUR"]:visible').first().click({ timeout: 7000 });
-    await page.waitForURL(url => new URL(url).searchParams.get('currency') === 'EUR', { timeout: 20000 });
+    await page.locator(`a[href="#switch-currency=${currency}"]:visible`).first().click({ timeout: 7000 });
+    await page.waitForURL(url => new URL(url).searchParams.get('currency') === currency, { timeout: 20000 });
     for (let attempt = 0; attempt < 20; attempt++) {
       const raw = await this.readPage();
-      if (/(?:€|EUR)/i.test(raw.priceText)) return;
+      if (token.test(raw.priceText)) return;
       if (raw.blocked) return;
       await page.waitForTimeout(900);
     }
-    throw new Error('德国站欧元报价尚未加载');
+    throw new Error(`${marketConfig[market].label}${currency} 报价尚未加载`);
   }
   async captureMainImage(): Promise<Buffer> {
     if (!this.page || this.page.isClosed()) throw new Error('商品页面尚未打开');
@@ -251,20 +260,19 @@ export class Collector {
   }
   async lookupImage(asin: string, market: Market): Promise<{ image: Buffer; title: string } | null> {
     await this.open(market, false);
-    const host = market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
-    const response = await this.navigate(`https://${host}/dp/${asin}`);
+    const response = await this.navigate(productUrl(market, asin));
     if (response && response.status() >= 400) return null;
     await this.page!.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
     await this.page!.waitForTimeout(1200);
     const raw = await this.readPage();
     if (raw.blocked || !raw.productLoaded || raw.selectedAsin !== asin || !raw.image) return null;
-    try { if (new URL(raw.url).hostname !== host) return null; } catch { return null; }
+    try { if (marketFromHost(new URL(raw.url).hostname) !== market) return null; } catch { return null; }
     return { image: await this.captureMainImage(), title: raw.title };
   }
   async capture(asin: string, settings: Settings, market: Market = 'US'): Promise<Observation> {
     // Amazon.de repeatedly serves its access-verification page to headless Chrome.
     // Keep German price visits in the same visible profile across scheduled runs.
-    const visible = market === 'DE' || !settings.silent;
+    const visible = marketConfig[market].requiresVisible || !settings.silent;
     // A verification page is deliberately visible even when scheduled capture is silent.
     // Read that same page first: relaunching headless or navigating again can trigger a new challenge.
     if (this.verificationAsin === asin && this.context && this.market === market && this.visible === true && (!this.page || this.page.isClosed())) {
@@ -277,7 +285,8 @@ export class Collector {
     if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible)) await this.open(market, visible);
     const page = this.page!;
     const zip = zipFor(settings, market);
-    const url = market === 'DE' ? `https://www.amazon.de/dp/${asin}` : `https://www.amazon.com/dp/${asin}?language=en_US`;
+    const url = productUrl(market, asin);
+    const rejectCookies = async () => { const label = marketConfig[market].cookieRejectLabel; if (label) await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 2500 }).catch(() => {}); };
     let raw: RawPage | null = verificationWindow ? await this.readVerificationPage(asin, market) : null;
     if (!raw) {
       const response = await this.navigate(url);
@@ -285,14 +294,21 @@ export class Collector {
       if (response?.status() === 404) return this.finish(failedObservation(asin, zip, '商品页面不存在（HTTP 404）；请核对站点与 ASIN', 'failed', new Date().toISOString(), market));
       await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
       await page.waitForTimeout(1200);
-      if (market === 'DE') await page.getByRole('button', { name: 'Ablehnen', exact: true }).first().click({ timeout: 2500 }).catch(() => {});
+      await rejectCookies();
       raw = await this.readPage();
     }
     if (raw.blocked) return this.finish(parseObservation(asin, zip, raw, new Date().toISOString(), market));
     if (raw.productLoaded && !new RegExp(`\\b${zip}\\b`).test(raw.locationText)) {
       try {
         await page.locator('#nav-global-location-popover-link').click({ timeout: 7000 });
-        await page.locator('#GLUXZipUpdateInput').fill(zip, { timeout: 7000 });
+        // Japan may split the postal code into two inputs (3 + 4 digits).
+        const single = page.locator('#GLUXZipUpdateInput');
+        if (await single.isVisible({ timeout: 3000 }).catch(() => false)) await single.fill(zip, { timeout: 7000 });
+        else {
+          const [first, second] = zip.split('-');
+          await page.locator('#GLUXZipUpdateInput_0').fill(first, { timeout: 7000 });
+          await page.locator('#GLUXZipUpdateInput_1').fill(second || '', { timeout: 7000 });
+        }
         await page.locator('#GLUXZipUpdate').click({ timeout: 7000 });
         const confirm = page.locator('#GLUXConfirmClose:visible').first();
         await confirm.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
@@ -300,7 +316,7 @@ export class Collector {
         await this.navigate(url);
         await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
         await page.waitForTimeout(1200);
-        if (market === 'DE') await page.getByRole('button', { name: 'Ablehnen', exact: true }).first().click({ timeout: 2500 }).catch(() => {});
+        await rejectCookies();
         raw = await this.readPage();
       } catch (error) {
         raw = await this.readPage();
@@ -311,8 +327,8 @@ export class Collector {
         }
       }
     }
-    if (market === 'DE' && raw.productLoaded && !raw.blocked && raw.priceText && !/(?:€|EUR)/i.test(raw.priceText)) {
-      await this.ensureGermanEuro().catch(() => {});
+    if (raw.productLoaded && !raw.blocked && raw.priceText && !new RegExp(pageRules[market].currencyToken, 'i').test(raw.priceText)) {
+      await this.ensureCurrency(market).catch(() => {});
       raw = await this.readPage();
     }
     return this.finish(parseObservation(asin, zip, raw, new Date().toISOString(), market));

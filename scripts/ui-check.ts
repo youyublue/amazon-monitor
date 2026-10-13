@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { readProductPage } from '../server/collector.ts';
+import { pageRules } from '../shared/markets.ts';
 await mkdir('output/acceptance', { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
 const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } });
@@ -11,7 +12,7 @@ page.on('pageerror', e => errors.push(e.message));
 try {
   // Regression fixture from the live page: Amazon leaves .a-offscreen blank.
   await page.setContent('<span id="productTitle">Robot vacuum</span><input id="ASIN" value="B0GGRSMXKN"><div id="buybox">In stock</div><div id="corePriceDisplay_desktop_feature_div"><span class="a-price"><span class="a-offscreen"> </span><span class="a-price-symbol">$</span><span class="a-price-whole">499<span>.</span></span><span class="a-price-fraction">99</span></span><span class="a-price a-text-price"><span class="a-offscreen">$699.99</span></span></div>');
-  assert.equal((await page.evaluate(readProductPage)).priceText, '$499.99');
+  assert.equal((await page.evaluate(readProductPage, pageRules.US)).priceText, '$499.99');
   await page.goto('http://127.0.0.1:4317', { waitUntil: 'networkidle' });
   await page.getByRole('heading', { name: '价格与活动', exact: true }).waitFor();
   assert.equal(await page.locator('tbody tr').count(), 17);

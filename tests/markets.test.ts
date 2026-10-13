@@ -26,5 +26,5 @@ test('product URLs pin the page language so parsing rules match', () => {
   assert.equal(productUrl('US', 'B0GDXV2KJ4'), 'https://www.amazon.com/dp/B0GDXV2KJ4?language=en_US');
   assert.equal(productUrl('JP', 'B0DZ2D6P65'), 'https://www.amazon.co.jp/dp/B0DZ2D6P65?language=ja_JP');
   assert.equal(productUrl('MX', 'B0DXPXTD87'), 'https://www.amazon.com.mx/dp/B0DXPXTD87?language=es_MX');
-  assert.equal(productUrl('DE', 'B0F2TF7RJP'), 'https://www.amazon.de/dp/B0F2TF7RJP');
+  assert.equal(productUrl('DE', 'B0F2TF7RJP'), 'https://www.amazon.de/dp/B0F2TF7RJP?language=de_DE');
 });
