@@ -227,3 +227,6 @@
 .brand-chip.pending{background:#f6f1e6;color:#a07d43;font-weight:400}
 .day-points{color:#8a978d;font-size:10px}
 .add-brand-input{width:100%;margin-top:8px}
+button.brand-chip{border:0;font-family:inherit;cursor:pointer;line-height:1.5}
+button.brand-chip:hover:not(:disabled){text-decoration:underline}
+.brand-inline{display:block;width:150px;margin-top:4px;padding:3px 6px;font-size:11px}

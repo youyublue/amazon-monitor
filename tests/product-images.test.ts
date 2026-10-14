@@ -16,7 +16,7 @@ test('newly followed product receives a locally cached main image', async () => 
   const store = new Store(':memory:');
   let lookedUp = 0;
   const worker = new ProductImageWorker(store, {
-    async lookupImage(requested) { lookedUp++; assert.equal(requested, asin); return { image: screenshot, title: 'Robot vacuum' }; },
+    async lookupImage(requested) { lookedUp++; assert.equal(requested, asin); return { image: screenshot, title: 'Robot vacuum', bylineText: 'Visit the EASINE Store' }; },
     async close() {},
   }, (requested, image) => cacheProductImage(directory, requested, image));
   try {
@@ -25,6 +25,7 @@ test('newly followed product receives a locally cached main image', async () => 
     const product = store.products()[0];
     assert.match(product.image || '', /^\/product-images\/B0GDXV2KJ4\.png\?v=\d+$/);
     assert.equal(product.title, 'Robot vacuum');
+    assert.equal(product.brand, 'EASINE');
     assert.deepEqual(readFileSync(path.join(directory, 'product-images', `${asin}.png`)), screenshot);
     await worker.enqueue([asin]);
     assert.equal(lookedUp, 1);

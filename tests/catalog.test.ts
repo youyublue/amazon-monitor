@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brandFromByline, brandFromTitle, filterProducts, isOwnBrand, normalizeBrand, parseBsr, roboticRank, sortByRoboticRank, tableProducts } from '../shared/catalog.ts';
+import { brandFromByline, brandFromTitle, filterProducts, isOwnBrand, normalizeBrand, ownBrandFromTitle, parseBsr, roboticRank, sortByRoboticRank, tableProducts } from '../shared/catalog.ts';
 import type { Product } from '../shared/types.ts';
 
 test('brand comes from the store byline in English and German', () => {
@@ -90,4 +90,18 @@ test('each marketplace tab splits own products from competitors, unknown brands 
   assert.deepEqual(tableProducts(items, 'DE', 'own').map(p => p.asin), ['A000000003']);
   assert.deepEqual(tableProducts(items, 'JP', 'own').map(p => p.asin), ['A000000005']);
   assert.deepEqual(tableProducts(items, 'MX', 'competitor'), []);
+});
+test('the Japanese spelling アイライフ counts as our ILIFE brand', () => {
+  assert.equal(isOwnBrand('アイライフ'), true);
+  assert.equal(brandFromByline('アイライフのストアを表示'), 'アイライフ');
+  assert.equal(isOwnBrand(brandFromByline('アイライフのストアを表示')!), true);
+});
+test('a title that starts with one of our brands identifies it before the first capture', () => {
+  assert.equal(ownBrandFromTitle('ILIFE アイライフ V2 Pro ロボット掃除機 76mm超薄型'), 'ILIFE');
+  assert.equal(ownBrandFromTitle('アイライフ(ILIFE) ロボット掃除機 10000Pa'), 'ILIFE');
+  assert.equal(ownBrandFromTitle('EASINE E3 Robot Vacuum Cleaner'), 'EASINE');
+  assert.equal(ownBrandFromTitle('roborock Q7 M5 Robot Vacuum'), null);
+  assert.equal(ownBrandFromTitle('Saugroboter mit Wischfunktion'), null);
+  assert.equal(ownBrandFromTitle('ILIFEX Robot'), null);
+  assert.equal(ownBrandFromTitle(''), null);
 });

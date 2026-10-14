@@ -7,7 +7,7 @@ import { normalizeSettings } from './settings.ts';
 import { observedPromotionTypes } from '../shared/promotions.ts';
 import { availabilitySignal } from '../shared/availability.ts';
 import { displayPrice } from '../shared/pricing.ts';
-import { brandFromTitle, normalizeBrand } from '../shared/catalog.ts';
+import { brandFromByline, brandFromTitle, normalizeBrand, ownBrandFromTitle } from '../shared/catalog.ts';
 import { marketConfig } from '../shared/markets.ts';
 
 export const defaults: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
@@ -77,6 +77,7 @@ export class Store {
   // One-time backfill from US titles; German titles start with model numbers, so
   // those products get their brand from the store byline on the next capture.
   migrateBrands() {
+    this.migrateOwnBrandTitles();
     if (this.db.prepare("SELECT 1 FROM meta WHERE key='brand-v1'").get()) return;
     this.db.exec('BEGIN');
     try {
@@ -88,6 +89,21 @@ export class Store {
       this.db.prepare("INSERT INTO meta VALUES ('brand-v1','true')").run();
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  // One-time pass for any marketplace: products still without a brand whose title starts with ours.
+  migrateOwnBrandTitles() {
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key='brand-v2'").get()) return;
+    this.db.exec('BEGIN');
+    try {
+      for (const row of this.db.prepare("SELECT asin,title FROM products WHERE brandSource=''").all()) this.fillBrand(String(row.asin), '', String(row.title));
+      this.db.prepare("INSERT INTO meta VALUES ('brand-v2','true')").run();
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  // The store byline is the source of truth; an own-brand title covers products not yet captured.
+  fillBrand(asin: string, bylineText: string, title: string) {
+    const brand = brandFromByline(bylineText) || ownBrandFromTitle(title);
+    if (brand) this.updateAutoBrand(asin, brand);
   }
   updateAutoBrand(asin: string, brand: string) {
     this.db.prepare("UPDATE products SET brand=?, brandSource='auto' WHERE asin=? AND brandSource<>'manual'").run(normalizeBrand(brand), asin);

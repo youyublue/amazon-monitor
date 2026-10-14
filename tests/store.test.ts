@@ -240,3 +240,29 @@ test('an invalid brand on add is rejected before any product is saved', () => {
     assert.equal(store.products().length, 0);
   } finally { store.close(); }
 });
+test('a product gets its brand from the byline, or from an own-brand title when no byline is known', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0HCY92VP5', 'B0DZ2D6P65', 'B0GWDG6XPC'], { B0HCY92VP5: 'JP', B0DZ2D6P65: 'JP', B0GWDG6XPC: 'JP' });
+    store.fillBrand('B0HCY92VP5', '', 'ILIFE アイライフ V2 Pro ロボット掃除機');
+    store.fillBrand('B0DZ2D6P65', 'アイライフ(Ilife)のストアを表示', 'アイライフ(ILIFE) ロボット掃除機');
+    store.fillBrand('B0GWDG6XPC', '', 'ルンバ(Roomba)205 DustCompactor');
+    assert.deepEqual(store.products().map(p => [p.asin, p.brand, p.brandSource]), [['B0HCY92VP5', 'ILIFE', 'auto'], ['B0DZ2D6P65', 'Ilife', 'auto'], ['B0GWDG6XPC', '', '']]);
+    store.updateProduct('B0GWDG6XPC', { brand: 'iRobot' });
+    store.fillBrand('B0GWDG6XPC', 'アイライフのストアを表示', '');
+    assert.equal(store.products().find(p => p.asin === 'B0GWDG6XPC')?.brand, 'iRobot');
+  } finally { store.close(); }
+});
+test('products already added with an own-brand title get their brand once on upgrade', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-brand2-')); const file = path.join(dir, 'old.sqlite');
+  let store = new Store(file);
+  try {
+    store.seed([]);
+    store.addProducts(['B0HCY92VP5', 'B0GWDG6XPC'], { B0HCY92VP5: 'JP', B0GWDG6XPC: 'JP' });
+    store.updateProduct('B0HCY92VP5', { title: 'ILIFE アイライフ V2 Pro ロボット掃除機' });
+    store.updateProduct('B0GWDG6XPC', { title: 'ルンバ(Roomba)205' });
+    store.db.prepare("DELETE FROM meta WHERE key='brand-v2'").run();
+    store.close(); store = new Store(file); store.seed([]);
+    assert.deepEqual(store.products().map(p => [p.asin, p.brand]), [['B0HCY92VP5', 'ILIFE'], ['B0GWDG6XPC', '']]);
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});

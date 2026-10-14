@@ -3,6 +3,8 @@ import { marketConfig, markets } from './markets.ts';
 
 // Brands, competitor grouping and Best Sellers Rank parsing shared by server, UI and export.
 export const ownBrands = ['ILIFE', 'EASINE'];
+// Spellings of our brands seen on Amazon pages, mapped to the canonical name.
+const ownBrandAliases: Record<string, string> = { ILIFE: 'ILIFE', 'アイライフ': 'ILIFE', EASINE: 'EASINE' };
 export type BrandGroup = 'all' | 'own' | 'competitor';
 export interface BsrRank { rank: number; category: string }
 
@@ -30,7 +32,13 @@ export function brandFromTitle(title: string): string | null {
   const first = title.trim().split(/\s+/)[0] || '';
   return /^[A-Za-z][A-Za-z-]{2,}$/.test(first) ? first : null;
 }
-export const isOwnBrand = (brand: string) => ownBrands.includes(brand.trim().toUpperCase());
+export const isOwnBrand = (brand: string) => Boolean(ownBrandAliases[brand.trim().toUpperCase()]);
+// Titles are only trusted for our own brands: other titles may start with a product type
+// (e.g. "Saugroboter …"), which must not become a brand.
+export function ownBrandFromTitle(title: string): string | null {
+  const first = title.trim().split(/[\s(（]+/)[0] || '';
+  return ownBrandAliases[first.toUpperCase()] || null;
+}
 
 export function parseBsr(text: string): BsrRank[] {
   const value = text.replace(/\s+/g, ' ').replace(/\((?:See|Siehe|Ver el) Top 100[^)]*\)|\([^)]*売れ筋ランキングを見る\)/gi, ' ');

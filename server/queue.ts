@@ -4,7 +4,6 @@ import { dayInShanghai, failedObservation, priceScheduleSlot } from './domain.ts
 import { VisitGate } from './visit-gate.ts';
 import { zipFor } from './settings.ts';
 import { marketConfig } from '../shared/markets.ts';
-import { brandFromByline } from '../shared/catalog.ts';
 
 export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void> }
 export class Queue {
@@ -100,8 +99,7 @@ export class Queue {
         this.store.saveObservation(observation, run.id);
         if (['complete', 'partial'].includes(observation.status)) {
           this.store.updateProduct(asin, { ...(observation.raw?.title ? { title: observation.raw.title } : {}), ...(image ? { image } : {}) });
-          const brand = brandFromByline(observation.raw?.bylineText || '');
-          if (brand) this.store.updateAutoBrand(asin, brand);
+          this.store.fillBrand(asin, observation.raw?.bylineText || '', observation.raw?.title || '');
         }
         this.store.updateRun({ ...run, nextIndex: run.nextIndex + 1,
           successes: run.successes + Number(observation.status === 'complete'), partials: run.partials + Number(observation.status === 'partial'),

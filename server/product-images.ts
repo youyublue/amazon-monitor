@@ -30,7 +30,7 @@ export async function cacheReviewProductImage(dataDir: string, asin: string, mar
 }
 
 export interface ImageLookupClient {
-  lookupImage(asin: string, market: Market): Promise<{ image: Uint8Array; title: string } | null>;
+  lookupImage(asin: string, market: Market): Promise<{ image: Uint8Array; title: string; bylineText?: string } | null>;
   close(): Promise<void>;
 }
 
@@ -74,6 +74,7 @@ export class ProductImageWorker {
           const image = await this.saveImage(asin, result.image);
           if (!this.stopping && this.store.products().some(p => p.asin === asin)) {
             this.store.updateProduct(asin, { image, ...(result.title ? { title: result.title } : {}) });
+            this.store.fillBrand(asin, result.bylineText || '', result.title || '');
           }
         } catch (error) {
           console.warn(`${asin} 自动获取主图失败：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);

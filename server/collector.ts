@@ -258,7 +258,7 @@ export class Collector {
     if (!this.page || this.page.isClosed()) throw new Error('商品页面尚未打开');
     return this.page.locator('#landingImage:visible').first().screenshot({ animations: 'disabled', timeout: 10000 });
   }
-  async lookupImage(asin: string, market: Market): Promise<{ image: Buffer; title: string } | null> {
+  async lookupImage(asin: string, market: Market): Promise<{ image: Buffer; title: string; bylineText?: string } | null> {
     await this.open(market, false);
     const response = await this.navigate(productUrl(market, asin));
     if (response && response.status() >= 400) return null;
@@ -267,7 +267,7 @@ export class Collector {
     const raw = await this.readPage();
     if (raw.blocked || !raw.productLoaded || raw.selectedAsin !== asin || !raw.image) return null;
     try { if (marketFromHost(new URL(raw.url).hostname) !== market) return null; } catch { return null; }
-    return { image: await this.captureMainImage(), title: raw.title };
+    return { image: await this.captureMainImage(), title: raw.title, bylineText: raw.bylineText };
   }
   async capture(asin: string, settings: Settings, market: Market = 'US'): Promise<Observation> {
     // Amazon.de repeatedly serves its access-verification page to headless Chrome.
