@@ -10,7 +10,7 @@ import { displayPrice } from '../shared/pricing.ts';
 import { brandFromByline, brandFromTitle, normalizeBrand, ownBrandFromTitle } from '../shared/catalog.ts';
 import { marketConfig } from '../shared/markets.ts';
 
-export const defaults: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
+export const defaults: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '00:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
 export class Store {
   db: DatabaseSync;

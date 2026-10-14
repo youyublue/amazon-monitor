@@ -8,7 +8,7 @@ export function zipFor(settings: Partial<Settings>, market: Market): string {
 }
 export function normalizeSettings(stored: Partial<Settings>): Settings {
   const zips = Object.fromEntries(markets.map(m => [m, zipFor(stored, m)])) as Record<Market, string>;
-  return { zip: zips.US, deZip: zips.DE, time: stored.time ?? '09:00', priceIntervalHours: stored.priceIntervalHours ?? 2, enabled: stored.enabled ?? true, silent: stored.silent ?? true, timezone: 'Asia/Shanghai', zips };
+  return { zip: zips.US, deZip: zips.DE, time: stored.time ?? '00:00', priceIntervalHours: stored.priceIntervalHours ?? 2, enabled: stored.enabled ?? true, silent: stored.silent ?? true, timezone: 'Asia/Shanghai', zips };
 }
 export function validateSettings(value: unknown): Settings {
   const s = value as Partial<Settings>;
