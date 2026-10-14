@@ -6,6 +6,7 @@ import { displayPrice, promotionColorType } from '../shared/pricing';
 import { bestEstimatedOffer } from '../shared/discounts';
 import { availabilitySignal } from '../shared/availability';
 import { ReviewPanel } from './reviews';
+import { mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
 import './style.css';
@@ -105,9 +106,20 @@ function App() {
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0); const scrollRef = useRef<HTMLDivElement>(null); const scrollKey = useRef('');
   const query = `from=${from}&to=${to}&archived=${archived}`;
+  const dataRef = useRef<Dashboard | null>(null);
   useEffect(() => {
-    let disposed = false; let pending = false;
-    const refresh = async () => { if (pending) return; pending = true; try { const result = await api<Dashboard>(`/api/dashboard?${query}`); if (!disposed) { setData(result); setError(''); } } catch (e) { if (!disposed) setError((e as Error).message); } finally { pending = false; } };
+    // Full load on open, range change, after an action and every 5 minutes; polls in between fetch today only.
+    let disposed = false; let pending = false; let lastFull = 0;
+    const load = async (full: boolean): Promise<void> => {
+      const day = today();
+      const result = await api<Dashboard>(full ? `/api/dashboard?${query}` : `/api/dashboard?from=${day}&to=${day}&archived=${archived}`);
+      if (disposed) return;
+      const next = full ? result : mergeTodayRefresh(dataRef.current, result, { from, to });
+      if (!next) return load(true);
+      if (full) lastFull = Date.now();
+      dataRef.current = next; setData(next); setError('');
+    };
+    const refresh = async () => { if (pending) return; pending = true; try { await load(!lastFull || Date.now() - lastFull > 5 * 60000); } catch (e) { if (!disposed) setError((e as Error).message); } finally { pending = false; } };
     void refresh(); const interval = setInterval(refresh, 4000); return () => { disposed = true; clearInterval(interval); };
   }, [query, revision]);
   useEffect(() => { const key = `${from}:${to}`; if (data && scrollRef.current && scrollKey.current !== key) { scrollRef.current.scrollLeft = scrollRef.current.scrollWidth; scrollKey.current = key; } }, [data, from, to]);
