@@ -88,7 +88,7 @@ function History({ product, day, close }: { product: Product; day: string; close
 function App() {
   const [view, setView] = useState<'overview' | 'reviews'>('overview');
   const [data, setData] = useState<Dashboard | null>(null);
-  const [from, setFrom] = useState(shift(today(), -6)); const [to, setTo] = useState(today());
+  const [from, setFrom] = useState(shift(today(), -29)); const [to, setTo] = useState(today());
   const [search, setSearch] = useState(''); const [archived, setArchived] = useState(false);
   const [dialog, setDialog] = useState<'add' | 'manage' | 'settings' | null>(null);
   const [addFromManage, setAddFromManage] = useState(false);
