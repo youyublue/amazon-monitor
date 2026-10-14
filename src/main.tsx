@@ -6,6 +6,7 @@ import { displayPrice, promotionColorType } from '../shared/pricing';
 import { bestEstimatedOffer } from '../shared/discounts';
 import { availabilitySignal } from '../shared/availability';
 import { ReviewPanel } from './reviews';
+import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
@@ -99,7 +100,8 @@ function App() {
   const [market, setMarket] = useState<Market>(() => { try { const saved = localStorage.getItem('asin-diary:market'); return isMarket(saved) ? saved : 'US'; } catch { return 'US'; } });
   const [side, setSide] = useState<TableSide>('own'); const [brand, setBrand] = useState(''); const [sort, setSort] = useState<'default' | 'bsr'>('default');
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem('asin-diary:density') !== 'detail'; } catch { return true; } });
-  const [captionOpen, setCaptionOpen] = useState(false); const [editingBrand, setEditingBrand] = useState<string | null>(null);
+  const [captionOpen, setCaptionOpen] = useState(false); const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(timer); }, []); const [editingBrand, setEditingBrand] = useState<string | null>(null);
   useEffect(() => { try { localStorage.setItem('asin-diary:market', market); } catch { /* The market tab is only a per-browser convenience. */ } }, [market]);
   useEffect(() => { try { localStorage.setItem('asin-diary:density', compact ? 'compact' : 'detail'); } catch { /* Density is only a per-browser convenience. */ } }, [compact]);
   const [input, setInput] = useState(''); const [addMarket, setAddMarket] = useState<Market>('US'); const [addBrand, setAddBrand] = useState(''); const [customBrand, setCustomBrand] = useState(false); const [settings, setSettings] = useState<Settings | null>(null);
@@ -227,7 +229,16 @@ function App() {
       <div className="workspace"><span className="status-dot"/> {lanMode ? '局域网访问' : '本地工作区'} <span className="local-label">{lanMode ? 'LAN' : 'LOCAL'}</span></div>
       <p className="nav-label">每日观察</p><nav><button className={view === 'overview' ? 'selected' : ''} aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><Icon name="grid"/>每日总览</button><button className={view === 'reviews' ? 'selected' : ''} aria-current={view === 'reviews' ? 'page' : undefined} onClick={() => { setView('reviews'); setTableFocused(false); }}><Icon name="list"/>新品评论记录</button></nav>
       <p className="nav-label">管理</p><nav><button onClick={() => setDialog('manage')}><Icon name="list"/>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button><button onClick={openSettings}><Icon name="settings"/>采集设置</button></nav>
-      <div className="sidebar-bottom"><div className="schedule-label"><Icon name="clock" size={17}/>价格自动巡检</div><strong>{data?.settings.time || '09:00'}<span>{(data?.settings.priceIntervalHours || 24) === 24 ? '每天' : `每 ${data?.settings.priceIntervalHours} 小时`} · 北京时间</span></strong><p>{data?.settings.enabled ? '电脑与程序保持运行时执行' : '自动采集已关闭'}</p><div className="market-label">US / DE / JP / MX <span>四个站点</span></div></div>
+      <div className="sidebar-bottom"><div className="schedule-label"><Icon name="clock" size={17}/>下次价格巡检</div>{(() => {
+        if (!data) return <strong>—</strong>;
+        const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
+        if (!data.settings.enabled) return <><strong className="schedule-off">已关闭</strong><p>自动采集已关闭，可在“采集设置”中开启</p></>;
+        if (run?.status === 'running') return <><strong>采集中<span>本轮进行中</span></strong><p>{every}整点巡检 · 北京时间</p></>;
+        const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
+        const label = next.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
+        const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
+        return <><strong>{tomorrow ? <small className="schedule-day">明天</small> : null}{label}<span>{countdownText(next.getTime() - clock)}</span></strong><p>{every} · 北京时间{run?.status === 'paused' ? ' · 当前任务暂停中' : ''}<br/>电脑与程序保持运行时执行</p></>;
+      })()}<div className="market-label">US / DE / JP / MX <span>四个站点</span></div></div>
     </aside>
     <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : '新品评论记录'}</div><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span></header>
       {view === 'reviews' ? <ReviewPanel/> : <div className="content"><div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · DAILY TRACKER</div><h1>每日总览</h1><p>同一商品的价格、活动、评分和评价，一眼看全。</p></div><div className="heading-actions"><button className="button" onClick={() => openAdd(false)}><Icon name="plus" size={17}/>添加 ASIN</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}><Icon name="play" size={16}/>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button></div></div>
