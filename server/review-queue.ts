@@ -48,8 +48,11 @@ export class ReviewQueue {
       }
       run = this.reviews.activeRun(); if (!run || run.status !== 'running' || !result) return;
       if (result.status !== 'ready') {
-        this.reviews.updateCoverage(run, 'partial');
-        this.reviews.updateRun({ ...run, status: 'paused', pauseReason: result.status, message: result.status === 'login' ? '评论页需要登录：打开独立评论浏览器，登录后点击继续' : '评论页要求验证码：打开评论浏览器处理后点击继续' }); return;
+        // Do not hold the whole queue: record this product as blocked, notify once, and retry next slot.
+        const login = result.status === 'login';
+        this.finish(run, 'failed', login ? '评论页需要登录：请在服务 Mac 点“打开评论浏览器”登录亚马逊，下一个时段会自动重试' : '评论页要求验证码：请在服务 Mac 点“打开评论浏览器”处理，下一个时段会自动重试');
+        this.events?.addOnce(login ? 'login_required' : 'verification_required', run.asin, run.day, { market: run.market }, 24 * 3600000, run.id);
+        return;
       }
       if (!result.listLoaded || !result.summary?.filtersVerified) { this.finish(run, 'partial', '评论列表或全部筛选未取得，保留已采集数据'); return; }
       const seenIds = new Set(run.reviewIds);

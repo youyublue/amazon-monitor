@@ -25,6 +25,12 @@ export class ReviewEvents {
     this.db.prepare('INSERT INTO review_events(asin,reviewId,runId,day,type,severity,createdAt,readAt,payload) VALUES(?,?,?,?,?,?,?,NULL,?)')
       .run(asin, reviewId, runId, day, type, severity, new Date().toISOString(), JSON.stringify(payload));
   }
+  // Browser-wide problems (login, CAPTCHA) are reported once per window, not once per product.
+  addOnce(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, windowMs: number, runId: number | null = null) {
+    const since = new Date(Date.now() - windowMs).toISOString();
+    if (this.db.prepare('SELECT 1 FROM review_events WHERE type=? AND createdAt>? LIMIT 1').get(type, since)) return;
+    this.add(type, asin, day, payload, null, runId);
+  }
   applyRun(run: ReviewRun, complete: boolean) {
     const target = this.db.prepare('SELECT eventsBaseline FROM review_targets WHERE asin=?').get(run.asin);
     if (!target) return;

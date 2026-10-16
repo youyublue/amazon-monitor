@@ -137,12 +137,12 @@ test('all pages are saved with stable IDs, and a second capture adds screenshots
     queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.newReviews, 0); assert.equal(reviews.entries(asin).length, 2); assert.equal(reviews.captures(asin, entry().reviewId).length, 2); assert.equal(closed, 2);
   } finally { await queue.stop(); store.close(); }
 });
-test('login and CAPTCHA pauses preserve the page cursor; retry limit is two and repeated pages are partial', async () => {
+test('a login prompt ends the run without pausing; retry limit is two and repeated pages are partial', async () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); let blocked = true; let attempts = 0;
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { attempts++; if (blocked) return { ...page([]), status: 'login', summary: null }; return page([entry()], true, 2); } });
   try {
-    queue.start(asin); await queue.processing; assert.equal(reviews.activeRun()?.pauseReason, 'login'); assert.equal(reviews.activeRun()?.nextPage, 1);
-    blocked = false; queue.resume(); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'partial'); assert.match(reviews.lastRun(asin)!.message, /重复/); assert.equal(reviews.entries(asin).length, 1);
+    queue.start(asin); await queue.processing; assert.equal(reviews.activeRun(), null); assert.equal(reviews.lastRun(asin)?.status, 'failed'); assert.match(reviews.lastRun(asin)!.message, /登录/);
+    blocked = false; queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'partial'); assert.match(reviews.lastRun(asin)!.message, /重复/); assert.equal(reviews.entries(asin).length, 1);
     attempts = 0; queue.collector.capture = async () => { attempts++; throw new Error('ERR_CONNECTION_RESET'); };
     queue.start(asin); await queue.processing; assert.equal(attempts, 3); assert.equal(reviews.lastRun(asin)?.status, 'failed'); assert.equal(reviews.entries(asin).length, 1);
   } finally { await queue.stop(); store.close(); }

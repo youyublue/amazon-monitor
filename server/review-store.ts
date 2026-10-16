@@ -133,6 +133,8 @@ export class ReviewStore {
   scheduledToday(asin: string, day: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND day=? AND kind='scheduled'").get(asin, day)); }
   recover() {
     const run = this.activeRun(); if (!run) return false;
+    // Older versions paused the whole queue for login/CAPTCHA; close those so scheduling and settings resume.
+    if (run.status === 'paused' && (run.pauseReason === 'login' || run.pauseReason === 'captcha')) { this.updateCoverage(run, 'partial'); this.updateRun({ ...run, status: 'failed', pauseReason: null, finishedAt: new Date().toISOString(), message: '旧版本因需要登录 / 验证而暂停的任务已结束；登录后下一个时段会自动重试' }); return false; }
     if (run.day !== dayInShanghai(new Date())) { this.updateCoverage(run, 'partial'); this.updateRun({ ...run, status: 'partial', finishedAt: new Date().toISOString(), message: '已跨日，旧任务保留为部分采集' }); return false; }
     if (run.status === 'paused') return run.pauseReason === 'interrupted';
     this.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序上次中断，准备恢复评论采集' }); return true;

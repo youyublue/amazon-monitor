@@ -156,3 +156,30 @@ test('a finished review run records its events through the queue', async () => {
     assert.deepEqual(events.list({ unreadOnly: true }).map(e => `${e.type}:${e.reviewId}`), ['new_negative:R2']);
   } finally { await queue.stop(); store.close(); }
 });
+test('a login prompt ends that product run with one notification instead of pausing everything', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return { status: 'login' as const, title: '', summary: null, entries: [], hasNext: false, listLoaded: false }; } });
+  queue.events = events;
+  try {
+    const morning = new Date('2026-10-16T00:30:00Z');
+    queue.tick(morning); await queue.processing;
+    assert.equal(reviews.activeRun(), null);
+    queue.tick(morning); await queue.processing;
+    // both products were tried in the same slot even though the first needed a login
+    assert.equal(reviews.lastRun(asin)?.status, 'failed');
+    assert.equal(reviews.lastRun('B0HB2HTNXQ')?.status, 'failed');
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => e.type), ['login_required']);
+  } finally { await queue.stop(); store.close(); }
+});
+test('an old run paused for login is closed on startup so it no longer blocks scheduling and settings', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const run = reviews.createRun(asin, 'scheduled', true);
+    reviews.updateRun({ ...run, status: 'paused', pauseReason: 'login' });
+    assert.equal(reviews.recover(), false);
+    assert.equal(reviews.activeRun(), null);
+    assert.equal(reviews.lastRun(asin)?.status, 'failed');
+  } finally { store.close(); }
+});
