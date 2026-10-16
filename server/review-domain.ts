@@ -1,5 +1,5 @@
 import { dayInShanghai } from './domain.ts';
-import type { ReviewEntry, ReviewFilters, ReviewSummary } from '../shared/reviews.ts';
+import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
 
 // The latest review time already reached today (Beijing), as a slot id like 2026-10-16T08:00.
@@ -45,6 +45,13 @@ export async function expandAllReviews(page: { count(): Promise<number>; click()
     stale = next > current ? 0 : stale + 1; current = Math.max(current, next);
   }
   return current;
+}
+// A review's own link is the proof of removal: Amazon answers 404 with its "Dogs of Amazon" page.
+export function reviewLinkStatus(page: { httpStatus: number | null; hasReview: boolean; login: boolean; captcha: boolean; notFound: boolean }): ReviewLinkStatus {
+  if (page.captcha) return 'captcha';
+  if (page.login) return 'login';
+  if (page.hasReview) return 'live';
+  return page.httpStatus === 404 || page.notFound ? 'gone' : 'unknown';
 }
 export function reviewKind(badges: string, body: string, title: string): ReviewEntry['kind'] {
   if (/Amazon Vine Customer Review of Free Product|(?:Amazon\s+)?Vine Kundenrezension eines kostenlosen Produkts/i.test(badges)) return 'VINE';

@@ -28,7 +28,7 @@ function setup() {
     for (const entry of entries) reviews.saveEntry({ ...entry, capturedAt: at }, run.id);
     const status = options.complete === false ? 'partial' : 'completed';
     reviews.updateRun({ ...run, status, reviewIds: entries.map(e => e.reviewId), finishedAt: at });
-    events.applyRun(reviews.lastRun(asin)!, status === 'completed');
+    events.applyRun(reviews.lastRun(asin)!, status === 'completed'); events.dailySummary(reviews.lastRun(asin)!);
     return run;
   };
   const types = () => events.list({ unreadOnly: false }).map(e => `${e.type}${e.reviewId ? ':' + e.reviewId : ''}`).sort();
@@ -51,19 +51,62 @@ test('new reviews raise events and three stars or fewer is a negative review', (
     assert.deepEqual(types(), ['new_negative:R2', 'new_review:R3']);
   } finally { store.close(); }
 });
-test('a missing review is suspected after one complete capture and removed after two; Vine is flagged', () => {
+test('a review missing from the list is only suspected until its own link is checked', () => {
+  const { store, capture, types, reviews } = setup();
+  try {
+    capture([review('R1', 5), vine('R2', 4)]);
+    capture([review('R1', 5)], { written: 1 }); capture([review('R1', 5)], { written: 1 }); capture([review('R1', 5)], { written: 1 });
+    // missing from the list several times is never a removal by itself
+    assert.deepEqual(types(), []);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'suspected');
+  } finally { store.close(); }
+});
+test('a review whose link shows the not-found page is removed; Vine is flagged', () => {
   const { store, capture, types, events, reviews } = setup();
   try {
     capture([review('R1', 5), vine('R2', 4)]);
-    capture([review('R1', 5)], { written: 1 });
-    assert.deepEqual(types(), ['suspected_missing:R2']);
-    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'suspected');
-    capture([review('R1', 5)], { written: 1 });
-    assert.deepEqual(types(), ['removed:R2', 'suspected_missing:R2']);
-    const removed = events.list({ unreadOnly: false }).find(e => e.type === 'removed')!;
-    assert.equal(removed.severity, 'high'); assert.equal(removed.payload.vine, true);
+    const run = capture([review('R1', 5)], { written: 1 });
+    assert.deepEqual(events.suspects(asin), ['R2']);
+    events.confirmLink(reviews.lastRun(asin)!, 'R2', { status: 'gone', image: '2026-10-16/B0HB8ZSCD2-cccccccc-cccc-cccc-cccc-cccccccccccc.png' });
+    assert.deepEqual(types(), ['removed:R2']);
+    const removed = events.list({ unreadOnly: false })[0];
+    assert.equal(removed.severity, 'high'); assert.equal(removed.payload.vine, true); assert.equal(removed.runId, run.id);
+    assert.equal(removed.payload.linkImage, '2026-10-16/B0HB8ZSCD2-cccccccc-cccc-cccc-cccc-cccccccccccc.png');
+    const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
+    assert.deepEqual([entry.status, entry.linkStatus], ['removed', 'gone']); assert.ok(entry.linkCheckedAt);
+    assert.deepEqual(events.suspects(asin), []);
     capture([review('R1', 5)], { written: 1 });
     assert.equal(types().filter(t => t.startsWith('removed')).length, 1);
+  } finally { store.close(); }
+});
+test('a review whose link still opens is not a removal', () => {
+  const { store, capture, types, events, reviews } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 4)]);
+    capture([review('R1', 5)], { written: 1 });
+    events.confirmLink(reviews.lastRun(asin)!, 'R2', { status: 'live', image: null });
+    assert.deepEqual(types(), []);
+    const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
+    assert.deepEqual([entry.status, entry.linkStatus], ['active', 'live']); assert.ok(entry.missingSince);
+    // back in the list: the "not shown in the list" note goes away without an event
+    capture([review('R1', 5), review('R2', 4)]);
+    const back = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
+    assert.deepEqual([back.status, back.linkStatus ?? null, back.missingSince], ['active', null, null]);
+    assert.deepEqual(types(), []);
+  } finally { store.close(); }
+});
+test('a link that cannot be checked keeps the review suspected with one notice', () => {
+  const { store, capture, types, events, reviews } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 4)]);
+    capture([review('R1', 5)], { written: 1 });
+    events.confirmLink(reviews.lastRun(asin)!, 'R2', { status: 'unknown', image: null });
+    capture([review('R1', 5)], { written: 1 });
+    events.confirmLink(reviews.lastRun(asin)!, 'R2', { status: 'login', image: null });
+    assert.deepEqual(types(), ['suspected_missing:R2']);
+    const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
+    assert.deepEqual([entry.status, entry.linkStatus], ['suspected', 'login']);
+    assert.deepEqual(events.suspects(asin), ['R2']);
   } finally { store.close(); }
 });
 test('partial captures never move a review towards removed', () => {
@@ -76,14 +119,16 @@ test('partial captures never move a review towards removed', () => {
     assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'active');
   } finally { store.close(); }
 });
-test('a review that comes back is active again with a reappeared event', () => {
-  const { store, capture, types, reviews } = setup();
+test('a removed review that comes back is active again with a reappeared event', () => {
+  const { store, capture, types, reviews, events } = setup();
   try {
     capture([review('R1', 5), review('R2', 4)]);
-    capture([review('R1', 5)], { written: 1 }); capture([review('R1', 5)], { written: 1 });
+    capture([review('R1', 5)], { written: 1 });
+    events.confirmLink(reviews.lastRun(asin)!, 'R2', { status: 'gone', image: null });
     capture([review('R1', 5), review('R2', 4)]);
     assert.ok(types().includes('reappeared:R2'));
-    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'active');
+    const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
+    assert.deepEqual([entry.status, entry.linkStatus ?? null], ['active', null]);
   } finally { store.close(); }
 });
 test('edited reviews keep before and after; a lower rating is high severity', () => {
@@ -154,6 +199,25 @@ test('a finished review run records its events through the queue', async () => {
     entries = [review('R1', 5), review('R2', 1)];
     queue.start(asin); await queue.processing;
     assert.deepEqual(events.list({ unreadOnly: true }).map(e => `${e.type}:${e.reviewId}`), ['new_negative:R2']);
+  } finally { await queue.stop(); store.close(); }
+});
+test('after a run the queue opens the link of each missing review and confirms removals', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  let entries = [review('R1', 5), vine('R2', 5), review('R3', 4)];
+  const page = () => ({ status: 'ready' as const, title: 'ILIFE V2', entries: entries.map(e => ({ ...e, image: '2026-10-16/B0HB8ZSCD2-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png' })), hasNext: false, listLoaded: true,
+    summary: { ...summary(entries.length + 1, entries.length, new Date().toISOString()), image: '2026-10-16/B0HB8ZSCD2-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.png' } });
+  const checked: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page(); },
+    async checkReview(_asin: string, reviewId: string) { checked.push(reviewId); return { status: reviewId === 'R2' ? 'gone' as const : 'live' as const, image: null }; } });
+  queue.events = events;
+  try {
+    queue.start(asin); await queue.processing;
+    entries = [review('R1', 5)];
+    queue.start(asin); await queue.processing;
+    assert.deepEqual(checked.sort(), ['R2', 'R3']);
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => `${e.type}:${e.reviewId}`), ['removed:R2']);
+    assert.deepEqual(reviews.entries(asin).map(e => `${e.reviewId}:${e.status}`).sort(), ['R1:active', 'R2:removed', 'R3:active']);
   } finally { await queue.stop(); store.close(); }
 });
 test('a login prompt ends that product run with one notification instead of pausing everything', async () => {

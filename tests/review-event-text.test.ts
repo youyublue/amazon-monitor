@@ -16,3 +16,10 @@ test('events read as one line each', () => {
   assert.equal(describeEvent(event('daily_summary', { newReviews: 3, newNegative: 1, removed: 1, vineRemoved: 1, ratingOnlyDelta: 2 })).detail, '新增 3 条（差评 1）· 掉评 1（Vine 1）· 点星 +2');
   assert.equal(describeEvent(event('daily_summary', { newReviews: 0, newNegative: 0, removed: 0, vineRemoved: 0, ratingOnlyDelta: null })).detail, '新增 0 条（差评 0）· 掉评 0（Vine 0）· 点星 未取得');
 });
+test('removal and pending-check notices say what the review link showed', () => {
+  const removed = describeEvent(event('removed', { rating: 5, vine: true, kind: 'VINE', lastSeen: '2026-10-14T08:01:41Z', linkCheckedAt: '2026-10-16T12:10:00Z' }));
+  assert.match(removed.detail, /原评论链接已打不开（核对于 2026\/10\/16 20:10:00）/);
+  const pending = describeEvent(event('suspected_missing', { rating: 4, kind: 'VP', lastSeen: '2026-10-14T08:01:41Z', reason: 'login' }));
+  assert.equal(pending.title, '评论从列表消失，原链接待核对 4★');
+  assert.match(pending.detail, /核对时评论浏览器需要登录，下次采集后再核对$/);
+});

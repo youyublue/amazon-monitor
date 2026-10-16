@@ -8,6 +8,7 @@ export interface ReviewEntry {
   url: string; capturedAt: string; image: string | null; warning: string | null;
   firstSeen?: string; lastSeen?: string; captures?: number;
   status?: ReviewStatus; missingSince?: string | null; missCount?: number;
+  linkStatus?: ReviewLinkStatus | null; linkCheckedAt?: string | null; linkImage?: string | null;
 }
 export interface ReviewSummary {
   asin: string; capturedAt: string; average: number | null;
@@ -43,6 +44,8 @@ export interface ReviewDashboard {
   schedule: { enabled: boolean; times: string[] }; today: string;
 }
 export type ReviewStatus = 'active' | 'suspected' | 'removed';
+// What the review's own link (/gp/customer-reviews/<id>) showed when it was missing from the list.
+export type ReviewLinkStatus = 'live' | 'gone' | 'login' | 'captcha' | 'unknown';
 export type ReviewEventType = 'new_review' | 'new_negative' | 'suspected_missing' | 'removed' | 'reappeared' | 'edited' | 'count_drop' | 'merge_change' | 'login_required' | 'verification_required' | 'daily_summary';
 export interface ReviewEvent {
   id: number; asin: string; reviewId: string | null; runId: number | null; day: string;

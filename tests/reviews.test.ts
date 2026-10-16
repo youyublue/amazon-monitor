@@ -226,3 +226,14 @@ test('old once-a-day review schedules migrate to slots without blocking the new 
     assert.equal(run.slot, '2026-10-16T08:00');
   } finally { store.close(); rmSync(dir, { recursive: true }); }
 });
+test('a review link is removed only when Amazon shows its not-found page', async () => {
+  const { reviewLinkStatus } = await import('../server/review-domain.ts');
+  const page = { httpStatus: 200, hasReview: false, login: false, captcha: false, notFound: false };
+  assert.equal(reviewLinkStatus({ ...page, hasReview: true }), 'live');
+  assert.equal(reviewLinkStatus({ ...page, httpStatus: 404 }), 'gone');
+  assert.equal(reviewLinkStatus({ ...page, notFound: true }), 'gone');
+  assert.equal(reviewLinkStatus({ ...page, httpStatus: 404, login: true }), 'login');
+  assert.equal(reviewLinkStatus({ ...page, captcha: true }), 'captcha');
+  assert.equal(reviewLinkStatus({ ...page, httpStatus: 503 }), 'unknown');
+  assert.equal(reviewLinkStatus(page), 'unknown');
+});

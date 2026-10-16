@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { ReviewEntry, ReviewEvent, ReviewEventType, ReviewRun } from '../shared/reviews.ts';
+import type { ReviewEntry, ReviewEvent, ReviewEventType, ReviewLinkStatus, ReviewRun } from '../shared/reviews.ts';
 import type { ReviewStore } from './review-store.ts';
 
 const severityOf: Record<ReviewEventType, ReviewEvent['severity']> = {
@@ -11,7 +11,8 @@ const negative = (rating: number | null | undefined) => rating != null && rating
 const brief = (e: ReviewEntry) => ({ reviewId: e.reviewId, rating: e.rating, title: e.title, body: e.body, author: e.author, kind: e.kind, vine: e.vine, verifiedPurchase: e.verifiedPurchase, hasMedia: e.hasMedia, date: e.date, url: e.url, image: e.image });
 
 // Compares each finished review capture with what was known before and records what changed.
-// Only complete captures (every listed review seen) can move a review towards "removed".
+// A review missing from a complete capture is only suspected; it counts as removed once its own
+// link shows Amazon's not-found page (see confirmLink).
 export class ReviewEvents {
   db: DatabaseSync; reviews: ReviewStore;
   constructor(db: DatabaseSync, reviews: ReviewStore) {
@@ -41,9 +42,8 @@ export class ReviewEvents {
       return;
     }
     const captured = new Map(this.db.prepare('SELECT reviewId,payload FROM review_captures WHERE runId=?').all(run.id).map(r => [String(r.reviewId), JSON.parse(String(r.payload)) as ReviewEntry]));
-    const states = this.db.prepare('SELECT reviewId,status,missCount,payload FROM review_entries WHERE asin=?').all(run.asin);
+    const states = this.db.prepare('SELECT reviewId,status,missCount,missingSince,payload FROM review_entries WHERE asin=?').all(run.asin);
     const previousCapture = this.db.prepare('SELECT payload FROM review_captures WHERE asin=? AND reviewId=? AND runId<? ORDER BY runId DESC, id DESC LIMIT 1');
-    const setState = this.db.prepare('UPDATE review_entries SET status=?, missCount=?, missingSince=? WHERE asin=? AND reviewId=?');
     let missingEvents = 0;
     for (const [reviewId, entry] of captured) {
       const prior = previousCapture.get(run.asin, reviewId, run.id);
@@ -57,18 +57,13 @@ export class ReviewEvents {
     for (const row of states) {
       const reviewId = String(row.reviewId); const status = String(row.status); const entry = JSON.parse(String(row.payload)) as ReviewEntry;
       if (captured.has(reviewId)) {
-        if (status !== 'active') { setState.run('active', 0, null, run.asin, reviewId); this.add('reappeared', run.asin, run.day, { ...brief(entry), previousStatus: status }, reviewId, run.id); }
+        if (status !== 'active' || row.missingSince) this.db.prepare("UPDATE review_entries SET status='active', missCount=0, missingSince=NULL, linkStatus=NULL, linkCheckedAt=NULL, linkImage=NULL WHERE asin=? AND reviewId=?").run(run.asin, reviewId);
+        if (status !== 'active') this.add('reappeared', run.asin, run.day, { ...brief(entry), previousStatus: status }, reviewId, run.id);
         continue;
       }
       if (!complete || status === 'removed') continue;
-      const missCount = Number(row.missCount || 0) + 1;
-      if (missCount === 1) {
-        setState.run('suspected', 1, at, run.asin, reviewId);
-        this.add('suspected_missing', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt }, reviewId, run.id);
-      } else {
-        this.db.prepare("UPDATE review_entries SET status='removed', missCount=? WHERE asin=? AND reviewId=?").run(missCount, run.asin, reviewId);
-        this.add('removed', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt }, reviewId, run.id);
-      }
+      this.db.prepare("UPDATE review_entries SET status='suspected', missCount=?, missingSince=? WHERE asin=? AND reviewId=?")
+        .run(Number(row.missCount || 0) + 1, row.missingSince ?? at, run.asin, reviewId);
       missingEvents++;
     }
     const snapshot = this.reviews.snapshot(run.id);
@@ -80,10 +75,32 @@ export class ReviewEvents {
       const familyChanged = (previous.familyWrittenTotal == null) !== (snapshot.familyWrittenTotal == null) && previous.filters?.format === snapshot.filters?.format;
       if (jump || familyChanged) this.add('merge_change', run.asin, run.day, { ratingsBefore: a, ratingsAfter: b, familyWrittenBefore: previous.familyWrittenTotal ?? null, familyWrittenAfter: snapshot.familyWrittenTotal ?? null }, null, run.id);
     }
-    if (run.slot) this.dailySummary(run);
   }
-  // After the day's last review slot, one summary per product.
+  // Reviews missing from the list whose own link still has to be checked.
+  suspects(asin: string) {
+    return this.db.prepare("SELECT reviewId FROM review_entries WHERE asin=? AND status='suspected' ORDER BY missingSince, reviewId").all(asin).map(r => String(r.reviewId));
+  }
+  confirmLink(run: ReviewRun, reviewId: string, result: { status: ReviewLinkStatus; image: string | null }) {
+    const row = this.db.prepare('SELECT status,missingSince,payload FROM review_entries WHERE asin=? AND reviewId=?').get(run.asin, reviewId);
+    if (!row || row.status !== 'suspected') return;
+    const entry = JSON.parse(String(row.payload)) as ReviewEntry; const at = new Date().toISOString();
+    const missing = { ...brief(entry), lastSeen: entry.capturedAt, missingSince: row.missingSince, linkCheckedAt: at };
+    if (result.status === 'gone') {
+      this.db.prepare("UPDATE review_entries SET status='removed', linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, result.image, run.asin, reviewId);
+      this.add('removed', run.asin, run.day, { ...missing, linkImage: result.image }, reviewId, run.id);
+    } else if (result.status === 'live') {
+      // Still online, just not in the list: keep missingSince so the page can say so.
+      this.db.prepare("UPDATE review_entries SET status='active', missCount=0, linkStatus='live', linkCheckedAt=? WHERE asin=? AND reviewId=?").run(at, run.asin, reviewId);
+    } else {
+      this.db.prepare('UPDATE review_entries SET linkStatus=?, linkCheckedAt=? WHERE asin=? AND reviewId=?').run(result.status, at, run.asin, reviewId);
+      // One notice per disappearance: nothing new until the review has come back in between.
+      const told = this.db.prepare("SELECT 1 FROM review_events WHERE asin=? AND reviewId=? AND type='suspected_missing' AND id>(SELECT IFNULL(MAX(id),0) FROM review_events WHERE asin=? AND reviewId=? AND type='reappeared') LIMIT 1").get(run.asin, reviewId, run.asin, reviewId);
+      if (!told) this.add('suspected_missing', run.asin, run.day, { ...missing, reason: result.status }, reviewId, run.id);
+    }
+  }
+  // After the day's last review slot (and its link checks), one summary per product.
   dailySummary(run: ReviewRun) {
+    if (!run.slot) return;
     const settings = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get();
     const times: string[] = settings ? JSON.parse(String(settings.value)).reviewTimes || ['08:00', '20:00'] : ['08:00', '20:00'];
     const last = [...times].sort().pop();

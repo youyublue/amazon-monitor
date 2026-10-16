@@ -32,6 +32,7 @@ export class ReviewStore {
     if (!entryColumns.has('status')) db.exec("ALTER TABLE review_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
     if (!entryColumns.has('missCount')) db.exec('ALTER TABLE review_entries ADD COLUMN missCount INTEGER NOT NULL DEFAULT 0');
     if (!entryColumns.has('missingSince')) db.exec('ALTER TABLE review_entries ADD COLUMN missingSince TEXT');
+    for (const column of ['linkStatus', 'linkCheckedAt', 'linkImage']) if (!entryColumns.has(column)) db.exec(`ALTER TABLE review_entries ADD COLUMN ${column} TEXT`);
     // Reviews are scheduled per time slot (twice a day) instead of once per day.
     if (!db.prepare('PRAGMA table_info(review_runs)').all().some(row => row.name === 'slot')) db.exec('ALTER TABLE review_runs ADD COLUMN slot TEXT');
     db.exec(`UPDATE review_runs SET slot=day || 'Tlegacy' WHERE kind='scheduled' AND slot IS NULL;
@@ -98,7 +99,7 @@ export class ReviewStore {
     return !existing;
   }
   entries(asin: string): ReviewEntry[] {
-    return this.db.prepare('SELECT e.*, (SELECT COUNT(*) FROM review_captures c WHERE c.asin=e.asin AND c.reviewId=e.reviewId) AS captures FROM review_entries e WHERE asin=? ORDER BY json_extract(payload,\'$.date\') DESC,firstSeen DESC').all(asin).map(r => ({ ...JSON.parse(String(r.payload)), firstSeen: String(r.firstSeen), lastSeen: String(r.lastSeen), captures: Number(r.captures), status: String(r.status || 'active'), missCount: Number(r.missCount || 0), missingSince: r.missingSince == null ? null : String(r.missingSince) }));
+    return this.db.prepare('SELECT e.*, (SELECT COUNT(*) FROM review_captures c WHERE c.asin=e.asin AND c.reviewId=e.reviewId) AS captures FROM review_entries e WHERE asin=? ORDER BY json_extract(payload,\'$.date\') DESC,firstSeen DESC').all(asin).map(r => ({ ...JSON.parse(String(r.payload)), firstSeen: String(r.firstSeen), lastSeen: String(r.lastSeen), captures: Number(r.captures), status: String(r.status || 'active'), missCount: Number(r.missCount || 0), missingSince: r.missingSince == null ? null : String(r.missingSince), linkStatus: r.linkStatus == null ? null : String(r.linkStatus), linkCheckedAt: r.linkCheckedAt == null ? null : String(r.linkCheckedAt), linkImage: r.linkImage == null ? null : String(r.linkImage) }));
   }
   captures(asin: string, reviewId: string): ReviewCapture[] { return this.db.prepare('SELECT * FROM review_captures WHERE asin=? AND reviewId=? ORDER BY capturedAt DESC,id DESC').all(asin, reviewId).map(r => ({ ...JSON.parse(String(r.payload)), id: Number(r.id), runId: Number(r.runId) })); }
   evidenceComplete(runId: number) { return this.db.prepare('SELECT payload FROM review_captures WHERE runId=?').all(runId).every(r => { const e: ReviewEntry = JSON.parse(String(r.payload)); return e.image && e.rating != null && e.date && e.title && (e.body || e.hasMedia) && e.kind !== 'UNKNOWN'; }); }

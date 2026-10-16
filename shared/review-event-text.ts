@@ -7,14 +7,15 @@ const stamp = (s: unknown) => typeof s === 'string' ? new Date(s).toLocaleString
 function reviewLine(p: Record<string, any>) {
   return [p.kind ? reviewKindLabels[p.kind as ReviewKind] : '', p.hasMedia ? '含图片/视频' : '', p.author || '', p.title ? `「${p.title}」` : ''].filter(Boolean).join(' · ');
 }
+export const linkReasons: Record<string, string> = { login: '核对时评论浏览器需要登录', captcha: '核对时遇到验证码', unknown: '原链接页面异常' };
 // One title and one detail line per notification.
 export function describeEvent(event: ReviewEvent): { title: string; detail: string } {
   const p = event.payload;
   switch (event.type) {
     case 'new_negative': return { title: `新增差评${stars(p.rating)}`, detail: reviewLine(p) };
     case 'new_review': return { title: `新增评论${stars(p.rating)}`, detail: reviewLine(p) };
-    case 'suspected_missing': return { title: `${p.vine ? 'Vine 评论' : '评论'}疑似消失${stars(p.rating)}`, detail: `${reviewLine(p)} · 最后一次看到 ${stamp(p.lastSeen)}；下次全部留存的采集仍找不到即确认掉评` };
-    case 'removed': return { title: `${p.vine ? 'Vine 掉评' : '掉评'}${stars(p.rating)}`, detail: `${reviewLine(p)} · 最后一次看到 ${stamp(p.lastSeen)}` };
+    case 'suspected_missing': return { title: `${p.vine ? 'Vine 评论' : '评论'}从列表消失，原链接待核对${stars(p.rating)}`, detail: `${reviewLine(p)} · 最后一次看到 ${stamp(p.lastSeen)}；${linkReasons[p.reason] || '原链接暂时无法核对'}，下次采集后再核对` };
+    case 'removed': return { title: `${p.vine ? 'Vine 掉评' : '掉评'}${stars(p.rating)}`, detail: `${reviewLine(p)} · 原评论链接已打不开（核对于 ${stamp(p.linkCheckedAt)}）· 最后一次看到 ${stamp(p.lastSeen)}` };
     case 'reappeared': return { title: `评论重新出现${stars(p.rating)}`, detail: reviewLine(p) };
     case 'edited': return { title: `评论被修改 ${p.before?.rating ?? '—'}★→${p.after?.rating ?? '—'}★`, detail: reviewLine(p.after || {}) };
     case 'count_drop': return { title: `文字评论减少 ${Math.abs(Number(p.writtenDelta))} 条，待确认具体评论`, detail: `前台文字评论现为 ${p.writtenTotal ?? '—'} 条` };

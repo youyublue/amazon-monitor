@@ -1,4 +1,4 @@
-import type { ReviewPage, ReviewRun } from '../shared/reviews.ts';
+import type { ReviewLinkStatus, ReviewPage, ReviewRun } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
@@ -7,7 +7,12 @@ import { dayInShanghai } from './domain.ts';
 import { reviewSlot } from './review-domain.ts';
 import type { ReviewEvents } from './review-events.ts';
 
-export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void> }
+export interface ReviewClient {
+  capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void>;
+  checkReview?(asin: string, reviewId: string, market: ReviewMarket, silent: boolean): Promise<{ status: ReviewLinkStatus; image: string | null }>;
+}
+// Link checks per run; any left over are checked after the next run.
+const maxLinkChecks = 10;
 export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
@@ -19,10 +24,28 @@ export class ReviewQueue {
     const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
   }
   launch() {
+    const asin = this.reviews.activeRun()?.asin;
     this.processing = this.process().catch(error => {
       const run = this.reviews.activeRun();
       if (run?.status === 'running') this.finish(run, 'failed', `评论采集失败：${error instanceof Error ? error.message.split('\n')[0] : '访问失败'}`);
-    }).finally(async () => { await this.collector.close(); this.processing = null; });
+    }).then(() => asin ? this.afterRun(asin) : undefined).catch(error => console.error('评论原链接核对失败', error instanceof Error ? error.message : '未知错误'))
+      .finally(async () => { await this.collector.close(); this.processing = null; });
+  }
+  // Open the own link of every review that disappeared from the list, then write the day's summary.
+  async afterRun(asin: string) {
+    const run = this.reviews.lastRun(asin);
+    if (!this.events || !run || (run.status !== 'completed' && run.status !== 'partial')) return;
+    const check = this.collector.checkReview?.bind(this.collector);
+    if (check) for (const reviewId of this.events.suspects(asin).slice(0, maxLinkChecks)) {
+      if (this.mainBusy()) break;
+      const result = await this.visitGate.run(() => check(asin, reviewId, run.market, run.silent)).catch(() => ({ status: 'unknown' as const, image: null }));
+      this.events.confirmLink(run, reviewId, result);
+      if (result.status === 'login' || result.status === 'captcha') {
+        this.events.addOnce(result.status === 'login' ? 'login_required' : 'verification_required', asin, run.day, { market: run.market }, 24 * 3600000, run.id);
+        break;
+      }
+    }
+    this.events.dailySummary(this.reviews.lastRun(asin)!);
   }
   finish(run: ReviewRun, status: 'completed' | 'partial' | 'failed' | 'cancelled', message: string) {
     this.reviews.updateCoverage(run, status === 'completed' ? 'complete' : 'partial');

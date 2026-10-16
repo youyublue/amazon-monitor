@@ -3,9 +3,9 @@ import type { BrowserContext, Page } from 'playwright';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import type { ReviewEntry, ReviewFilters, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
+import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
-import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewStars, reviewUrl } from './review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
@@ -66,6 +66,35 @@ export class ReviewCollector {
     const filename = path.join(this.directory, 'review-screenshots', image);
     await mkdir(path.dirname(filename), { recursive: true });
     await locator.screenshot({ path: filename, animations: 'disabled', timeout: 15000 }); return image;
+  }
+  // Opens /gp/customer-reviews/<id>. A removed review answers 404 with the "Dogs of Amazon" page,
+  // which is screenshotted as the evidence of removal.
+  async checkReview(asin: string, reviewId: string, market: ReviewMarket = 'US', silent = true): Promise<{ status: ReviewLinkStatus; image: string | null }> {
+    if (!/^R[A-Z0-9]+$/.test(reviewId)) return { status: 'unknown', image: null };
+    await this.open(!silent, market);
+    const page = this.page!;
+    const response = await page.goto(`https://${reviewHost(market)}/gp/customer-reviews/${reviewId}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await page.locator(`[id="${reviewId}"], #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container, img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]`).first().waitFor({ timeout: 8000 }).catch(() => {});
+    const seen = await page.evaluate(id => {
+      const firstText = document.body?.innerText.slice(0, 1500) || '';
+      return {
+        hasReview: Boolean(document.getElementById(id)),
+        login: Boolean(document.querySelector('#ap_email, #ap_password, #ap_email_login')) || /\/ap\/(?:signin|sign-in)/.test(location.pathname),
+        captcha: Boolean(document.querySelector('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|Geben Sie die Zeichen/i.test(firstText),
+        notFound: /^(?:Page Not Found|Seite wurde nicht gefunden|Amazon\.de: Seite nicht gefunden)/i.test(document.title) || Boolean(document.querySelector('img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]')),
+      };
+    }, reviewId);
+    const status = reviewLinkStatus({ httpStatus: response?.status() ?? null, ...seen });
+    let image: string | null = null;
+    if (status === 'gone') {
+      try {
+        image = `${dayInShanghai(new Date())}/${asin}-${randomUUID()}.png`;
+        const filename = path.join(this.directory, 'review-screenshots', image);
+        await mkdir(path.dirname(filename), { recursive: true });
+        await page.screenshot({ path: filename, animations: 'disabled', timeout: 15000 });
+      } catch { image = null; }
+    }
+    return { status, image };
   }
   async capture(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
     await this.open(!silent, market);
