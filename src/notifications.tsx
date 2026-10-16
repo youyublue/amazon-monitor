@@ -1,0 +1,53 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { ReviewEvent, ReviewTarget } from '../shared/reviews';
+import { describeEvent } from '../shared/review-event-text';
+
+const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  const result = await response.json(); if (!response.ok) throw new Error(result.error || '请求失败'); return result;
+}
+
+// In-app notifications for review events (new negative reviews, removals, login prompts, daily summaries).
+export function NotificationBell({ unread, onOpenEvent, onChanged }: { unread: number; onOpenEvent: (event: ReviewEvent) => void; onChanged: () => void }) {
+  const [open, setOpen] = useState(false); const [showAll, setShowAll] = useState(false);
+  const [events, setEvents] = useState<ReviewEvent[] | null>(null); const [targets, setTargets] = useState<ReviewTarget[]>([]);
+  const [error, setError] = useState(''); const wrap = useRef<HTMLDivElement>(null);
+  async function load() {
+    try { const result = await request<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(`/api/review-events?unread=${showAll ? 0 : 1}`); setEvents(result.events); setTargets(result.targets); setError(''); }
+    catch (e) { setError((e as Error).message); }
+  }
+  async function markRead(ids: number[] | 'all') {
+    try { await request('/api/review-events/read', 'POST', ids === 'all' ? { all: true } : { ids }); onChanged(); await load(); }
+    catch (e) { setError((e as Error).message); }
+  }
+  useEffect(() => { if (open) void load(); }, [open, showAll, unread]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !wrap.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  const label = (asin: string) => { const target = targets.find(t => t.asin === asin); return target?.sku ? `${target.sku} · ${asin}` : asin; };
+  return <div className="bell-wrap" ref={wrap}>
+    <button type="button" className="bell-button" aria-label={`评论通知，${unread} 条未读`} aria-expanded={open} onClick={() => setOpen(v => !v)}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      {unread > 0 && <span className="bell-count">{unread > 99 ? '99+' : unread}</span>}
+    </button>
+    {open && <div className="bell-panel" role="dialog" aria-label="评论通知">
+      <div className="bell-head"><strong>评论通知</strong><div className="segmented" role="group" aria-label="通知范围"><button type="button" className={!showAll ? 'selected' : ''} onClick={() => setShowAll(false)}>未读 <span>{unread}</span></button><button type="button" className={showAll ? 'selected' : ''} onClick={() => setShowAll(true)}>全部</button></div><button type="button" className="text-button" disabled={!unread} onClick={() => markRead('all')}>全部已读</button></div>
+      {error && <p className="error small">{error}</p>}
+      <div className="bell-list">{events?.map(event => {
+        const text = describeEvent(event);
+        return <div className={`bell-item severity-${event.severity}${event.readAt ? ' read' : ''}`} key={event.id}>
+          <button type="button" className="bell-item-main" onClick={() => { if (!event.readAt) void markRead([event.id]); onOpenEvent(event); setOpen(false); }}>
+            <strong>{text.title}</strong><span>{label(event.asin)} · {stamp(event.createdAt)}</span><p>{text.detail}</p>
+          </button>
+          {!event.readAt && <button type="button" className="text-button" onClick={() => markRead([event.id])}>标为已读</button>}
+        </div>;
+      })}{events && !events.length && <p className="empty-message">{showAll ? '还没有通知' : '没有未读通知'}</p>}{!events && !error && <p className="empty-message">正在读取…</p>}</div>
+    </div>}
+  </div>;
+}

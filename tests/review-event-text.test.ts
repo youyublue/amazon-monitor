@@ -1,0 +1,18 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { describeEvent } from '../shared/review-event-text.ts';
+import type { ReviewEvent } from '../shared/reviews.ts';
+
+const event = (type: ReviewEvent['type'], payload: Record<string, unknown>): ReviewEvent => ({ id: 1, asin: 'B0HB8ZSCD2', reviewId: 'R1', runId: 1, day: '2026-10-16', type, severity: 'high', createdAt: '2026-10-16T00:30:00Z', readAt: null, payload });
+
+test('events read as one line each', () => {
+  assert.deepEqual(describeEvent(event('new_negative', { rating: 2, kind: 'DIRECT', author: 'Sam', title: 'Broke in a week', hasMedia: true })),
+    { title: '新增差评 2★', detail: '直评 · 未显示 VP · 含图片/视频 · Sam · 「Broke in a week」' });
+  assert.equal(describeEvent(event('removed', { rating: 5, vine: true, kind: 'VINE', lastSeen: '2026-10-15T12:00:00Z' })).title, 'Vine 掉评 5★');
+  assert.equal(describeEvent(event('removed', { rating: 4, vine: false, kind: 'VP' })).title, '掉评 4★');
+  assert.equal(describeEvent(event('edited', { before: { rating: 5 }, after: { rating: 2 } })).title, '评论被修改 5★→2★');
+  assert.equal(describeEvent(event('count_drop', { writtenDelta: -2 })).title, '文字评论减少 2 条，待确认具体评论');
+  assert.equal(describeEvent(event('login_required', {})).title, '评论浏览器需要重新登录');
+  assert.equal(describeEvent(event('daily_summary', { newReviews: 3, newNegative: 1, removed: 1, vineRemoved: 1, ratingOnlyDelta: 2 })).detail, '新增 3 条（差评 1）· 掉评 1（Vine 1）· 点星 +2');
+  assert.equal(describeEvent(event('daily_summary', { newReviews: 0, newNegative: 0, removed: 0, vineRemoved: 0, ratingOnlyDelta: null })).detail, '新增 0 条（差评 0）· 掉评 0（Vine 0）· 点星 未取得');
+});

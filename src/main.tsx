@@ -6,6 +6,7 @@ import { displayPrice, promotionColorType } from '../shared/pricing';
 import { bestEstimatedOffer } from '../shared/discounts';
 import { availabilitySignal } from '../shared/availability';
 import { ReviewPanel } from './reviews';
+import { NotificationBell } from './notifications';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
@@ -89,6 +90,7 @@ function History({ product, day, close }: { product: Product; day: string; close
 }
 function App() {
   const [view, setView] = useState<'overview' | 'reviews'>('overview');
+  const [reviewFocus, setReviewFocus] = useState<{ asin: string; reviewId: string | null; nonce: number } | null>(null);
   const [data, setData] = useState<Dashboard | null>(null);
   const [from, setFrom] = useState(shift(today(), -29)); const [to, setTo] = useState(today());
   const [search, setSearch] = useState(''); const [archived, setArchived] = useState(false);
@@ -240,8 +242,9 @@ function App() {
         return <><strong>{tomorrow ? <small className="schedule-day">明天</small> : null}{label}<span>{countdownText(next.getTime() - clock)}</span></strong><p>{every} · 北京时间{run?.status === 'paused' ? ' · 当前任务暂停中' : ''}<br/>电脑与程序保持运行时执行</p></>;
       })()}<div className="market-label">US / DE / JP / MX <span>四个站点</span></div></div>
     </aside>
-    <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : '新品评论记录'}</div><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span></header>
-      {view === 'reviews' ? <ReviewPanel/> : <div className="content"><div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · DAILY TRACKER</div><h1>每日总览</h1><p>同一商品的价格、活动、评分和评价，一眼看全。</p></div><div className="heading-actions"><button className="button" onClick={() => openAdd(false)}><Icon name="plus" size={17}/>添加 ASIN</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}><Icon name="play" size={16}/>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button></div></div>
+    <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : '新品评论记录'}</div><div className="top-right"><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span><NotificationBell unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/></div></header>
+      {data && data.marketsVersion === 1 && data.reviewEventsVersion !== 1 && <div className="restart-alert top-restart">新品评论监控已更新（逐条追踪、掉评与差评通知、每天两次采集），后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本。</div>}
+      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : <div className="content"><div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · DAILY TRACKER</div><h1>每日总览</h1><p>同一商品的价格、活动、评分和评价，一眼看全。</p></div><div className="heading-actions"><button className="button" onClick={() => openAdd(false)}><Icon name="plus" size={17}/>添加 ASIN</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}><Icon name="play" size={16}/>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button></div></div>
         {data && data.settings.priceIntervalHours == null && <div className="restart-alert">页面已更新，后台仍是旧版。请在原 iTerm2 启动窗口停止并重新运行启动脚本；重启后高频巡检和“当日曾有”活动汇总才会生效。</div>}
         {data && data.queueDeferralVersion !== 2 && !collectorNeedsRestart && <div className="restart-alert">德国站访问验证流程已更新，后台仍是旧版本。请在原 iTerm2 窗口停止并重新运行“启动亚马逊监控-局域网.command”；重启后才能暂停供人工验证并沿用同一浏览器继续采集。</div>}
         {data && data.checkoutDetectionVersion !== 1 && <div className="restart-alert">结账优惠识别已修正，当前后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行“启动亚马逊监控-局域网.command”；历史修正已保存，重启后新采集才会使用修正后的规则。</div>}
