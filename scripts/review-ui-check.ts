@@ -1,3 +1,4 @@
+import { ReviewEvents } from '../server/review-events.ts';
 import express from 'express';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -26,7 +27,7 @@ app.get('/api/dashboard', (req, res) => {
   for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
   res.json({ products: store.products(), cells: store.daily(from, to), days, today: dayInShanghai(new Date()), settings: store.settings(), run: null, lastRun: store.lastRun() });
 });
-reviewApi(app, store, reviews, queue, images, path.join(root, 'data'));
+reviewApi(app, store, reviews, queue, images, path.join(root, 'data'), new ReviewEvents(store.db, reviews));
 app.use('/product-images', express.static(path.join(root, 'data/product-images')));
 app.use(express.static(path.join(root, 'public'))); app.use(express.static(path.join(root, 'dist')));
 app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(400).json({ error: error.message }));

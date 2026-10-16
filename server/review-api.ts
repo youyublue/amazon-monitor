@@ -6,13 +6,24 @@ import { ReviewImageWorker } from './review-images.ts';
 import { Store } from './store.ts';
 import { dayInShanghai } from './domain.ts';
 import { safeReviewImage } from './review-domain.ts';
+import type { ReviewEvents } from './review-events.ts';
 
-export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string) {
+export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string, events: ReviewEvents) {
   app.get('/api/reviews/dashboard', (req, res) => {
     const asin = typeof req.query.asin === 'string' ? req.query.asin : reviews.targets()[0]?.asin || '';
     if (!reviews.targets().some(t => t.asin === asin)) throw new Error('请选择已关注的评论 ASIN');
     const settings = store.settings();
-    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: reviews.days(asin), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), schedule: { times: settings.reviewTimes, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
+    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: (() => { const counts = events.dayCounts(asin); return reviews.days(asin).map(d => ({ ...d, negative: counts.get(d.day)?.negative ?? 0, removed: counts.get(d.day)?.removed ?? 0 })); })(), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), schedule: { times: settings.reviewTimes, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
+  });
+  app.get('/api/review-events', (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', limit }), unread: events.unreadCount(), targets: reviews.targets() });
+  });
+  app.post('/api/review-events/read', (req, res) => {
+    if (req.body?.all === true) events.markRead('all');
+    else if (Array.isArray(req.body?.ids) && req.body.ids.every((id: unknown) => Number.isSafeInteger(id))) events.markRead(req.body.ids);
+    else throw new Error('请指定要标为已读的通知');
+    res.json({ unread: events.unreadCount() });
   });
   app.post('/api/reviews/targets', (req, res) => {
     const asin = typeof req.body?.asin === 'string' ? req.body.asin.trim().toUpperCase() : '';

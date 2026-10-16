@@ -1,0 +1,158 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../server/store.ts';
+import { ReviewStore } from '../server/review-store.ts';
+import { ReviewEvents } from '../server/review-events.ts';
+import type { ReviewEntry, ReviewSummary } from '../shared/reviews.ts';
+
+const asin = 'B0HB8ZSCD2';
+const filters = { sort: 'recent', reviewer: 'all_reviews', star: 'all_stars', media: 'all_contents', format: null };
+const summary = (ratings: number, written: number, capturedAt: string, extra: Partial<ReviewSummary> = {}): ReviewSummary => ({
+  asin, capturedAt, average: 4.1, ratingsTotal: ratings, writtenTotal: written, ratingsRaw: `${ratings} global ratings`, writtenRaw: `${written} customer reviews`,
+  stars: { '5': 50, '4': 30, '3': 10, '2': 5, '1': 5 }, filters, filtersVerified: true, ratingOnlyEstimate: ratings - written, image: null, warning: null, ...extra,
+});
+const review = (reviewId: string, rating: number, extra: Partial<ReviewEntry> = {}): ReviewEntry => ({
+  asin, reviewId, author: 'A', title: `Title ${reviewId}`, body: 'Body', rating, dateRaw: 'Reviewed on October 1, 2026', date: '2026-10-01', variant: '',
+  badges: '', verifiedPurchase: true, vine: false, kind: 'VP', hasMedia: false, url: '', capturedAt: '', image: null, warning: null, ...extra,
+});
+const vine = (reviewId: string, rating: number) => review(reviewId, rating, { badges: 'Amazon Vine Customer Review of Free Product', vine: true, verifiedPurchase: false, kind: 'VINE' });
+
+function setup() {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  let clock = Date.parse('2026-10-16T00:00:00Z');
+  // One finished capture: complete when every listed review was seen.
+  const capture = (entries: ReviewEntry[], options: { complete?: boolean; ratings?: number; written?: number; slot?: string | null; summary?: Partial<ReviewSummary> } = {}) => {
+    clock += 3600000; const at = new Date(clock).toISOString();
+    const run = reviews.createRun(asin, options.slot ? 'scheduled' : 'manual', true, at.slice(0, 10), options.slot ?? null);
+    reviews.saveSummary(summary(options.ratings ?? entries.length + 1, options.written ?? entries.length, at, options.summary), run.id, 'ILIFE V2');
+    for (const entry of entries) reviews.saveEntry({ ...entry, capturedAt: at }, run.id);
+    const status = options.complete === false ? 'partial' : 'completed';
+    reviews.updateRun({ ...run, status, reviewIds: entries.map(e => e.reviewId), finishedAt: at });
+    events.applyRun(reviews.lastRun(asin)!, status === 'completed');
+    return run;
+  };
+  const types = () => events.list({ unreadOnly: false }).map(e => `${e.type}${e.reviewId ? ':' + e.reviewId : ''}`).sort();
+  return { store, reviews, events, capture, types };
+}
+
+test('the first capture after the upgrade is only a baseline', () => {
+  const { store, capture, types, reviews } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 2)]);
+    assert.deepEqual(types(), []);
+    assert.deepEqual(reviews.entries(asin).map(e => e.status), ['active', 'active']);
+  } finally { store.close(); }
+});
+test('new reviews raise events and three stars or fewer is a negative review', () => {
+  const { store, capture, types } = setup();
+  try {
+    capture([review('R1', 5)]);
+    capture([review('R1', 5), review('R2', 3), review('R3', 4)]);
+    assert.deepEqual(types(), ['new_negative:R2', 'new_review:R3']);
+  } finally { store.close(); }
+});
+test('a missing review is suspected after one complete capture and removed after two; Vine is flagged', () => {
+  const { store, capture, types, events, reviews } = setup();
+  try {
+    capture([review('R1', 5), vine('R2', 4)]);
+    capture([review('R1', 5)], { written: 1 });
+    assert.deepEqual(types(), ['suspected_missing:R2']);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'suspected');
+    capture([review('R1', 5)], { written: 1 });
+    assert.deepEqual(types(), ['removed:R2', 'suspected_missing:R2']);
+    const removed = events.list({ unreadOnly: false }).find(e => e.type === 'removed')!;
+    assert.equal(removed.severity, 'high'); assert.equal(removed.payload.vine, true);
+    capture([review('R1', 5)], { written: 1 });
+    assert.equal(types().filter(t => t.startsWith('removed')).length, 1);
+  } finally { store.close(); }
+});
+test('partial captures never move a review towards removed', () => {
+  const { store, capture, types, reviews } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 4)]);
+    capture([review('R1', 5)], { complete: false, written: 2 });
+    capture([review('R1', 5)], { complete: false, written: 2 });
+    assert.deepEqual(types(), []);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'active');
+  } finally { store.close(); }
+});
+test('a review that comes back is active again with a reappeared event', () => {
+  const { store, capture, types, reviews } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 4)]);
+    capture([review('R1', 5)], { written: 1 }); capture([review('R1', 5)], { written: 1 });
+    capture([review('R1', 5), review('R2', 4)]);
+    assert.ok(types().includes('reappeared:R2'));
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')?.status, 'active');
+  } finally { store.close(); }
+});
+test('edited reviews keep before and after; a lower rating is high severity', () => {
+  const { store, capture, events } = setup();
+  try {
+    capture([review('R1', 5)]);
+    capture([review('R1', 2, { body: 'Stopped working' })]);
+    const edited = events.list({ unreadOnly: false }).find(e => e.type === 'edited')!;
+    assert.equal(edited.severity, 'high');
+    assert.deepEqual([edited.payload.before.rating, edited.payload.after.rating], [5, 2]);
+    assert.equal(edited.payload.after.body, 'Stopped working');
+  } finally { store.close(); }
+});
+test('fewer written reviews without an identified missing review is reported as a count drop', () => {
+  const { store, capture, types } = setup();
+  try {
+    capture([review('R1', 5), review('R2', 4)], { complete: false, written: 5 });
+    capture([review('R1', 5), review('R2', 4)], { complete: false, written: 4 });
+    assert.deepEqual(types(), ['count_drop']);
+  } finally { store.close(); }
+});
+test('a sudden jump in ratings is reported as a merge change, not a rating movement', () => {
+  const { store, capture, types } = setup();
+  try {
+    capture([review('R1', 5)], { ratings: 3, written: 1 });
+    capture([review('R1', 5)], { ratings: 4300, written: 1 });
+    assert.deepEqual(types(), ['merge_change']);
+  } finally { store.close(); }
+});
+test('the last review slot of the day adds one daily summary per product', () => {
+  const { store, capture, events, store: s } = setup();
+  try {
+    s.setSettings({ ...s.settings(), reviewTimes: ['08:00', '20:00'] });
+    capture([review('R1', 5)], { ratings: 2, written: 1 });
+    capture([review('R1', 5), review('R2', 1)], { ratings: 4, written: 2, slot: '2026-10-16T08:00' });
+    assert.equal(events.list({ unreadOnly: false }).filter(e => e.type === 'daily_summary').length, 0);
+    capture([review('R1', 5), review('R2', 1)], { ratings: 5, written: 2, slot: '2026-10-16T20:00' });
+    const daily = events.list({ unreadOnly: false }).filter(e => e.type === 'daily_summary');
+    assert.equal(daily.length, 1);
+    assert.equal(daily[0].payload.newNegative, 1);
+    assert.equal(daily[0].payload.ratingOnlyDelta, 2);
+  } finally { store.close(); }
+});
+test('notifications list high severity first and can be marked read', () => {
+  const { store, capture, events } = setup();
+  try {
+    capture([review('R1', 5)]);
+    capture([review('R1', 5), review('R2', 5), review('R3', 1)]);
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => e.type), ['new_negative', 'new_review']);
+    assert.equal(events.unreadCount(), 2);
+    events.markRead([events.list({ unreadOnly: true })[0].id]);
+    assert.equal(events.unreadCount(), 1);
+    events.markRead('all');
+    assert.equal(events.unreadCount(), 0);
+    assert.equal(events.list({ unreadOnly: false }).length, 2);
+  } finally { store.close(); }
+});
+test('a finished review run records its events through the queue', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  let entries = [review('R1', 5)];
+  const page = () => ({ status: 'ready' as const, title: 'ILIFE V2', entries: entries.map(e => ({ ...e, image: '2026-10-16/B0HB8ZSCD2-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png' })), hasNext: false, listLoaded: true,
+    summary: { ...summary(entries.length + 1, entries.length, new Date().toISOString()), image: '2026-10-16/B0HB8ZSCD2-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.png' } });
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page(); } });
+  queue.events = events;
+  try {
+    queue.start(asin); await queue.processing;
+    entries = [review('R1', 5), review('R2', 1)];
+    queue.start(asin); await queue.processing;
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => `${e.type}:${e.reviewId}`), ['new_negative:R2']);
+  } finally { await queue.stop(); store.close(); }
+});

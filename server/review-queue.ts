@@ -5,11 +5,13 @@ import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
 import { dayInShanghai } from './domain.ts';
 import { reviewSlot } from './review-domain.ts';
+import type { ReviewEvents } from './review-events.ts';
 
 export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void> }
 export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
+  events: ReviewEvents | null = null;
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
   start(asin: string, kind: ReviewRun['kind'] = 'manual', slot: string | null = null) {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
@@ -25,6 +27,7 @@ export class ReviewQueue {
   finish(run: ReviewRun, status: 'completed' | 'partial' | 'failed' | 'cancelled', message: string) {
     this.reviews.updateCoverage(run, status === 'completed' ? 'complete' : 'partial');
     this.reviews.updateRun({ ...run, status, pauseReason: null, message, finishedAt: new Date().toISOString() });
+    if (this.events && (status === 'completed' || status === 'partial')) this.events.applyRun(this.reviews.lastRun(run.asin)!, status === 'completed');
   }
   async process() {
     while (true) {

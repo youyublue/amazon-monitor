@@ -16,6 +16,7 @@ import { ReviewCollector } from './review-collector.ts';
 import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
+import { ReviewEvents } from './review-events.ts';
 import { filterProducts, tableProducts, type BrandGroup } from '../shared/catalog.ts';
 import { isMarket } from '../shared/markets.ts';
 
@@ -30,6 +31,7 @@ const collector = new Collector(dataDir); const queue = new Queue(store, collect
 const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover();
 const reviewQueue = new ReviewQueue(store, reviews, new ReviewCollector(dataDir), visitGate, () => Boolean(store.activeRun() || queue.processing));
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
+const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
 const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
@@ -57,7 +59,7 @@ app.get('/api/dashboard', (req, res) => {
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 2, marketsVersion: 1, brandVersion: 2 });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 2, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 1, reviewUnread: reviewEvents.unreadCount() });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -135,7 +137,7 @@ app.get('/api/export', async (req, res) => {
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
 });
-reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir);
+reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents);
 app.use('/product-images', express.static(path.join(dataDir, 'product-images')));
 app.use('/review-product-images', express.static(path.join(dataDir, 'review-product-images')));
 app.use(express.static(path.join(root, 'public')));

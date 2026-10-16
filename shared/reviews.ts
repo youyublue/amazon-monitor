@@ -7,6 +7,7 @@ export interface ReviewEntry {
   badges: string; verifiedPurchase: boolean; vine: boolean; kind: ReviewKind; hasMedia: boolean;
   url: string; capturedAt: string; image: string | null; warning: string | null;
   firstSeen?: string; lastSeen?: string; captures?: number;
+  status?: ReviewStatus; missingSince?: string | null; missCount?: number;
 }
 export interface ReviewSummary {
   asin: string; capturedAt: string; average: number | null;
@@ -33,11 +34,18 @@ export interface ReviewSnapshot extends ReviewSummary {
   latestReviewDate: string | null; latestReviewDateRaw: string;
   previousCapturedAt: string | null; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null;
 }
-export interface ReviewDay { day: string; snapshot: ReviewSnapshot; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null; attempts: number }
+export interface ReviewDay { day: string; snapshot: ReviewSnapshot; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null; attempts: number; negative?: number; removed?: number }
 export interface ReviewCapture extends ReviewEntry { id: number; runId: number }
 export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnapshot | null; storedReviews: number }
 export interface ReviewDashboard {
   targets: ReviewTarget[]; overview?: ReviewOverviewRow[]; entries: ReviewEntry[]; snapshots: ReviewSnapshot[]; days: ReviewDay[];
   run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean;
   schedule: { enabled: boolean; times: string[] }; today: string;
+}
+export type ReviewStatus = 'active' | 'suspected' | 'removed';
+export type ReviewEventType = 'new_review' | 'new_negative' | 'suspected_missing' | 'removed' | 'reappeared' | 'edited' | 'count_drop' | 'merge_change' | 'login_required' | 'verification_required' | 'daily_summary';
+export interface ReviewEvent {
+  id: number; asin: string; reviewId: string | null; runId: number | null; day: string;
+  type: ReviewEventType; severity: 'high' | 'warn' | 'normal'; createdAt: string; readAt: string | null;
+  payload: Record<string, any>;
 }
