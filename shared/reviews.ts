@@ -40,7 +40,7 @@ export interface ReviewCapture extends ReviewEntry { id: number; runId: number }
 export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnapshot | null; storedReviews: number }
 export interface ReviewDashboard {
   targets: ReviewTarget[]; overview?: ReviewOverviewRow[]; entries: ReviewEntry[]; snapshots: ReviewSnapshot[]; days: ReviewDay[];
-  run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean;
+  run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean; pending?: number;
   schedule: { enabled: boolean; times: string[] }; today: string;
 }
 export type ReviewStatus = 'active' | 'suspected' | 'removed';

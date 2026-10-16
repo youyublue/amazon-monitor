@@ -17,11 +17,23 @@ export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
   events: ReviewEvents | null = null;
+  // Products still waiting in a manual "collect all".
+  pending: string[] = [];
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
   start(asin: string, kind: ReviewRun['kind'] = 'manual', slot: string | null = null) {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
     if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
     const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
+  }
+  startAll() {
+    const asins = this.reviews.targets().filter(t => t.active).map(t => t.asin);
+    if (!asins.length) throw new Error('没有启用自动记录的评论商品');
+    const run = this.start(asins[0]); this.pending = asins.slice(1);
+    return { run, queued: asins.length };
+  }
+  next() {
+    const asin = this.pending.shift(); if (!asin) return;
+    try { this.start(asin); } catch (error) { this.pending = []; console.error('全部采集已停止', error instanceof Error ? error.message : '未知错误'); }
   }
   launch() {
     const asin = this.reviews.activeRun()?.asin;
@@ -29,7 +41,7 @@ export class ReviewQueue {
       const run = this.reviews.activeRun();
       if (run?.status === 'running') this.finish(run, 'failed', `评论采集失败：${error instanceof Error ? error.message.split('\n')[0] : '访问失败'}`);
     }).then(() => asin ? this.afterRun(asin) : undefined).catch(error => console.error('评论原链接核对失败', error instanceof Error ? error.message : '未知错误'))
-      .finally(async () => { await this.collector.close(); this.processing = null; });
+      .finally(async () => { await this.collector.close(); this.processing = null; this.next(); });
   }
   // Open the own link of every review that disappeared from the list, then write the day's summary.
   async afterRun(asin: string) {
@@ -73,6 +85,7 @@ export class ReviewQueue {
       if (result.status !== 'ready') {
         // Do not hold the whole queue: record this product as blocked, notify once, and retry next slot.
         const login = result.status === 'login';
+        this.pending = [];
         this.finish(run, 'failed', login ? '评论页需要登录：请在服务 Mac 点“打开评论浏览器”登录亚马逊，下一个时段会自动重试' : '评论页要求验证码：请在服务 Mac 点“打开评论浏览器”处理，下一个时段会自动重试');
         this.events?.addOnce(login ? 'login_required' : 'verification_required', run.asin, run.day, { market: run.market }, 24 * 3600000, run.id);
         return;
@@ -111,7 +124,7 @@ export class ReviewQueue {
     if (!target) throw new Error('评论关注商品不存在');
     await this.visitGate.run(() => this.collector.openForLogin(run?.asin || asin, run?.nextPage || 1, run?.market || target.market));
   }
-  async cancel() { const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
+  async cancel() { this.pending = []; const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
   tick(now = new Date()) {
     if (this.processing || this.mainBusy()) return;
     if (this.reviews.activeRun()) { this.reviews.recover(); return; }
@@ -121,5 +134,5 @@ export class ReviewQueue {
     if (target) this.start(target.asin, 'scheduled', slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }
-  async stop() { if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }
+  async stop() { this.pending = []; if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }
 }

@@ -247,3 +247,34 @@ test('an old run paused for login is closed on startup so it no longer blocks sc
     assert.equal(reviews.lastRun(asin)?.status, 'failed');
   } finally { store.close(); }
 });
+test('collect all runs every enabled product one after another', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s'); reviews.addTarget('B0GZVZZJDL', 'US', 'D90');
+  store.db.prepare('UPDATE review_targets SET active=0 WHERE asin=?').run('B0GZVZZJDL');
+  const visited: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(a: string) {
+    visited.push(a);
+    return { status: 'ready' as const, title: 'ILIFE', entries: [], hasNext: false, listLoaded: true, summary: { ...summary(1, 0, new Date().toISOString()), asin: a } };
+  } });
+  try {
+    assert.equal(queue.startAll().queued, 2);
+    while (queue.processing) await queue.processing;
+    assert.deepEqual(visited, reviews.targets().filter(t => t.active).map(t => t.asin));
+    assert.equal(visited.length, 2);
+    assert.equal(queue.pending.length, 0);
+  } finally { await queue.stop(); store.close(); }
+});
+test('collect all stops at a login prompt instead of failing every product', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
+  const visited: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(a: string) { visited.push(a); return { status: 'login' as const, title: '', summary: null, entries: [], hasNext: false, listLoaded: false }; } });
+  try {
+    queue.startAll();
+    while (queue.processing) await queue.processing;
+    assert.equal(visited.length, 1);
+    assert.equal(queue.pending.length, 0);
+  } finally { await queue.stop(); store.close(); }
+});
