@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { allReviewFilters, exactReviewCount, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
 import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
@@ -23,8 +23,9 @@ function page(entries: ReviewEntry[], hasNext = false, written = entries.length)
 
 test('review scope is all reviewers, all stars and all content; abbreviated totals stay unknown', () => {
   const url = new URL(reviewUrl(asin, 2));
-  assert.equal(url.searchParams.get('filterByStar'), 'all_stars'); assert.equal(url.searchParams.get('formatType'), 'all_formats');
+  assert.equal(url.searchParams.get('filterByStar'), 'all_stars'); assert.equal(url.searchParams.get('formatType'), 'current_format');
   assert.equal(allReviewFilters(filters), true); assert.equal(allReviewFilters({ ...filters, star: 'five_star' }), false);
+  assert.equal(allReviewFilters({ ...filters, format: 'current_format' }), true); assert.equal(allReviewFilters({ ...filters, format: 'all_formats' }), false);
   assert.equal(exactReviewCount('4 global ratings', 'ratings'), 4); assert.equal(exactReviewCount('1,800 customer reviews', 'reviews'), 1800);
   for (const raw of ['1.8k ratings', '1,80 ratings', 'about 4 ratings', '3 customer reviews']) assert.equal(exactReviewCount(raw, 'ratings'), null);
   assert.equal(ratingOnlyEstimate(summary()), 1); assert.equal(ratingOnlyEstimate({ ...summary(), filtersVerified: false }), null);
@@ -162,4 +163,37 @@ test('review and price tasks exclude each other; schedules claim each target onl
     queue.tick(); await queue.processing; const id = reviews.lastRun(asin)?.id; queue.tick(); assert.equal(reviews.lastRun(asin)?.id, id); assert.equal(reviews.lastRun(asin)?.kind, 'scheduled');
     const interrupted = reviews.createRun(asin, 'manual', true); reviews.updateRun({ ...interrupted, nextPage: 2, status: 'paused', pauseReason: 'interrupted' }); assert.equal(reviews.recover(), true); assert.equal(reviews.activeRun()?.nextPage, 2);
   } finally { await queue.stop(); store.close(); }
+});
+test('merged listings count rating-only against the whole family because Amazon only shows family ratings', () => {
+  const merged = { ...summary(4957, 5), filters: { ...filters, format: 'current_format' }, familyWrittenTotal: 3136 };
+  assert.equal(ratingOnlyEstimate(merged), 4957 - 3136);
+  assert.equal(ratingOnlyEstimate({ ...merged, familyWrittenTotal: null }), null);
+  assert.equal(ratingOnlyEstimate({ ...summary(42, 28), filters: { ...filters, format: 'current_format' }, familyWrittenTotal: 28 }), 14);
+});
+test('"Show more" is clicked until the button disappears or stops adding reviews', async () => {
+  const run = async (counts: number[], buttonFor: number) => {
+    let i = 0; let clicks = 0;
+    const final = await expandAllReviews({ count: async () => counts[Math.min(i, counts.length - 1)], click: async () => { if (clicks >= buttonFor) return false; clicks++; i++; return true; }, pause: async () => {} });
+    return { final, clicks };
+  };
+  assert.deepEqual(await run([10, 20, 28], 2), { final: 28, clicks: 2 });
+  assert.deepEqual(await run([10], 0), { final: 10, clicks: 0 });
+  // the button stays but nothing new loads: stop after two empty clicks instead of looping forever
+  assert.deepEqual(await run([10, 20, 20, 20, 20], 10), { final: 20, clicks: 3 });
+});
+test('filtered review counts read "matching customer reviews"', () => {
+  assert.equal(exactReviewCount('28 matching customer reviews', 'reviews'), 28);
+  assert.equal(exactReviewCount('1,028 matching customer reviews', 'reviews'), 1028);
+  assert.equal(exactReviewCount('5 matching customer reviews', 'ratings'), null);
+});
+test('switching the review scope to the current variant does not count as a change', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const old = reviews.createRun(asin, 'manual', true); reviews.saveSummary({ ...summary(4300, 3136), filters: { ...filters, format: 'all_formats' } }, old.id, 'ILIFE V2');
+    reviews.updateRun({ ...old, status: 'completed' });
+    const next = reviews.createRun(asin, 'manual', true);
+    reviews.saveSummary({ ...summary(4301, 5, '2026-09-27T01:00:00Z'), filters: { ...filters, format: 'current_format' }, familyWrittenTotal: 3136 }, next.id, 'ILIFE V2');
+    const snap = reviews.snapshot(next.id)!;
+    assert.equal(snap.writtenDelta, null); assert.equal(snap.ratingsDelta, null); assert.equal(snap.ratingOnlyDelta, null);
+  } finally { store.close(); }
 });

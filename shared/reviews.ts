@@ -13,6 +13,7 @@ export interface ReviewSummary {
   ratingsTotal: number | null; ratingsRaw: string; writtenTotal: number | null; writtenRaw: string;
   stars: Record<string, number | null>; filters: ReviewFilters; filtersVerified: boolean;
   ratingOnlyEstimate: number | null; image: string | null; warning: string | null;
+  familyWrittenTotal?: number | null; familyWrittenRaw?: string;
 }
 export interface ReviewPage {
   status: 'ready' | 'login' | 'captcha'; title: string; summary: ReviewSummary | null;

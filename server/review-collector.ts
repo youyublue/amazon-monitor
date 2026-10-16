@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { ReviewEntry, ReviewFilters, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
-import { allReviewFilters, exactReviewCount, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewStars, reviewUrl } from './review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
@@ -77,20 +77,35 @@ export class ReviewCollector {
     if (raw.status !== 'ready') return { status: raw.status, title: '', summary: null, entries: [], hasNext: false, listLoaded: false };
     const actualUrl = new URL(page.url());
     if (actualUrl.hostname !== reviewHost(market) || actualUrl.pathname.match(/\/product-reviews\/([A-Z0-9]{10})/)?.[1] !== asin || (raw.productAsin && raw.productAsin !== asin)) throw new Error('评论页站点或 ASIN 不符，已停止记录');
-    const controls = [['sort-order-dropdown', 'recent'], ['reviewer-type-dropdown', 'all_reviews'], ['star-count-dropdown', 'all_stars'], ['media-type-dropdown', 'all_contents'], ['format-type-dropdown', 'all_formats']];
+    const controls = [['sort-order-dropdown', 'recent'], ['reviewer-type-dropdown', 'all_reviews'], ['star-count-dropdown', 'all_stars'], ['media-type-dropdown', 'all_contents'], ['format-type-dropdown', 'current_format']];
     for (const [id, value] of controls) {
       const select = page.locator(`#${id}`);
       if (await select.count() && await select.inputValue() !== value) {
         await select.selectOption(value); await page.waitForTimeout(1200);
       }
     }
+    // Load every review of the current variant: Amazon now appends 10 at a time behind "Show 10 more reviews".
+    const cards = page.locator('[data-hook="review"]');
+    let before = 0;
+    await expandAllReviews({
+      count: () => cards.count(),
+      click: async () => {
+        const more = page.locator('[data-hook="show-more-button"]:visible').first();
+        if (!await more.isVisible().catch(() => false)) return false;
+        before = await cards.count(); await more.click(); return true;
+      },
+      pause: async () => {
+        for (let waited = 0; waited < 8000 && await cards.count() <= before; waited += 300) await page.waitForTimeout(300);
+        await page.waitForTimeout(3000);
+      },
+    });
     // Expand collapsed review bodies before text extraction and screenshot capture.
     for (const card of await page.locator('[data-hook="review"]:visible').all()) {
       const expand = card.locator('[data-hook="review-body"] .a-expander-prompt, .review-text .a-expander-prompt, .reviewText .a-expander-prompt').first();
       if (await expand.isVisible().catch(() => false)) await expand.click().catch(() => {});
     }
     raw = await page.evaluate(readReviewPage);
-    if (!allReviewFilters(raw.filters)) throw new Error('未能核对全部评论筛选，请在评论浏览器中选择 All reviewers / All stars / Text, image, video');
+    if (!allReviewFilters(raw.filters)) throw new Error('未能核对评论筛选，请在评论浏览器中选择 All reviewers / All stars / Text, image, video / 当前款式');
     const capturedAt = new Date().toISOString();
     const summary: ReviewSummary = { asin, capturedAt, average: reviewStars(raw.averageRaw),
       ratingsTotal: exactReviewCount(raw.ratingsRaw, 'ratings'), ratingsRaw: raw.ratingsRaw, writtenTotal: exactReviewCount(raw.writtenRaw, 'reviews'), writtenRaw: raw.writtenRaw,
@@ -122,6 +137,19 @@ export class ReviewCollector {
       catch { entry.warning = [entry.warning, '本次评论截图保存失败，文字记录保留'].filter(Boolean).join('；'); }
       entries.push(entry);
     }
-    return { status: 'ready', title: raw.title, summary, entries, hasNext: raw.hasNext, listLoaded: raw.listLoaded };
+    // Merged listings: ratings are family-wide, so also read the family's written-review count once.
+    if (raw.filters.format === 'current_format') {
+      try {
+        const written = page.locator('[data-hook="cr-filter-info-review-rating-count"]').first();
+        const currentText = (await written.innerText()).trim();
+        await page.locator('#format-type-dropdown').selectOption('all_formats');
+        for (let waited = 0; waited < 10000 && (await written.innerText().catch(() => currentText)).trim() === currentText; waited += 300) await page.waitForTimeout(300);
+        summary.familyWrittenRaw = (await written.innerText()).trim();
+        summary.familyWrittenTotal = exactReviewCount(summary.familyWrittenRaw, 'reviews');
+        summary.ratingOnlyEstimate = ratingOnlyEstimate(summary);
+      } catch { summary.warning = [summary.warning, '未取得同系列文字评论总数，点星数量保持未知'].filter(Boolean).join('；'); }
+    }
+    // Every review is on this one page now; there is no next page to visit.
+    return { status: 'ready', title: raw.title, summary, entries, hasNext: false, listLoaded: raw.listLoaded };
   }
 }

@@ -99,7 +99,8 @@ export class ReviewStore {
   saveSummary(summary: ReviewSummary, runId: number, title: string) {
     if (this.snapshot(runId)) return;
     const previous = this.snapshots(summary.asin).find(s => s.filtersVerified && s.ratingsTotal != null);
-    const comparable = summary.filtersVerified && summary.ratingsTotal != null && previous;
+    // Deltas only compare snapshots taken with the same variant scope (all variants vs current variant).
+    const comparable = summary.filtersVerified && summary.ratingsTotal != null && previous && (previous.filters?.format ?? null) === (summary.filters?.format ?? null);
     const snapshot: ReviewSnapshot = { ...summary, runId, day: dayInShanghai(new Date(summary.capturedAt)), capturedReviews: 0, coverage: 'collecting', latestReviewDate: null, latestReviewDateRaw: '', previousCapturedAt: comparable ? previous.capturedAt : null,
       ratingsDelta: comparable ? summary.ratingsTotal! - previous.ratingsTotal! : null,
       writtenDelta: comparable && summary.writtenTotal != null && previous.writtenTotal != null ? summary.writtenTotal - previous.writtenTotal : null,

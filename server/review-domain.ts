@@ -2,11 +2,11 @@ import type { ReviewEntry, ReviewFilters, ReviewSummary } from '../shared/review
 import type { ReviewMarket } from '../shared/reviews.ts';
 
 export const reviewHost = (market: ReviewMarket) => market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
-export const reviewUrl = (asin: string, page = 1, market: ReviewMarket = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=all_formats&pageNumber=${page}`;
+export const reviewUrl = (asin: string, page = 1, market: ReviewMarket = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=current_format&pageNumber=${page}`;
 export function exactReviewCount(raw: string, type: 'ratings' | 'reviews'): number | null {
   const match = raw.trim().match(type === 'ratings'
     ? /^([\d.,]+)\s+(?:(?:global|globale|weltweite)\s+)?(?:ratings?|Bewertung(?:en)?|Sternebewertung(?:en)?)\b/i
-    : /^([\d.,]+)\s+(?:(?:customer|Kunden)\s*)?(?:reviews?|Rezensionen?)\b/i);
+    : /^([\d.,]+)\s+(?:(?:matching|passende)\s+)?(?:(?:customer|Kunden)\s*)?(?:reviews?|Rezensionen?)\b/i);
   if (!match || !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)$/.test(match[1])) return null;
   const value = Number(match[1].replace(/[,.]/g, ''));
   return Number.isSafeInteger(value) ? value : null;
@@ -17,11 +17,26 @@ export function reviewStars(raw: string): number | null {
   return Number.isFinite(value) && value >= 1 && value <= 5 ? value : null;
 }
 export function allReviewFilters(filters: ReviewFilters) {
-  return filters.sort === 'recent' && filters.reviewer === 'all_reviews' && filters.star === 'all_stars' && filters.media === 'all_contents' && (!filters.format || filters.format === 'all_formats');
+  return filters.sort === 'recent' && filters.reviewer === 'all_reviews' && filters.star === 'all_stars' && filters.media === 'all_contents' && (!filters.format || filters.format === 'current_format');
 }
-export function ratingOnlyEstimate(summary: Pick<ReviewSummary, 'ratingsTotal' | 'writtenTotal' | 'filtersVerified'>) {
-  const { ratingsTotal, writtenTotal, filtersVerified } = summary;
+// Amazon shows family-wide ratings even when the list is filtered to the current variant,
+// so rating-only counts compare family ratings with the family's written reviews.
+export function ratingOnlyEstimate(summary: Pick<ReviewSummary, 'ratingsTotal' | 'writtenTotal' | 'filtersVerified'> & Partial<Pick<ReviewSummary, 'filters' | 'familyWrittenTotal'>>) {
+  const { ratingsTotal, filtersVerified } = summary;
+  const writtenTotal = summary.filters?.format === 'current_format' ? summary.familyWrittenTotal ?? null : summary.writtenTotal;
   return filtersVerified && ratingsTotal != null && writtenTotal != null && ratingsTotal >= writtenTotal ? ratingsTotal - writtenTotal : null;
+}
+// Amazon replaced review pagination with a "Show 10 more reviews" button: keep clicking until it
+// is gone, or until two clicks in a row add nothing (never loop forever on a stuck button).
+export async function expandAllReviews(page: { count(): Promise<number>; click(): Promise<boolean>; pause(): Promise<void> }, maxClicks = 100): Promise<number> {
+  let current = await page.count(); let stale = 0;
+  for (let i = 0; i < maxClicks && stale < 2; i++) {
+    if (!(await page.click())) break;
+    await page.pause();
+    const next = await page.count();
+    stale = next > current ? 0 : stale + 1; current = Math.max(current, next);
+  }
+  return current;
 }
 export function reviewKind(badges: string, body: string, title: string): ReviewEntry['kind'] {
   if (/Amazon Vine Customer Review of Free Product|(?:Amazon\s+)?Vine Kundenrezension eines kostenlosen Produkts/i.test(badges)) return 'VINE';
