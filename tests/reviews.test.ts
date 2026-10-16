@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, reviewSlot, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
 import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
@@ -153,8 +153,8 @@ test('missing screenshot on an earlier page cannot be hidden by a complete final
   try { queue.start(asin); await queue.processing; assert.equal(reviews.lastRun(asin)?.status, 'partial'); assert.equal(reviews.snapshots(asin)[0].coverage, 'partial'); }
   finally { await queue.stop(); store.close(); }
 });
-test('review and price tasks exclude each other; schedules claim each target only once per day', async () => {
-  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); store.addProducts([asin]); store.setSettings({ ...store.settings(), time: '00:00' });
+test('review and price tasks exclude each other; schedules claim each target only once per slot', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); store.addProducts([asin]); store.setSettings({ ...store.settings(), reviewTimes: ['00:00'] });
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
   const priceQueue = new Queue(store, { async open() {}, async close() {}, async capture() { throw new Error('not used'); } }); priceQueue.otherBusy = () => Boolean(reviews.activeRun() || queue.processing);
   try {
@@ -196,4 +196,33 @@ test('switching the review scope to the current variant does not count as a chan
     const snap = reviews.snapshot(next.id)!;
     assert.equal(snap.writtenDelta, null); assert.equal(snap.ratingsDelta, null); assert.equal(snap.ratingOnlyDelta, null);
   } finally { store.close(); }
+});
+test('reviews run in their own Beijing-time slots, twice a day by default', () => {
+  assert.equal(reviewSlot(new Date('2026-10-15T23:30:00Z'), ['08:00', '20:00']), null);
+  assert.equal(reviewSlot(new Date('2026-10-16T00:30:00Z'), ['08:00', '20:00']), '2026-10-16T08:00');
+  assert.equal(reviewSlot(new Date('2026-10-16T12:30:00Z'), ['20:00', '08:00']), '2026-10-16T20:00');
+  assert.equal(new Store(':memory:').settings().reviewTimes.join(','), '08:00,20:00');
+});
+test('each target is claimed once per review slot and again in the next slot', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  try {
+    const morning = new Date('2026-10-16T00:30:00Z'); const evening = new Date('2026-10-16T12:30:00Z');
+    queue.tick(morning); await queue.processing; const first = reviews.lastRun(asin)!;
+    assert.equal(first.kind, 'scheduled'); assert.equal(first.slot, '2026-10-16T08:00');
+    queue.tick(morning); await queue.processing; assert.equal(reviews.lastRun(asin)!.id, first.id);
+    queue.tick(evening); await queue.processing; assert.equal(reviews.lastRun(asin)!.slot, '2026-10-16T20:00');
+  } finally { await queue.stop(); store.close(); }
+});
+test('old once-a-day review schedules migrate to slots without blocking the new ones', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'review-slot-')); const file = path.join(dir, 'old.sqlite');
+  let store = new Store(file); let reviews = new ReviewStore(store.db);
+  try {
+    store.db.exec("DROP INDEX IF EXISTS one_review_scheduled_slot; CREATE UNIQUE INDEX one_review_scheduled_day ON review_runs(asin,day) WHERE kind='scheduled'");
+    store.db.prepare("INSERT INTO review_runs(asin,kind,day,status,payload,slot) VALUES(?,?,?,?,?,NULL)").run(asin, 'scheduled', '2026-10-16', 'completed', JSON.stringify({ asin, status: 'completed' }));
+    store.close(); store = new Store(file); reviews = new ReviewStore(store.db);
+    assert.equal(reviews.scheduledInSlot(asin, '2026-10-16T08:00'), false);
+    const run = reviews.createRun(asin, 'scheduled', true, '2026-10-16', '2026-10-16T08:00');
+    assert.equal(run.slot, '2026-10-16T08:00');
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
 });

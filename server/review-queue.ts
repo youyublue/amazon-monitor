@@ -3,17 +3,18 @@ import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
-import { dayInShanghai, scheduleDue } from './domain.ts';
+import { dayInShanghai } from './domain.ts';
+import { reviewSlot } from './review-domain.ts';
 
 export interface ReviewClient { capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void> }
 export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
-  start(asin: string, kind: ReviewRun['kind'] = 'manual') {
+  start(asin: string, kind: ReviewRun['kind'] = 'manual', slot: string | null = null) {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
     if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
-    const run = this.reviews.createRun(asin, kind, this.store.settings().silent); this.launch(); return run;
+    const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
   }
   launch() {
     this.processing = this.process().catch(error => {
@@ -85,10 +86,10 @@ export class ReviewQueue {
   tick(now = new Date()) {
     if (this.processing || this.mainBusy()) return;
     if (this.reviews.activeRun()) { this.reviews.recover(); return; }
-    const settings = this.store.settings(); const day = dayInShanghai(now);
-    if (!settings.enabled || !scheduleDue(now, settings.time, null)) return;
-    const target = this.reviews.targets().find(t => t.active && !this.reviews.scheduledToday(t.asin, day));
-    if (target) this.start(target.asin, 'scheduled');
+    const settings = this.store.settings(); const slot = reviewSlot(now, settings.reviewTimes);
+    if (!settings.enabled || !slot) return;
+    const target = this.reviews.targets().find(t => t.active && !this.reviews.scheduledInSlot(t.asin, slot));
+    if (target) this.start(target.asin, 'scheduled', slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }
   async stop() { if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }

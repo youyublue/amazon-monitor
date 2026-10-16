@@ -20,7 +20,6 @@ export class ReviewStore {
     db.exec(`CREATE TABLE IF NOT EXISTS review_targets (asin TEXT PRIMARY KEY, market TEXT NOT NULL DEFAULT 'US', sku TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS review_runs (id INTEGER PRIMARY KEY, asin TEXT NOT NULL REFERENCES review_targets(asin), kind TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS one_review_run ON review_runs((1)) WHERE status IN ('running','paused');
-      CREATE UNIQUE INDEX IF NOT EXISTS one_review_scheduled_day ON review_runs(asin,day) WHERE kind='scheduled';
       CREATE TABLE IF NOT EXISTS review_entries (asin TEXT NOT NULL, reviewId TEXT NOT NULL, firstSeen TEXT NOT NULL, lastSeen TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(asin,reviewId));
       CREATE TABLE IF NOT EXISTS review_captures (id INTEGER PRIMARY KEY, asin TEXT NOT NULL, reviewId TEXT NOT NULL, runId INTEGER NOT NULL REFERENCES review_runs(id), capturedAt TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(runId,reviewId));
       CREATE TABLE IF NOT EXISTS review_snapshots (runId INTEGER PRIMARY KEY REFERENCES review_runs(id), asin TEXT NOT NULL, day TEXT NOT NULL, capturedAt TEXT NOT NULL, payload TEXT NOT NULL);
@@ -29,6 +28,11 @@ export class ReviewStore {
     if (!columns.has('market')) db.exec("ALTER TABLE review_targets ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
     if (!columns.has('sku')) db.exec("ALTER TABLE review_targets ADD COLUMN sku TEXT NOT NULL DEFAULT ''");
     if (!columns.has('image')) db.exec('ALTER TABLE review_targets ADD COLUMN image TEXT');
+    // Reviews are scheduled per time slot (twice a day) instead of once per day.
+    if (!db.prepare('PRAGMA table_info(review_runs)').all().some(row => row.name === 'slot')) db.exec('ALTER TABLE review_runs ADD COLUMN slot TEXT');
+    db.exec(`UPDATE review_runs SET slot=day || 'Tlegacy' WHERE kind='scheduled' AND slot IS NULL;
+      DROP INDEX IF EXISTS one_review_scheduled_day;
+      CREATE UNIQUE INDEX IF NOT EXISTS one_review_scheduled_slot ON review_runs(asin,slot) WHERE kind='scheduled';`);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='review-seeded-v1'").get()) {
       this.addTarget('B0HB8ZSCD2');
       db.prepare("INSERT INTO meta VALUES('review-seeded-v1','true')").run();
@@ -71,12 +75,12 @@ export class ReviewStore {
     if (!valid) throw new Error('商品主图地址无效');
     this.db.prepare('UPDATE review_targets SET image=?,title=CASE WHEN ?<>\'\' THEN ? ELSE title END WHERE asin=? AND market=?').run(image, title, title, asin, market);
   }
-  createRun(asin: string, kind: ReviewRun['kind'], silent: boolean, day = dayInShanghai(new Date())): ReviewRun {
+  createRun(asin: string, kind: ReviewRun['kind'], silent: boolean, day = dayInShanghai(new Date()), slot: string | null = null): ReviewRun {
     if (this.activeRun()) throw new Error('已有评论采集任务，请先完成或取消');
     if (!this.targets().some(t => t.asin === asin && t.active)) throw new Error('请先启用该商品的评论记录');
     const market = this.targets().find(t => t.asin === asin)!.market;
-    const run: ReviewRun = { id: 0, asin, market, kind, silent, day, status: 'running', pauseReason: null, startedAt: new Date().toISOString(), finishedAt: null, nextPage: 1, reviewIds: [], newReviews: 0, message: '等待评论采集', errors: [] };
-    const result = this.db.prepare('INSERT INTO review_runs(asin,kind,day,status,payload) VALUES(?,?,?,?,?)').run(asin, kind, day, run.status, JSON.stringify(run));
+    const run: ReviewRun = { id: 0, asin, market, kind, silent, day, status: 'running', pauseReason: null, startedAt: new Date().toISOString(), finishedAt: null, nextPage: 1, reviewIds: [], newReviews: 0, message: '等待评论采集', errors: [], slot };
+    const result = this.db.prepare('INSERT INTO review_runs(asin,kind,day,status,payload,slot) VALUES(?,?,?,?,?,?)').run(asin, kind, day, run.status, JSON.stringify(run), slot);
     return { ...run, id: Number(result.lastInsertRowid) };
   }
   decodeRun(row: Record<string, unknown> | undefined): ReviewRun | null { return row ? { market: 'US', ...JSON.parse(String(row.payload)), id: Number(row.id) } : null; }
@@ -121,6 +125,7 @@ export class ReviewStore {
     const sum = (rows: ReviewSnapshot[], key: 'ratingsDelta' | 'writtenDelta' | 'ratingOnlyDelta') => { const values = rows.map(r => r[key]).filter(v => v != null); return values.length ? values.reduce((a, b) => a + b, 0) : null; };
     return [...grouped].map(([day, rows]) => ({ day, snapshot: rows[0], ratingsDelta: sum(rows, 'ratingsDelta'), writtenDelta: sum(rows, 'writtenDelta'), ratingOnlyDelta: sum(rows, 'ratingOnlyDelta'), attempts: rows.length }));
   }
+  scheduledInSlot(asin: string, slot: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND slot=? AND kind='scheduled'").get(asin, slot)); }
   scheduledToday(asin: string, day: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND day=? AND kind='scheduled'").get(asin, day)); }
   recover() {
     const run = this.activeRun(); if (!run) return false;

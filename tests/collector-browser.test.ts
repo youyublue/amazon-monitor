@@ -15,7 +15,7 @@ test('German price visits use one visible browser while silent US visits stay hi
     collector.visible = visible;
   };
   collector.navigate = async () => { throw new Error('stop before network'); };
-  const settings: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2,
+  const settings: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2,
     enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 
   await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
@@ -88,13 +88,13 @@ test('resuming after verification keeps the visible browser for the next German 
 
   await collector.openForVerification(asin, 'DE');
   body = 'E3 Saugroboter ohne Wischfunktion';
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(result.priceCents, 9498);
   assert.deepEqual(openings, [true]);
   assert.deepEqual(visits, [`https://www.amazon.de/dp/${asin}?language=de_DE`]);
 
-  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
+  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE'), /Unexpected navigation/);
   assert.deepEqual(openings, [true]);
   assert.equal(visits.at(-1), 'https://www.amazon.de/dp/B0H4PYWXWZ?language=de_DE');
 });
@@ -121,7 +121,7 @@ test('verification resume selects the matching product tab instead of an older c
   collector.page = challenge; collector.market = 'DE'; collector.visible = true; collector.verificationAsin = asin;
   collector.navigate = async () => { throw new Error('Should not navigate to a challenge again'); };
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(result.priceCents, 9498);
   assert.equal(collector.page, product);
@@ -179,7 +179,7 @@ test('verification resume keeps an open product tab when the original challenge 
   collector.page = closedChallenge; collector.visible = true; collector.market = 'DE'; collector.verificationAsin = asin;
   collector.open = async () => { throw new Error('Visible context must not be relaunched'); };
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'DE');
   assert.equal(result.status, 'complete');
   assert.equal(collector.page, product);
 });
@@ -193,7 +193,7 @@ test('each marketplace opens its own profile, language and visibility', async ()
     collector.market = market!; collector.visible = visible!;
   };
   collector.navigate = async (url: string) => { visits.push(url); throw new Error('stop before network'); };
-  const settings = { zip: '90003', deZip: '10115', zips: { US: '90003', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2 as const, enabled: true, silent: true, timezone: 'Asia/Shanghai' as const };
+  const settings = { zip: '90003', deZip: '10115', zips: { US: '90003', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2 as const, enabled: true, silent: true, timezone: 'Asia/Shanghai' as const };
   for (const [asin, market] of [['B0DZ2D6P65', 'JP'], ['B0DHKQXMF9', 'MX'], ['B0F2TF7RJP', 'DE']] as const) {
     await assert.rejects(() => collector.capture(asin, settings, market), /stop before network/);
   }
@@ -214,7 +214,7 @@ test('a postal-code change that applies late is picked up by reloading instead o
     countText: '(195)', couponTexts: [], dealTexts: [], availabilityText: '', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
   });
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
   assert.equal(result.status, 'complete');
   assert.equal(visits, 3);
 });
@@ -236,7 +236,7 @@ test('the Japanese postal code is typed only after the popover inputs appear, an
     countText: '(195)', couponTexts: [], dealTexts: [], availabilityText: '', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
   });
   collector.finish = async observation => observation;
-  await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
+  await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'JP');
   const order = (event: string) => events.findIndex(e => e.startsWith(event));
   assert.ok(order('wait #GLUXZipUpdateInput') >= 0 && order('wait #GLUXZipUpdateInput') < order('fill #GLUXZipUpdateInput_0 100'), events.join(' → '));
   assert.ok(order('click #GLUXZipUpdate') < order('address-change'), events.join(' → '));
@@ -255,7 +255,7 @@ test('a Mexican page showing US dollars triggers one switch back to pesos', asyn
     countText: '(137)', couponTexts: [], dealTexts: [], availabilityText: 'Disponible', productLoaded: true, promotionRegionLoaded: true, blocked: false, signedIn: false,
   });
   collector.finish = async observation => observation;
-  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'MX');
+  const result = await collector.capture(asin, { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' }, 'MX');
   assert.equal(switched, 'MX');
   assert.equal(result.currency, 'MXN');
   assert.equal(result.priceCents, 235840);

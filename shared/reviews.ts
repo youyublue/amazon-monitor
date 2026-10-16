@@ -26,7 +26,7 @@ export interface ReviewRun {
   status: 'running' | 'paused' | 'completed' | 'partial' | 'failed' | 'cancelled';
   pauseReason: 'login' | 'captcha' | 'interrupted' | null;
   startedAt: string; finishedAt: string | null; nextPage: number; reviewIds: string[];
-  newReviews: number; message: string; errors: string[]; silent: boolean;
+  newReviews: number; message: string; errors: string[]; silent: boolean; slot?: string | null;
 }
 export interface ReviewSnapshot extends ReviewSummary {
   runId: number; day: string; capturedReviews: number; coverage: 'collecting' | 'complete' | 'partial';
@@ -39,5 +39,5 @@ export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnaps
 export interface ReviewDashboard {
   targets: ReviewTarget[]; overview?: ReviewOverviewRow[]; entries: ReviewEntry[]; snapshots: ReviewSnapshot[]; days: ReviewDay[];
   run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean;
-  schedule: { enabled: boolean; time: string }; today: string;
+  schedule: { enabled: boolean; times: string[] }; today: string;
 }

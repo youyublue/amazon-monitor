@@ -12,7 +12,7 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     const asin = typeof req.query.asin === 'string' ? req.query.asin : reviews.targets()[0]?.asin || '';
     if (!reviews.targets().some(t => t.asin === asin)) throw new Error('请选择已关注的评论 ASIN');
     const settings = store.settings();
-    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: reviews.days(asin), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), schedule: { time: settings.time, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
+    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: reviews.days(asin), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), schedule: { times: settings.reviewTimes, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
   });
   app.post('/api/reviews/targets', (req, res) => {
     const asin = typeof req.body?.asin === 'string' ? req.body.asin.trim().toUpperCase() : '';

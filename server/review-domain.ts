@@ -1,6 +1,14 @@
+import { dayInShanghai } from './domain.ts';
 import type { ReviewEntry, ReviewFilters, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
 
+// The latest review time already reached today (Beijing), as a slot id like 2026-10-16T08:00.
+export function reviewSlot(now: Date, times: string[]): string | null {
+  const day = dayInShanghai(now);
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+  const reached = [...times].sort().filter(t => t <= clock).pop();
+  return reached ? `${day}T${reached}` : null;
+}
 export const reviewHost = (market: ReviewMarket) => market === 'DE' ? 'www.amazon.de' : 'www.amazon.com';
 export const reviewUrl = (asin: string, page = 1, market: ReviewMarket = 'US') => `https://${reviewHost(market)}/product-reviews/${asin}?sortBy=recent&reviewerType=all_reviews&filterByStar=all_stars&mediaType=all_contents&formatType=current_format&pageNumber=${page}`;
 export function exactReviewCount(raw: string, type: 'ratings' | 'reviews'): number | null {

@@ -24,3 +24,10 @@ test('validation checks each marketplace format and keeps legacy fields in sync'
   const legacy = validateSettings({ ...base, zip: '90003', deZip: '10115' });
   assert.equal(legacy.zips.JP, '100-0001');
 });
+test('review times are validated and default to 08:00 and 20:00', () => {
+  assert.deepEqual(normalizeSettings({ ...base, zip: '90003', deZip: '10115' }).reviewTimes, ['08:00', '20:00']);
+  const ok = validateSettings({ ...base, zip: '90003', deZip: '10115', reviewTimes: ['20:00', '08:00', '08:00'] });
+  assert.deepEqual(ok.reviewTimes, ['08:00', '20:00']);
+  assert.throws(() => validateSettings({ ...base, zip: '90003', deZip: '10115', reviewTimes: ['25:00'] }), /评论采集时间/);
+  assert.throws(() => validateSettings({ ...base, zip: '90003', deZip: '10115', reviewTimes: [] }), /评论采集时间/);
+});
