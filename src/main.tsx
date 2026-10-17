@@ -295,7 +295,7 @@ function App() {
       <p className="muted">输入 ASIN 或商品链接，每行一个。链接按域名自动识别站点（amazon.com / .de / .co.jp / .com.mx）；只填 ASIN 的按下方站点添加。品牌默认由采集时的店铺链接自动识别。重复项会自动合并，已移除的商品会恢复关注。</p>
       <form onSubmit={async e => {
         e.preventDefault();
-        if (await action(() => api('/api/products', 'POST', { input, market: addMarket, brand: addBrand.trim() }), '已加入关注清单，正在后台获取主图')) {
+        if (await action(async () => { const result = await api<{ capture?: { started: boolean } }>('/api/products', 'POST', { input, market: addMarket, brand: addBrand.trim() }); setNotice(result.capture?.started ? '已加入关注清单，正在采集新商品的价格，并在后台获取主图' : result.capture ? '已加入关注清单；当前采集结束后会自动采集新商品' : '已加入关注清单，正在后台获取主图'); })) {
           setInput(''); setAddBrand(''); setCustomBrand(false); setDialog(addFromManage ? 'manage' : null);
         }
       }}>

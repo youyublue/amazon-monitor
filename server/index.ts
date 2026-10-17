@@ -80,7 +80,7 @@ app.post('/api/products', (req, res) => {
   const entries = parseProductInput(req.body?.input, req.body?.market ?? 'US');
   const asins = entries.map(e => e.asin);
   store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market])), req.body?.brand ?? ''); imageWorker.enqueue(asins);
-  res.json({ added: asins.length, markets: entries });
+  res.json({ added: asins.length, markets: entries, capture: queue.collectNew(asins) });
 });
 app.patch('/api/products/:asin', (req, res) => {
   const patch: { active?: boolean; removed?: boolean; brand?: string } = {};

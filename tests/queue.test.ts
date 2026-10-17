@@ -293,3 +293,25 @@ test('a Japanese capture that throws records its failure with the Japanese posta
     assert.ok(store.observations(asin, run.day).every(o => o.zip === '100-0001' && o.market === 'JP'));
   } finally { await queue.stop(); store.close(); }
 });
+
+test('newly added ASINs are collected right away, or right after the run in progress', async () => {
+  const store = new Store(':memory:'); store.addProducts(['B0GDXV2KJ4']);
+  let release: () => void = () => {}; const gate = new Promise<void>(resolve => { release = resolve; });
+  const visited: string[] = [];
+  const queue = new Queue(store, { async open() {}, async close() {}, async capture(target, settings) {
+    visited.push(target); if (target === 'B0GDXV2KJ4') await gate;
+    return { ...failedObservation(target, settings.zip, '', 'complete'), error: null, priceCents: 12999 };
+  } });
+  try {
+    // nothing running: the new product starts its own run at once
+    assert.deepEqual(queue.collectNew(['B0GDXV2KJ4']), { started: true });
+    // another product added while that run is still going waits for it
+    store.addProducts(['B0HB8ZSCD2']);
+    assert.deepEqual(queue.collectNew(['B0HB8ZSCD2']), { started: false });
+    release();
+    while (queue.processing) await queue.processing;
+    assert.deepEqual(visited, ['B0GDXV2KJ4', 'B0HB8ZSCD2']);
+    assert.deepEqual(store.lastRun()?.asins, ['B0HB8ZSCD2']);
+    assert.equal(queue.waiting.size, 0);
+  } finally { await queue.stop(); store.close(); }
+});

@@ -11,6 +11,8 @@ export class Queue {
   saveImage?: (asin: string, screenshot: Uint8Array) => Promise<string>;
   visitGate: VisitGate;
   otherBusy: () => boolean = () => false;
+  // Newly added ASINs waiting for the run in progress to finish.
+  waiting = new Set<string>();
   timer: ReturnType<typeof setInterval> | null = null;
   constructor(store: Store, collector: CaptureClient, saveImage?: (asin: string, screenshot: Uint8Array) => Promise<string>, visitGate = new VisitGate()) { this.store = store; this.collector = collector; this.saveImage = saveImage; this.visitGate = visitGate; }
   start(kind: Run['kind'], asins?: string[], scheduled?: { day: string; slot: string }) {
@@ -20,6 +22,17 @@ export class Queue {
     const selected = asins ? asins.filter(a => enabled.includes(a)) : enabled;
     const run = this.store.createRun(kind, selected, scheduled?.day, scheduled?.slot);
     this.launch(); return run;
+  }
+  // A product just added gets its first price at once; if another run is busy, right after it.
+  collectNew(asins: string[]) {
+    const active = new Set(this.store.products().filter(p => p.active).map(p => p.asin));
+    for (const asin of asins) if (active.has(asin)) this.waiting.add(asin);
+    return { started: this.startWaiting() };
+  }
+  startWaiting() {
+    if (!this.waiting.size || this.processing || this.store.activeRun() || this.otherBusy()) return false;
+    const asins = [...this.waiting]; this.waiting.clear();
+    try { this.start('manual', asins); return true; } catch { asins.forEach(a => this.waiting.add(a)); return false; }
   }
   retryFailed(runId: number) {
     if (!Number.isSafeInteger(runId) || runId < 1) throw new Error('采集任务编号不正确');
@@ -39,6 +52,7 @@ export class Queue {
       const run = this.store.activeRun();
       if (run?.status !== 'paused' || run.pauseReason === 'interrupted') await this.collector.close();
       this.processing = null;
+      this.startWaiting();
     });
   }
   async process() {
@@ -125,6 +139,7 @@ export class Queue {
     const active = this.store.activeRun();
     if (active && active.day !== dayInShanghai(now) && !this.processing) this.store.recover();
     if (this.processing || this.store.activeRun() || this.otherBusy()) return;
+    if (this.startWaiting()) return;
     const settings = this.store.settings();
     if (!settings.enabled || !this.store.products().some(p => p.active)) return;
     const slot = priceScheduleSlot(now, settings.time, settings.priceIntervalHours);
