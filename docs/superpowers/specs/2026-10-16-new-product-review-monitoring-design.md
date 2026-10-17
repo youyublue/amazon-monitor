@@ -47,14 +47,16 @@
 |---|---|---|
 | `new_negative` | 新出现且星级 ≤ 3 | high |
 | `new_review` | 新出现且星级 ≥ 4 | normal |
-| `suspected_missing` | 本次 complete，某条 active 评论未出现（missCount=1） | warn |
-| `removed` | 连续 2 次 complete 都未出现（missCount≥2） | high（Vine 在 payload 标 `vine: true`） |
+| `suspected_missing` | 列表中找不到、且原链接暂时无法核对（需要登录 / 验证码 / 页面异常）；每次消失只提醒一次 | warn |
+| `removed` | 列表中找不到，且原评论链接 `/gp/customer-reviews/<id>` 返回 404“Dogs of Amazon”页（保存截图） | high（Vine 在 payload 标 `vine: true`） |
 | `reappeared` | suspected / removed 的评论再次出现 | normal |
 | `edited` | 同一评论星级、标题或正文变化；payload 存修改前后 | warn（星级下降为 high） |
 | `count_drop` | complete 或 partial 采集中，前台文字评论数比上次减少，但尚无确认消失的具体评论 | warn |
 | `merge_change` | 前台 ratings 一次变化 ≥ 50% 且绝对值 ≥ 20，或家族合计首次出现 / 消失 | warn |
 | `login_required` / `verification_required` | 采集遇到登录或验证 | high |
 | `daily_summary` | 每天 20:00 时段的全部评论任务结束后，每个 ASIN 一条：当日新增、其中差评、掉评（其中 Vine）、点星增减、星级分布变化 | normal |
+
+**实现时的调整（2026-10-17）**：掉评以原评论链接为准，不再用“连续 2 次未出现”。complete 采集中未出现的评论标为“待核对”（`suspected`），采集结束后逐条打开原链接（每个商品每次最多 10 条）：404 → `removed`；仍能打开 → 恢复 `active` 并注明“列表中未显示”；登录 / 验证码 / 异常 → 保持待核对，下次再核对。每日汇总在原链接核对之后生成。评论页另有“打开评论浏览器”“采集全部 ASIN”按钮。
 
 规则只在 complete 采集上判断“未出现”；partial 采集只更新已看到评论的 `lastSeen` 与内容，不推进 `missCount`，并记一条“采集不完整”运行信息（不作为事件）。首次采集某个 ASIN 时所有评论记为基线，不产生 `new_*` 事件。
 
