@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import seed from '../shared/seed.json' with { type: 'json' };
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
@@ -23,7 +24,8 @@ import { isMarket } from '../shared/markets.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
 const port = Number(process.env.PORT || 4317);
-const access = accessConfig(process.env);
+// The Mac's Bonjour name, so LAN devices can use http://<name>.local:4317 instead of the IP.
+const access = accessConfig(process.env, (() => { try { return execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { return undefined; } })());
 const store = new Store(path.join(dataDir, 'monitor.sqlite')); store.seed(seed); const resumeAfterRestart = store.recover();
 const saveImage = (asin: string, screenshot: Uint8Array) => cacheProductImage(dataDir, asin, screenshot);
 const visitGate = new VisitGate(10000);
@@ -147,7 +149,7 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
 let listenersReady = 0;
 const onListening = () => {
   if (++listenersReady < (access.password ? 2 : 1)) return;
-  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}（需输入账号密码）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
   imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
