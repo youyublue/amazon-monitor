@@ -156,8 +156,8 @@ const onListening = () => {
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
   if (resumeReviews) { try { reviewQueue.resume(); } catch (e) { console.error('恢复评论任务失败', e); } }
   if (process.env.MONITOR_NO_SCHEDULE !== '1') {
-    // Open the off-screen German/Mexican browsers now, while the user is starting the service,
-    // so scheduled runs never flash a window or take focus later.
+    // Start the hidden German/Mexican browsers now, while the user is starting the service,
+    // so scheduled runs never show a window or take focus later.
     const settings = store.settings();
     const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible).map(p => p.market))];
     if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));

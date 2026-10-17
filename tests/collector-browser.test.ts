@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { Collector } from '../server/collector.ts';
 import type { Settings } from '../shared/types.ts';
 
-test('silent German price visits use one visible browser kept off-screen; US stays headless', async () => {
+test('silent German price visits use one real browser kept hidden; US stays headless', async () => {
   const collector = new Collector('/tmp/collector-browser-test');
-  const openings: Array<{ market: string; visible: boolean; offscreen: boolean }> = [];
-  collector.open = async (market, visible, offscreen = false) => {
+  const openings: Array<{ market: string; visible: boolean; background: boolean }> = [];
+  collector.open = async (market, visible, background = false) => {
     if (!market || visible === undefined) throw new Error('browser mode missing');
-    openings.push({ market, visible, offscreen });
+    openings.push({ market, visible, background });
     collector.context = {} as Collector['context'];
     collector.page = { isClosed: () => false } as NonNullable<Collector['page']>;
     collector.market = market;
-    collector.visible = visible; collector.offscreen = offscreen;
+    collector.visible = visible; collector.background = background;
   };
   collector.navigate = async () => { throw new Error('stop before network'); };
   const settings: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2,
@@ -21,10 +21,10 @@ test('silent German price visits use one visible browser kept off-screen; US sta
   await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
   await assert.rejects(() => collector.capture('B0F2TF7RJP', settings, 'DE'), /stop before network/);
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', settings, 'DE'), /stop before network/);
-  assert.deepEqual(openings, [{ market: 'US', visible: false, offscreen: false }, { market: 'DE', visible: true, offscreen: true }]);
+  assert.deepEqual(openings, [{ market: 'US', visible: false, background: false }, { market: 'DE', visible: true, background: true }]);
   // with silent mode off the German window is shown on screen
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', { ...settings, silent: false }, 'DE'), /stop before network/);
-  assert.deepEqual(openings.at(-1), { market: 'DE', visible: true, offscreen: false });
+  assert.deepEqual(openings.at(-1), { market: 'DE', visible: true, background: false });
 });
 test('verification browser navigates a blank visible tab to the paused product', async () => {
   const collector = new Collector('/tmp/collector-browser-test');
@@ -273,20 +273,20 @@ function fakeContext(log: string[], name: string) {
   } as unknown as NonNullable<Collector['context']>;
 }
 
-test('the off-screen German browser is launched once, parked between runs, and focus goes back to the user', async () => {
+test('the hidden German browser is launched once, parked between runs, and focus goes back to the user', async () => {
   const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
   collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
-  collector.focus = { frontmost: async () => 4242, activate: async pid => { log.push(`activate:${pid}`); } };
+  collector.focus = { frontmost: async () => 4242, activate: async pid => { log.push(`activate:${pid}`); }, hide: async pid => { log.push(`hide:${pid}`); }, unhide: async pid => { log.push(`unhide:${pid}`); }, pidOf: async () => 99 };
   await collector.open('DE', true, true);
-  assert.deepEqual(log, ['launch:DE:headed', 'DE1:offscreen', 'activate:4242']);
+  assert.deepEqual(log, ['launch:DE:headed', 'DE1:offscreen', 'hide:99', 'activate:4242']);
   await collector.close();                       // end of a run: parked, not closed
   await collector.open('US', false);              // US stays headless next to the parked window
   await collector.close();
-  await collector.open('DE', true, true);         // next run reuses the parked window: no launch, no flash
+  await collector.open('DE', true, true);         // next run reuses the hidden browser: no launch, no flash
   assert.equal(launches, 2);
   assert.ok(!log.includes('DE1:close'));
-  await collector.open('DE', true, false);        // verification brings the same window on screen
-  assert.equal(log.at(-2), 'DE1:onscreen'); assert.equal(launches, 2);
+  await collector.open('DE', true, false);        // verification unhides the same window on screen
+  assert.deepEqual(log.slice(-3), ['unhide:99', 'DE1:onscreen', 'DE1:front']); assert.equal(launches, 2);
   await collector.shutdown();
   assert.ok(log.includes('DE1:close'));
 });
@@ -294,7 +294,7 @@ test('the off-screen German browser is launched once, parked between runs, and f
 test('a headless visit to a parked marketplace closes the parked window first (one profile, one browser)', async () => {
   const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
   collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
-  collector.focus = { frontmost: async () => null, activate: async () => {} };
+  collector.focus = { frontmost: async () => null, activate: async () => {}, hide: async () => {}, unhide: async () => {}, pidOf: async () => null };
   await collector.open('DE', true, true); await collector.close();
   await collector.open('DE', false);
   assert.deepEqual(log.slice(-2), ['DE1:close', 'launch:DE:headless']);

@@ -16,3 +16,20 @@ export async function activatePid(pid: number) {
   try { await jxa(`ObjC.import('AppKit'); const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); app.isNil() ? '' : String(app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps))`); }
   catch { /* Giving focus back is a courtesy; collection does not depend on it. */ }
 }
+// Hidden (⌘H) apps have no window anywhere on screen; the page keeps loading and running.
+export async function hidePid(pid: number) {
+  if (process.platform !== 'darwin' || !Number.isSafeInteger(pid)) return;
+  try { await jxa(`ObjC.import('AppKit'); const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); app.isNil() ? '' : String(app.hide)`); } catch { /* best effort */ }
+}
+export async function unhidePid(pid: number) {
+  if (process.platform !== 'darwin' || !Number.isSafeInteger(pid)) return;
+  try { await jxa(`ObjC.import('AppKit'); const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); app.isNil() ? '' : String(app.unhide)`); } catch { /* best effort */ }
+}
+// The browser process (not a renderer/helper) started with this profile directory.
+export async function chromePid(userDataDir: string): Promise<number | null> {
+  try {
+    const { stdout } = await exec('/bin/ps', ['-axo', 'pid=,args='], { maxBuffer: 8 * 1024 * 1024 });
+    const line = stdout.split('\n').find(l => l.includes(`--user-data-dir=${userDataDir}`) && !l.includes('--type='));
+    const pid = Number(line?.trim().split(/\s+/)[0]); return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  } catch { return null; }
+}

@@ -1,7 +1,8 @@
 import { chromium } from 'playwright';
 import type { BrowserContext, Page } from 'playwright';
 import path from 'node:path';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { marketConfig, marketFromHost, pageRules, productUrl, type PageRules } from '../shared/markets.ts';
@@ -9,7 +10,7 @@ import { failedObservation, pageShowsMarketCurrency, parseObservation } from './
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
 import { evidenceName, storeJpeg } from './screenshot-store.ts';
-import { activatePid, frontmostPid } from './focus.ts';
+import { activatePid, chromePid, frontmostPid, hidePid, unhidePid } from './focus.ts';
 
 // Runs in the page. Only visible product/offer regions are read; hidden variants,
 // recommendations and credit-card offers are excluded. Reference prices are kept separately.
@@ -111,20 +112,22 @@ export class Collector {
   page: Page | null = null;
   market: Market | null = null;
   visible: boolean | null = null;
-  // A visible window parked outside the screen: Amazon.de gets the normal browser, the user sees nothing.
-  offscreen = false;
-  // The off-screen window is kept between runs: each launch flashes it on screen and takes focus.
+  // A real (non-headless) Chrome kept hidden like ⌘H: Amazon.de gets a normal browser, the user sees
+  // no window. Hidden windows are not drawn, so screenshots are rendered from a page snapshot instead.
+  background = false;
+  // The hidden browser is kept between runs: each launch shows a window for a moment and takes focus.
   parked = new Map<Market, { context: BrowserContext; page: Page }>();
-  focus = { frontmost: frontmostPid, activate: activatePid };
+  focus = { frontmost: frontmostPid, activate: activatePid, hide: hidePid, unhide: unhidePid, pidOf: chromePid };
+  renderer: import('playwright').Browser | null = null;
   verificationAsin: string | null = null;
   directory: string;
   lastVisit = 0;
   constructor(directory: string) { this.directory = directory; }
-  async open(market: Market = 'US', visible = true, offscreen = false) {
+  async open(market: Market = 'US', visible = true, background = false) {
     if (this.context && this.market === market && this.visible === visible) {
       if (!this.page || this.page.isClosed()) this.page = this.context.pages().find(page => !page.isClosed()) || await this.context.newPage();
-      if (visible && this.offscreen !== offscreen) await this.placeWindow(offscreen);
-      if (visible && !offscreen) await this.page.bringToFront();
+      if (visible && this.background !== background) await this.setBackground(background);
+      if (visible && !background) await this.page.bringToFront();
       return;
     }
     if (this.context) await this.close();
@@ -133,17 +136,17 @@ export class Collector {
       this.parked.delete(market);
       if (visible && !parked.page.isClosed()) {
         // Same profile, already running: reuse it (on screen only when a person needs to see it).
-        this.context = parked.context; this.page = parked.page; this.market = market; this.visible = true; this.offscreen = true;
-        if (!offscreen) { await this.placeWindow(false); await this.page.bringToFront(); }
+        this.context = parked.context; this.page = parked.page; this.market = market; this.visible = true; this.background = true;
+        if (!background) { await this.setBackground(false); await this.page.bringToFront(); }
         return;
       }
       await parked.context.close().catch(() => {});
     }
-    const front = visible && offscreen ? await this.focus.frontmost() : null;
+    const front = visible && background ? await this.focus.frontmost() : null;
     const context = await this.launch(market, visible);
-    this.context = context; this.market = market; this.visible = visible; this.offscreen = false;
+    this.context = context; this.market = market; this.visible = visible; this.background = false;
     this.page = context.pages()[0] || await context.newPage();
-    if (visible && offscreen) { await this.placeWindow(true); if (front) await this.focus.activate(front); }
+    if (visible && background) { await this.setBackground(true); if (front) await this.focus.activate(front); }
     context.on('close', () => {
       if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; }
       for (const [m, p] of this.parked) if (p.context === context) this.parked.delete(m);
@@ -156,25 +159,48 @@ export class Collector {
       viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit],
     });
   }
-  // Ends a visit. An off-screen window is parked for the next run instead of being closed.
+  // Ends a visit. A hidden background browser is parked for the next run instead of being closed.
   async close() {
-    const context = this.context; const page = this.page; const market = this.market; const park = this.visible === true && this.offscreen && page && !page.isClosed() && market;
-    this.context = null; this.page = null; this.market = null; this.visible = null; this.offscreen = false; this.verificationAsin = null;
+    const context = this.context; const page = this.page; const market = this.market; const park = this.visible === true && this.background && page && !page.isClosed() && market;
+    this.context = null; this.page = null; this.market = null; this.visible = null; this.background = false; this.verificationAsin = null;
+    const renderer = this.renderer; this.renderer = null; await renderer?.close().catch(() => {});
     if (park && context) { this.parked.set(market, { context, page: page! }); return; }
     await context?.close().catch(() => {});
   }
   async shutdown() { await this.close(); const parked = [...this.parked.values()]; this.parked.clear(); await Promise.all(parked.map(p => p.context.close().catch(() => {}))); }
-  // macOS pulls --window-position back onto the screen, so the window is moved after launch instead.
-  async placeWindow(offscreen: boolean) {
-    if (!this.context || !this.page) return;
+  // Background: hide the browser app (and park its window at the screen edge in case it is ever unhidden).
+  // Foreground (verification): unhide it and put the window back on screen.
+  async setBackground(background: boolean) {
+    if (!this.context || !this.page || !this.market) return;
+    const pid = await this.focus.pidOf(path.join(this.directory, marketConfig[this.market].profileDir));
+    if (!background && pid) await this.focus.unhide(pid);
     try {
       const cdp = await this.context.newCDPSession(this.page);
       const { windowId } = await cdp.send('Browser.getWindowForTarget');
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      await cdp.send('Browser.setWindowBounds', { windowId, bounds: offscreen ? { left: 20000, top: 20000 } : { left: 80, top: 60 } });
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: background ? { left: 20000, top: 20000 } : { left: 80, top: 60 } });
       await cdp.detach().catch(() => {});
-      this.offscreen = offscreen;
     } catch { /* Placement is cosmetic; collection continues in whatever window position Chrome keeps. */ }
+    if (background && pid) await this.focus.hide(pid);
+    this.background = background;
+  }
+  // A hidden window is not drawn, so the page is saved as a self-contained snapshot (MHTML) and a
+  // headless Chrome renders that local file; it never contacts Amazon (scripts off, network blocked).
+  async snapshotScreenshot(filename: string) {
+    const cdp = await this.context!.newCDPSession(this.page!);
+    const { data } = await cdp.send('Page.captureSnapshot', { format: 'mhtml' });
+    await cdp.detach().catch(() => {});
+    const archive = `${filename}.mhtml`;
+    try {
+      await writeFile(archive, data);
+      this.renderer ??= await chromium.launch({ channel: 'chrome', headless: true });
+      const view = await this.renderer.newPage({ viewport: { width: 1440, height: 1000 }, javaScriptEnabled: false });
+      try {
+        await view.route('**/*', route => /^(?:file|cid|data):/.test(route.request().url()) ? route.continue() : route.abort());
+        await view.goto(pathToFileURL(archive).href, { waitUntil: 'load', timeout: 30000 });
+        await view.screenshot({ path: filename, animations: 'disabled' });
+      } finally { await view.close().catch(() => {}); }
+    } finally { await rm(archive, { force: true }); }
   }
   async openForVerification(asin: string, market: Market): Promise<{ url: string }> {
     this.verificationAsin = null;
@@ -210,7 +236,8 @@ export class Collector {
     const filename = path.join(shots, observation.day, `.capture-${randomUUID()}.png`);
     try {
       await mkdir(path.dirname(filename), { recursive: true });
-      await this.page!.screenshot({ path: filename, animations: 'disabled' });
+      if (this.background) await this.snapshotScreenshot(filename);
+      else await this.page!.screenshot({ path: filename, animations: 'disabled' });
       const image = evidenceName(observation.day, observation.asin, await readFile(filename));
       await storeJpeg(filename, path.join(shots, image));
       observation.evidence = { image, ocr: [], warning: null, sources: {} };
@@ -326,10 +353,10 @@ export class Collector {
   }
   async capture(asin: string, settings: Settings, market: Market = 'US'): Promise<Observation> {
     // Amazon.de repeatedly serves its access-verification page to headless Chrome.
-    // Keep German price visits in the same visible profile across scheduled runs; in silent mode
-    // that window is parked off-screen so it does not interrupt work on the Mac.
+    // Keep German price visits in the same real-Chrome profile across scheduled runs; in silent mode
+    // that browser is hidden so it does not interrupt work on the Mac.
     const visible = marketConfig[market].requiresVisible || !settings.silent;
-    const offscreen = visible && settings.silent;
+    const background = visible && settings.silent;
     // A verification page is deliberately visible even when scheduled capture is silent.
     // Read that same page first: relaunching headless or navigating again can trigger a new challenge.
     if (this.verificationAsin === asin && this.context && this.market === market && this.visible === true && (!this.page || this.page.isClosed())) {
@@ -339,7 +366,7 @@ export class Collector {
     // Keep the same visible context for later products in this marketplace
     // after the user has opened the dedicated verification browser.
     const manualVisibleContext = this.verificationAsin !== null && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
-    if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible || this.offscreen !== offscreen)) await this.open(market, visible, offscreen);
+    if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible || this.background !== background)) await this.open(market, visible, background);
     const page = this.page!;
     const zip = zipFor(settings, market);
     const url = productUrl(market, asin);
