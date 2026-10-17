@@ -7,6 +7,7 @@ import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewPage, ReviewSu
 import type { ReviewMarket } from '../shared/reviews.ts';
 import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
+import { chromeCacheLimit } from './collector.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
 interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; stars: Record<string, number | null>; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
@@ -55,7 +56,7 @@ export class ReviewCollector {
   async open(visible = true, market: ReviewMarket = 'US') {
     if (this.context && this.page && !this.page.isClosed() && this.visible === visible && this.market === market) { if (visible) await this.page.bringToFront(); return; }
     await this.close();
-    const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), { channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true });
+    const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), { channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
     this.context = context; this.visible = visible; this.market = market; this.page = context.pages()[0] || await context.newPage();
     context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.visible = null; this.market = null; } });
   }

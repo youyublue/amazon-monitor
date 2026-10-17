@@ -102,6 +102,8 @@ export function readProductPage(rules: PageRules): RawPage {
   };
 }
 
+// Chrome's page cache otherwise grows to about 1 GB per profile; logins live elsewhere and are kept.
+export const chromeCacheLimit = '--disk-cache-size=104857600';
 export class Collector {
   context: BrowserContext | null = null;
   page: Page | null = null;
@@ -124,7 +126,7 @@ export class Collector {
     const config = marketConfig[market];
     const context = await chromium.launchPersistentContext(path.join(this.directory, config.profileDir), {
       channel: 'chrome', headless: !visible, locale: config.locale, timezoneId: config.timezoneId,
-      viewport: { width: 1440, height: 1000 }, chromiumSandbox: true,
+      viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit],
     });
     this.context = context; this.market = market; this.visible = visible; this.offscreen = false;
     this.page = context.pages()[0] || await context.newPage();
