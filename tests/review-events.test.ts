@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewEvents } from '../server/review-events.ts';
+import { dayInShanghai } from '../server/domain.ts';
 import type { ReviewEntry, ReviewSummary } from '../shared/reviews.ts';
 
 const asin = 'B0HB8ZSCD2';
@@ -227,7 +228,8 @@ test('a login prompt ends that product run with one notification instead of paus
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return { status: 'login' as const, title: '', summary: null, entries: [], hasNext: false, listLoaded: false }; } });
   queue.events = events;
   try {
-    const morning = new Date('2026-10-16T00:30:00Z');
+    // 08:30 Beijing today: runs of an earlier day are closed as crossed-day partials
+    const morning = new Date(`${dayInShanghai(new Date())}T00:30:00Z`);
     queue.tick(morning); await queue.processing;
     assert.equal(reviews.activeRun(), null);
     queue.tick(morning); await queue.processing;
