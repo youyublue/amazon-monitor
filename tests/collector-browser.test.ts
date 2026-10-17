@@ -262,3 +262,41 @@ test('a Mexican page showing US dollars triggers one switch back to pesos', asyn
   assert.equal(result.currency, 'MXN');
   assert.equal(result.priceCents, 235840);
 });
+
+// A fake persistent context: records close() and window moves made over CDP.
+function fakeContext(log: string[], name: string) {
+  const page = { isClosed: () => false, bringToFront: async () => { log.push(`${name}:front`); } };
+  return {
+    pages: () => [page], newPage: async () => page, on: () => {},
+    close: async () => { log.push(`${name}:close`); },
+    newCDPSession: async () => ({ send: async (method: string, params?: { bounds?: { left?: number } }) => { if (method === 'Browser.getWindowForTarget') return { windowId: 1 }; if (params?.bounds?.left != null) log.push(`${name}:${params.bounds.left > 10000 ? 'offscreen' : 'onscreen'}`); return {}; }, detach: async () => {} }),
+  } as unknown as NonNullable<Collector['context']>;
+}
+
+test('the off-screen German browser is launched once, parked between runs, and focus goes back to the user', async () => {
+  const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
+  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
+  collector.focus = { frontmost: async () => 4242, activate: async pid => { log.push(`activate:${pid}`); } };
+  await collector.open('DE', true, true);
+  assert.deepEqual(log, ['launch:DE:headed', 'DE1:offscreen', 'activate:4242']);
+  await collector.close();                       // end of a run: parked, not closed
+  await collector.open('US', false);              // US stays headless next to the parked window
+  await collector.close();
+  await collector.open('DE', true, true);         // next run reuses the parked window: no launch, no flash
+  assert.equal(launches, 2);
+  assert.ok(!log.includes('DE1:close'));
+  await collector.open('DE', true, false);        // verification brings the same window on screen
+  assert.equal(log.at(-2), 'DE1:onscreen'); assert.equal(launches, 2);
+  await collector.shutdown();
+  assert.ok(log.includes('DE1:close'));
+});
+
+test('a headless visit to a parked marketplace closes the parked window first (one profile, one browser)', async () => {
+  const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
+  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
+  collector.focus = { frontmost: async () => null, activate: async () => {} };
+  await collector.open('DE', true, true); await collector.close();
+  await collector.open('DE', false);
+  assert.deepEqual(log.slice(-2), ['DE1:close', 'launch:DE:headless']);
+  await collector.shutdown();
+});

@@ -20,7 +20,7 @@ import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
 import { ReviewEvents } from './review-events.ts';
 import { filterProducts, tableProducts, type BrandGroup } from '../shared/catalog.ts';
-import { isMarket } from '../shared/markets.ts';
+import { isMarket, marketConfig } from '../shared/markets.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
@@ -155,6 +155,13 @@ const onListening = () => {
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
   if (resumeReviews) { try { reviewQueue.resume(); } catch (e) { console.error('恢复评论任务失败', e); } }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') {
+    // Open the off-screen German/Mexican browsers now, while the user is starting the service,
+    // so scheduled runs never flash a window or take focus later.
+    const settings = store.settings();
+    const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible).map(p => p.market))];
+    if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
+  }
   if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
 };
 const server = app.listen(port, access.host, onListening);

@@ -5,7 +5,7 @@ import { VisitGate } from './visit-gate.ts';
 import { zipFor } from './settings.ts';
 import { marketConfig } from '../shared/markets.ts';
 
-export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void> }
+export interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void>; shutdown?(): Promise<void> }
 export class Queue {
   store: Store; collector: CaptureClient; processing: Promise<void> | null = null;
   saveImage?: (asin: string, screenshot: Uint8Array) => Promise<string>;
@@ -133,5 +133,5 @@ export class Queue {
     }
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('定时检查失败', e); } }, 30000); this.timer.unref(); }
-  async stop() { if (this.timer) clearInterval(this.timer); const run = this.store.activeRun(); if (run?.status === 'running') this.store.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序已停止，启动后自动继续' }); await this.collector.close(); await this.processing; }
+  async stop() { if (this.timer) clearInterval(this.timer); const run = this.store.activeRun(); if (run?.status === 'running') this.store.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序已停止，启动后自动继续' }); await (this.collector.shutdown?.() ?? this.collector.close()); await this.processing; }
 }

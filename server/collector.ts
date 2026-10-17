@@ -9,6 +9,7 @@ import { failedObservation, pageShowsMarketCurrency, parseObservation } from './
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
 import { evidenceName, storeJpeg } from './screenshot-store.ts';
+import { activatePid, frontmostPid } from './focus.ts';
 
 // Runs in the page. Only visible product/offer regions are read; hidden variants,
 // recommendations and credit-card offers are excluded. Reference prices are kept separately.
@@ -112,6 +113,9 @@ export class Collector {
   visible: boolean | null = null;
   // A visible window parked outside the screen: Amazon.de gets the normal browser, the user sees nothing.
   offscreen = false;
+  // The off-screen window is kept between runs: each launch flashes it on screen and takes focus.
+  parked = new Map<Market, { context: BrowserContext; page: Page }>();
+  focus = { frontmost: frontmostPid, activate: activatePid };
   verificationAsin: string | null = null;
   directory: string;
   lastVisit = 0;
@@ -124,17 +128,42 @@ export class Collector {
       return;
     }
     if (this.context) await this.close();
+    const parked = this.parked.get(market);
+    if (parked) {
+      this.parked.delete(market);
+      if (visible && !parked.page.isClosed()) {
+        // Same profile, already running: reuse it (on screen only when a person needs to see it).
+        this.context = parked.context; this.page = parked.page; this.market = market; this.visible = true; this.offscreen = true;
+        if (!offscreen) { await this.placeWindow(false); await this.page.bringToFront(); }
+        return;
+      }
+      await parked.context.close().catch(() => {});
+    }
+    const front = visible && offscreen ? await this.focus.frontmost() : null;
+    const context = await this.launch(market, visible);
+    this.context = context; this.market = market; this.visible = visible; this.offscreen = false;
+    this.page = context.pages()[0] || await context.newPage();
+    if (visible && offscreen) { await this.placeWindow(true); if (front) await this.focus.activate(front); }
+    context.on('close', () => {
+      if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; }
+      for (const [m, p] of this.parked) if (p.context === context) this.parked.delete(m);
+    });
+  }
+  async launch(market: Market, visible: boolean): Promise<BrowserContext> {
     const config = marketConfig[market];
-    const context = await chromium.launchPersistentContext(path.join(this.directory, config.profileDir), {
+    return chromium.launchPersistentContext(path.join(this.directory, config.profileDir), {
       channel: 'chrome', headless: !visible, locale: config.locale, timezoneId: config.timezoneId,
       viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit],
     });
-    this.context = context; this.market = market; this.visible = visible; this.offscreen = false;
-    this.page = context.pages()[0] || await context.newPage();
-    if (visible && offscreen) await this.placeWindow(true);
-    context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; } });
   }
-  async close() { const context = this.context; this.context = null; this.page = null; this.market = null; this.visible = null; this.offscreen = false; this.verificationAsin = null; await context?.close().catch(() => {}); }
+  // Ends a visit. An off-screen window is parked for the next run instead of being closed.
+  async close() {
+    const context = this.context; const page = this.page; const market = this.market; const park = this.visible === true && this.offscreen && page && !page.isClosed() && market;
+    this.context = null; this.page = null; this.market = null; this.visible = null; this.offscreen = false; this.verificationAsin = null;
+    if (park && context) { this.parked.set(market, { context, page: page! }); return; }
+    await context?.close().catch(() => {});
+  }
+  async shutdown() { await this.close(); const parked = [...this.parked.values()]; this.parked.clear(); await Promise.all(parked.map(p => p.context.close().catch(() => {}))); }
   // macOS pulls --window-position back onto the screen, so the window is moved after launch instead.
   async placeWindow(offscreen: boolean) {
     if (!this.context || !this.page) return;
