@@ -1,13 +1,14 @@
 import { chromium } from 'playwright';
 import type { BrowserContext, Page } from 'playwright';
 import path from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { marketConfig, marketFromHost, pageRules, productUrl, type PageRules } from '../shared/markets.ts';
 import { failedObservation, pageShowsMarketCurrency, parseObservation } from './domain.ts';
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
+import { evidenceName, storeJpeg } from './screenshot-store.ts';
 
 // Runs in the page. Only visible product/offer regions are read; hidden variants,
 // recommendations and credit-card offers are excluded. Reference prices are kept separately.
@@ -175,13 +176,20 @@ export class Collector {
     return { url: page.url() };
   }
   async finish(observation: Observation): Promise<Observation> {
-    const image = `${observation.day}/${observation.asin}-${Date.now()}-${randomUUID().slice(0, 8)}.png`;
-    const filename = path.join(this.directory, 'screenshots', image);
+    // OCR reads the lossless PNG; only the compressed JPEG is kept as evidence.
+    const shots = path.join(this.directory, 'screenshots');
+    const filename = path.join(shots, observation.day, `.capture-${randomUUID()}.png`);
     try {
       await mkdir(path.dirname(filename), { recursive: true });
       await this.page!.screenshot({ path: filename, animations: 'disabled' });
+      const image = evidenceName(observation.day, observation.asin, await readFile(filename));
+      await storeJpeg(filename, path.join(shots, image));
       observation.evidence = { image, ocr: [], warning: null, sources: {} };
-    } catch { observation.evidence = { image: '', ocr: [], warning: '本次截图保存失败；网页字段记录仍保留', sources: {} }; return observation; }
+    } catch { await rm(filename, { force: true }); observation.evidence = { image: '', ocr: [], warning: '本次截图保存失败；网页字段记录仍保留', sources: {} }; return observation; }
+    try { return await this.recognizeEvidence(observation, filename); } finally { await rm(filename, { force: true }); }
+  }
+  async recognizeEvidence(observation: Observation, filename: string): Promise<Observation> {
+    const image = observation.evidence!.image;
     if (observation.raw && ['complete', 'partial'].includes(observation.status)) {
       try {
         const lines = await recognize(filename, this.directory);
@@ -190,7 +198,7 @@ export class Collector {
         result.raw = raw;
         result.evidence = { image, ocr: lines, sources, warning: result.missing.length ? '截图识别未能可靠补齐所有字段，缺失值保持未知' : null };
         return result;
-      } catch (error) { observation.evidence.warning = `截图已保存，本地 OCR 暂不可用：${error instanceof Error ? error.message.split('\n')[0] : '识别失败'}`; }
+      } catch (error) { observation.evidence!.warning = `截图已保存，本地 OCR 暂不可用：${error instanceof Error ? error.message.split('\n')[0] : '识别失败'}`; }
     }
     return observation;
   }

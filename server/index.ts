@@ -10,6 +10,7 @@ import { Queue } from './queue.ts';
 import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
 import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
+import { evidenceImagePattern } from './screenshot-store.ts';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
 import { VisitGate } from './visit-gate.ts';
 import { ReviewStore } from './review-store.ts';
@@ -71,7 +72,7 @@ app.get('/api/evidence/:id/image', (req, res) => {
   const id = Number(req.params.id); if (!Number.isSafeInteger(id)) throw new Error('记录编号不正确');
   const row = store.db.prepare('SELECT * FROM observations WHERE id=?').get(id);
   const image = row ? store.decodeObservation(row).evidence?.image : null;
-  if (!image || !/^\d{4}-\d{2}-\d{2}\/[A-Z0-9]{10}-\d+-[a-f0-9]{8}\.png$/.test(image)) { res.status(404).json({ error: '这次记录没有保存截图' }); return; }
+  if (!image || !evidenceImagePattern.test(image)) { res.status(404).json({ error: '这次记录没有保存截图' }); return; }
   res.sendFile(path.join(dataDir, 'screenshots', image));
 });
 app.post('/api/products', (req, res) => {
