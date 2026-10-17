@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { Collector } from '../server/collector.ts';
 import type { Settings } from '../shared/types.ts';
 
-test('German price visits use one visible browser while silent US visits stay hidden', async () => {
+test('silent German price visits use one visible browser kept off-screen; US stays headless', async () => {
   const collector = new Collector('/tmp/collector-browser-test');
-  const openings: Array<{ market: string; visible: boolean }> = [];
-  collector.open = async (market, visible) => {
+  const openings: Array<{ market: string; visible: boolean; offscreen: boolean }> = [];
+  collector.open = async (market, visible, offscreen = false) => {
     if (!market || visible === undefined) throw new Error('browser mode missing');
-    openings.push({ market, visible });
+    openings.push({ market, visible, offscreen });
     collector.context = {} as Collector['context'];
     collector.page = { isClosed: () => false } as NonNullable<Collector['page']>;
     collector.market = market;
-    collector.visible = visible;
+    collector.visible = visible; collector.offscreen = offscreen;
   };
   collector.navigate = async () => { throw new Error('stop before network'); };
   const settings: Settings = { zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, reviewTimes: ['08:00', '20:00'], time: '09:00', priceIntervalHours: 2,
@@ -21,9 +21,11 @@ test('German price visits use one visible browser while silent US visits stay hi
   await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
   await assert.rejects(() => collector.capture('B0F2TF7RJP', settings, 'DE'), /stop before network/);
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', settings, 'DE'), /stop before network/);
-  assert.deepEqual(openings, [{ market: 'US', visible: false }, { market: 'DE', visible: true }]);
+  assert.deepEqual(openings, [{ market: 'US', visible: false, offscreen: false }, { market: 'DE', visible: true, offscreen: true }]);
+  // with silent mode off the German window is shown on screen
+  await assert.rejects(() => collector.capture('B0H4PYWXWZ', { ...settings, silent: false }, 'DE'), /stop before network/);
+  assert.deepEqual(openings.at(-1), { market: 'DE', visible: true, offscreen: false });
 });
-
 test('verification browser navigates a blank visible tab to the paused product', async () => {
   const collector = new Collector('/tmp/collector-browser-test');
   const asin = 'B0F2TF7RJP';

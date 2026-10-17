@@ -107,14 +107,17 @@ export class Collector {
   page: Page | null = null;
   market: Market | null = null;
   visible: boolean | null = null;
+  // A visible window parked outside the screen: Amazon.de gets the normal browser, the user sees nothing.
+  offscreen = false;
   verificationAsin: string | null = null;
   directory: string;
   lastVisit = 0;
   constructor(directory: string) { this.directory = directory; }
-  async open(market: Market = 'US', visible = true) {
+  async open(market: Market = 'US', visible = true, offscreen = false) {
     if (this.context && this.market === market && this.visible === visible) {
       if (!this.page || this.page.isClosed()) this.page = this.context.pages().find(page => !page.isClosed()) || await this.context.newPage();
-      if (visible) await this.page.bringToFront();
+      if (visible && this.offscreen !== offscreen) await this.placeWindow(offscreen);
+      if (visible && !offscreen) await this.page.bringToFront();
       return;
     }
     if (this.context) await this.close();
@@ -123,11 +126,24 @@ export class Collector {
       channel: 'chrome', headless: !visible, locale: config.locale, timezoneId: config.timezoneId,
       viewport: { width: 1440, height: 1000 }, chromiumSandbox: true,
     });
-    this.context = context; this.market = market; this.visible = visible;
+    this.context = context; this.market = market; this.visible = visible; this.offscreen = false;
     this.page = context.pages()[0] || await context.newPage();
+    if (visible && offscreen) await this.placeWindow(true);
     context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; } });
   }
-  async close() { const context = this.context; this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; await context?.close().catch(() => {}); }
+  async close() { const context = this.context; this.context = null; this.page = null; this.market = null; this.visible = null; this.offscreen = false; this.verificationAsin = null; await context?.close().catch(() => {}); }
+  // macOS pulls --window-position back onto the screen, so the window is moved after launch instead.
+  async placeWindow(offscreen: boolean) {
+    if (!this.context || !this.page) return;
+    try {
+      const cdp = await this.context.newCDPSession(this.page);
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: offscreen ? { left: 20000, top: 20000 } : { left: 80, top: 60 } });
+      await cdp.detach().catch(() => {});
+      this.offscreen = offscreen;
+    } catch { /* Placement is cosmetic; collection continues in whatever window position Chrome keeps. */ }
+  }
   async openForVerification(asin: string, market: Market): Promise<{ url: string }> {
     this.verificationAsin = null;
     const host = marketConfig[market].host;
@@ -271,8 +287,10 @@ export class Collector {
   }
   async capture(asin: string, settings: Settings, market: Market = 'US'): Promise<Observation> {
     // Amazon.de repeatedly serves its access-verification page to headless Chrome.
-    // Keep German price visits in the same visible profile across scheduled runs.
+    // Keep German price visits in the same visible profile across scheduled runs; in silent mode
+    // that window is parked off-screen so it does not interrupt work on the Mac.
     const visible = marketConfig[market].requiresVisible || !settings.silent;
+    const offscreen = visible && settings.silent;
     // A verification page is deliberately visible even when scheduled capture is silent.
     // Read that same page first: relaunching headless or navigating again can trigger a new challenge.
     if (this.verificationAsin === asin && this.context && this.market === market && this.visible === true && (!this.page || this.page.isClosed())) {
@@ -282,7 +300,7 @@ export class Collector {
     // Keep the same visible context for later products in this marketplace
     // after the user has opened the dedicated verification browser.
     const manualVisibleContext = this.verificationAsin !== null && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
-    if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible)) await this.open(market, visible);
+    if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible || this.offscreen !== offscreen)) await this.open(market, visible, offscreen);
     const page = this.page!;
     const zip = zipFor(settings, market);
     const url = productUrl(market, asin);
