@@ -249,3 +249,10 @@ test('the collector can tell when a page shows another currency than the marketp
   assert.equal(pageShowsMarketCurrency('￥21,831', 'JP'), true);
   assert.equal(pageShowsMarketCurrency('$129.99', 'US'), true);
 });
+
+test('a search link filtered to ASINs (p_78) adds every listed ASIN on that marketplace', () => {
+  assert.deepEqual(parseProductInput('https://www.amazon.com/s?rh=p_78%3A%257CB0B5STCX1L%257CB08Z7Q5LCP%257CB09NPJZ7F6%257CB0F2F6K9RG%257CB0G343WHL6'),
+    ['B0B5STCX1L', 'B08Z7Q5LCP', 'B09NPJZ7F6', 'B0F2F6K9RG', 'B0G343WHL6'].map(asin => ({ asin, market: 'US' })));
+  assert.deepEqual(parseProductInput('https://www.amazon.de/s?rh=p_78:|B0HGG56797', 'US'), [{ asin: 'B0HGG56797', market: 'DE' }]);
+  assert.throws(() => parseProductInput('https://www.amazon.com/s?k=music+stand+light'));
+});

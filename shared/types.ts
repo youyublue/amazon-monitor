@@ -25,6 +25,8 @@ export interface Observation {
 export interface Product {
   asin: string; market: Market; title: string; image: string | null; active: boolean; removed: boolean; createdAt: string; note: string;
   brand: string; brandSource: 'auto' | 'manual' | '';
+  // '' is the main catalogue (split into own / competitor); any other name is a separate table.
+  productGroup?: string;
 }
 export interface Settings { zip: string; deZip: string; zips: Record<Market, string>; reviewTimes: string[]; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai' }
 export interface Run {

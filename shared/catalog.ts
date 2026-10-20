@@ -84,8 +84,13 @@ export function sortByRoboticRank(products: Product[], rankOf: (asin: string) =>
     .sort((a, b) => order(a.market) - order(b.market) || rankOf(a.asin)! - rankOf(b.asin)!);
   return [...ranked, ...products.filter(p => rankOf(p.asin) == null)];
 }
-export type TableSide = 'own' | 'competitor';
+// 'group:<name>' is a separately named set of products (for example another category).
+export type TableSide = 'own' | 'competitor' | `group:${string}`;
 // Products without a recognised brand stay visible in the competitor table.
 export function tableProducts(products: Product[], market: Market, side: TableSide): Product[] {
-  return products.filter(p => p.market === market && (side === 'own') === isOwnBrand(p.brand || ''));
+  if (side.startsWith('group:')) return products.filter(p => p.market === market && (p.productGroup || '') === side.slice(6));
+  return products.filter(p => p.market === market && !p.productGroup && (side === 'own') === isOwnBrand(p.brand || ''));
+}
+export function productGroups(products: Product[], market: Market): string[] {
+  return [...new Set(products.filter(p => p.market === market && p.productGroup).map(p => p.productGroup!))].sort((a, b) => a.localeCompare(b));
 }

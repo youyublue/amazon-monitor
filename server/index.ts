@@ -19,7 +19,7 @@ import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
 import { ReviewEvents } from './review-events.ts';
-import { filterProducts, tableProducts, type BrandGroup } from '../shared/catalog.ts';
+import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +62,7 @@ app.get('/api/dashboard', (req, res) => {
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 2, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount() });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount() });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -79,15 +79,17 @@ app.post('/api/products', (req, res) => {
   if (req.body?.brand !== undefined && typeof req.body.brand !== 'string') throw new Error('品牌格式错误');
   const entries = parseProductInput(req.body?.input, req.body?.market ?? 'US');
   const asins = entries.map(e => e.asin);
-  store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market])), req.body?.brand ?? ''); imageWorker.enqueue(asins);
+  if (req.body?.group !== undefined && typeof req.body.group !== 'string') throw new Error('分组名称格式错误');
+  store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market])), req.body?.brand ?? '', req.body?.group ?? ''); imageWorker.enqueue(asins);
   res.json({ added: asins.length, markets: entries, capture: queue.collectNew(asins) });
 });
 app.patch('/api/products/:asin', (req, res) => {
-  const patch: { active?: boolean; removed?: boolean; brand?: string } = {};
+  const patch: { active?: boolean; removed?: boolean; brand?: string; productGroup?: string } = {};
   if (typeof req.body.active === 'boolean') patch.active = req.body.active;
   if (req.body.removed === true) patch.removed = true;
   if (req.body.brand !== undefined) { if (typeof req.body.brand !== 'string') throw new Error('品牌格式错误'); patch.brand = req.body.brand; }
-  if (!Object.keys(patch).length) throw new Error('请指定暂停、启用、移除或品牌');
+  if (req.body.productGroup !== undefined) { if (typeof req.body.productGroup !== 'string') throw new Error('分组名称格式错误'); patch.productGroup = req.body.productGroup; }
+  if (!Object.keys(patch).length) throw new Error('请指定暂停、启用、移除、品牌或分组');
   store.updateProduct(String(req.params.asin), patch); res.json({ ok: true });
 });
 app.put('/api/settings', (req, res) => { if (store.activeRun() || reviews.activeRun()) throw new Error('请先结束当前采集任务，再修改采集设置'); res.json(store.setSettings(req.body)); });
@@ -132,7 +134,7 @@ app.get('/api/export', async (req, res) => {
   const group = typeof req.query.group === 'string' ? req.query.group : 'all';
   if (!['all', 'own', 'competitor'].includes(group)) throw new Error('筛选分组错误');
   const market = req.query.market === undefined ? null : isMarket(req.query.market) ? req.query.market : (() => { throw new Error('站点错误'); })();
-  const side = req.query.side === undefined ? null : req.query.side === 'own' || req.query.side === 'competitor' ? req.query.side : (() => { throw new Error('我方或竞品参数错误'); })();
+  const side = req.query.side === undefined ? null : typeof req.query.side === 'string' && (req.query.side === 'own' || req.query.side === 'competitor' || /^group:.{1,40}$/.test(req.query.side)) ? req.query.side as TableSide : (() => { throw new Error('我方、竞品或分组参数错误'); })();
   let products = store.products(req.query.archived === 'true');
   if (market && side) products = tableProducts(products, market, side);
   products = filterProducts(products, { group: market && side ? 'all' : group as BrandGroup, brand: typeof req.query.brand === 'string' ? req.query.brand : '' });

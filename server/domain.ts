@@ -23,6 +23,17 @@ export function priceScheduleSlot(now: string | Date, time: string, intervalHour
   return `${dayInShanghai(now)}T${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
 }
 // Links carry their own marketplace; bare ASINs use the marketplace chosen in the add dialog.
+function searchLinkAsins(token: string): { market: Market; asins: string[] } | null {
+  try {
+    const url = new URL(token); const market = marketFromHost(url.hostname);
+    if (url.protocol !== 'https:' || !market || !/^\/s\/?$/.test(url.pathname)) return null;
+    let rh = url.searchParams.get('rh') || '';
+    for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(rh); i++) rh = decodeURIComponent(rh);
+    const filter = rh.split(',').find(part => part.startsWith('p_78:'));
+    const asins = filter ? [...new Set(filter.slice(5).split('|').filter(Boolean).map(a => a.toUpperCase()))] : [];
+    return asins.length && asins.every(a => /^[A-Z0-9]{10}$/.test(a)) ? { market, asins } : null;
+  } catch { return null; }
+}
 export function parseProductInput(input: string, defaultMarket: Market = 'US'): { asin: string; market: Market }[] {
   if (typeof input !== 'string' || input.length > 20000) throw new Error('请填写 ASIN 或 amazon.com / amazon.de / amazon.co.jp / amazon.com.mx 商品链接');
   if (!isMarket(defaultMarket)) throw new Error('请选择站点');
@@ -30,6 +41,12 @@ export function parseProductInput(input: string, defaultMarket: Market = 'US'): 
   if (!tokens.length) throw new Error('请至少填写一个 ASIN');
   const result = new Map<string, Market>();
   for (const token of tokens) {
+    // Search links filtered to ASINs: /s?rh=p_78:|ASIN|ASIN (often URL-encoded twice).
+    const listed = searchLinkAsins(token);
+    if (listed) {
+      for (const asin of listed.asins) { const existing = result.get(asin); if (existing && existing !== listed.market) throw new Error(`${asin} 同时填写了 ${marketConfig[existing].label}和${marketConfig[listed.market].label}，请分开添加`); result.set(asin, listed.market); }
+      continue;
+    }
     let item: { asin: string; market: Market } | null = null;
     if (/^[A-Z0-9]{10}$/i.test(token)) item = { asin: token.toUpperCase(), market: defaultMarket };
     else {

@@ -12,6 +12,12 @@ import { marketConfig } from '../shared/markets.ts';
 
 export const defaults: Settings = { reviewTimes: ['08:00', '20:00'], zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '00:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
+export function normalizeGroup(name: unknown) {
+  if (typeof name !== 'string') throw new Error('分组名称格式错误');
+  const group = name.trim().replace(/\s+/g, ' ');
+  if (group.length > 40) throw new Error('分组名称最多 40 个字符');
+  return group;
+}
 export class Store {
   db: DatabaseSync;
   constructor(file: string) {
@@ -29,6 +35,7 @@ export class Store {
     const productColumns = new Set(this.db.prepare('PRAGMA table_info(products)').all().map(row => String(row.name)));
     if (!productColumns.has('brand')) this.db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
     if (!productColumns.has('brandSource')) this.db.exec("ALTER TABLE products ADD COLUMN brandSource TEXT NOT NULL DEFAULT ''");
+    if (!productColumns.has('productGroup')) this.db.exec("ALTER TABLE products ADD COLUMN productGroup TEXT NOT NULL DEFAULT ''");
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT id,day,payload FROM runs WHERE kind='scheduled' AND slot IS NULL").all()) {
@@ -113,7 +120,8 @@ export class Store {
   }
   // Without a marketplace an existing product keeps its own; new products default to US.
   // The 50-product limit applies to each marketplace; restoring a removed product counts again.
-  addProducts(asins: string[], markets: Partial<Record<string, Market>> = {}, brand = '') {
+  addProducts(asins: string[], markets: Partial<Record<string, Market>> = {}, brand = '', productGroup = '') {
+    const group = normalizeGroup(productGroup);
     const existing = new Map(this.products(true).map(p => [p.asin, p]));
     const unique = [...new Set(asins)];
     if (unique.some(a => !/^[A-Z0-9]{10}$/.test(a))) throw new Error('ASIN 格式错误');
@@ -135,11 +143,13 @@ export class Store {
       if (markets[asin] && existing.get(asin)?.market !== markets[asin]) move.run(markets[asin]!, asin);
     }
     if (brand.trim()) for (const asin of unique) this.updateProduct(asin, { brand });
+    if (group) for (const asin of unique) this.updateProduct(asin, { productGroup: group });
   }
-  updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null; brand?: string }) {
+  updateProduct(asin: string, patch: { active?: boolean; removed?: boolean; title?: string; image?: string | null; brand?: string; productGroup?: string }) {
     if (!this.db.prepare('SELECT 1 FROM products WHERE asin=?').get(asin)) throw new Error('商品不存在');
     // A manual brand is kept until it is cleared; clearing lets the next capture fill it again.
     if (patch.brand !== undefined) { const brand = normalizeBrand(patch.brand); this.db.prepare('UPDATE products SET brand=?, brandSource=? WHERE asin=?').run(brand, brand ? 'manual' : '', asin); }
+    if (patch.productGroup !== undefined) this.db.prepare('UPDATE products SET productGroup=? WHERE asin=?').run(normalizeGroup(patch.productGroup), asin);
     for (const key of ['active', 'removed', 'title', 'image'] as const) {
       if (patch[key] !== undefined) this.db.prepare(`UPDATE products SET ${key}=? WHERE asin=?`).run(typeof patch[key] === 'boolean' ? Number(patch[key]) : patch[key] as string | null, asin);
     }

@@ -105,3 +105,14 @@ test('a title that starts with one of our brands identifies it before the first 
   assert.equal(ownBrandFromTitle('ILIFEX Robot'), null);
   assert.equal(ownBrandFromTitle(''), null);
 });
+
+test('products in a named group get their own table; own/competitor tables keep the main catalogue', async () => {
+  const { productGroups } = await import('../shared/catalog.ts');
+  const product = (asin: string, brand: string, productGroup = '', market: Product['market'] = 'US') => ({ asin, market, brand, productGroup, title: '', image: null, active: true, removed: false, createdAt: '', note: '', brandSource: '' }) as Product;
+  const items = [product('B0F4DKGRDN', 'ILIFE'), product('B0DSJF7ZDJ', 'Lefant'), product('B0B5STCX1L', 'Lekato', 'Music Stand Lights'), product('B08Z7Q5LCP', 'ILIFE', 'Music Stand Lights'), product('B0H4PYWXWZ', 'Tikom', 'Desk Lamps', 'DE')];
+  assert.deepEqual(tableProducts(items, 'US', 'own').map(p => p.asin), ['B0F4DKGRDN']);
+  assert.deepEqual(tableProducts(items, 'US', 'competitor').map(p => p.asin), ['B0DSJF7ZDJ']);
+  assert.deepEqual(tableProducts(items, 'US', 'group:Music Stand Lights').map(p => p.asin), ['B0B5STCX1L', 'B08Z7Q5LCP']);
+  assert.deepEqual(productGroups(items, 'US'), ['Music Stand Lights']);
+  assert.deepEqual(productGroups(items, 'DE'), ['Desk Lamps']);
+});

@@ -266,3 +266,17 @@ test('products already added with an own-brand title get their brand once on upg
     assert.deepEqual(store.products().map(p => [p.asin, p.brand]), [['B0HCY92VP5', 'ILIFE'], ['B0GWDG6XPC', '']]);
   } finally { store.close(); rmSync(dir, { recursive: true }); }
 });
+
+test('products can be added to a named group and moved between groups', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0B5STCX1L', 'B08Z7Q5LCP'], {}, '', '  Music Stand Lights ');
+    store.addProducts(['B0F4DKGRDN']);
+    const group = (asin: string) => store.products().find(p => p.asin === asin)?.productGroup;
+    assert.deepEqual(['B0B5STCX1L', 'B08Z7Q5LCP', 'B0F4DKGRDN'].map(group), ['Music Stand Lights', 'Music Stand Lights', '']);
+    // re-adding without a group keeps the group it has
+    store.addProducts(['B0B5STCX1L']); assert.equal(group('B0B5STCX1L'), 'Music Stand Lights');
+    store.updateProduct('B08Z7Q5LCP', { productGroup: '' }); assert.equal(group('B08Z7Q5LCP'), '');
+    assert.throws(() => store.addProducts(['B09NPJZ7F6'], {}, '', 'x'.repeat(41)));
+  } finally { store.close(); }
+});
