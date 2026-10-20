@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import type { BrowserContext, Page } from 'playwright';
 import path from 'node:path';
+import { cpSync, existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -107,6 +108,8 @@ export function readProductPage(rules: PageRules): RawPage {
 
 // Chrome's page cache otherwise grows to about 1 GB per profile; logins live elsewhere and are kept.
 export const chromeCacheLimit = '--disk-cache-size=104857600';
+// Profile of the real Chrome shared by the marketplaces that need one (Germany, Mexico).
+export const sharedProfileDir = 'browser-profile-real';
 export class Collector {
   context: BrowserContext | null = null;
   page: Page | null = null;
@@ -115,8 +118,9 @@ export class Collector {
   // A real (non-headless) Chrome kept hidden like ⌘H: Amazon.de gets a normal browser, the user sees
   // no window. Hidden windows are not drawn, so screenshots are rendered from a page snapshot instead.
   background = false;
-  // The hidden browser is kept between runs: each launch shows a window for a moment and takes focus.
-  parked = new Map<Market, { context: BrowserContext; page: Page }>();
+  // The real Chrome needed by Germany and Mexico: one hidden browser for both, one tab per marketplace,
+  // kept between runs (each launch shows a window for a moment and takes focus).
+  shared: { context: BrowserContext; pages: Map<Market, Page>; background: boolean } | null = null;
   focus = { frontmost: frontmostPid, activate: activatePid, hide: hidePid, unhide: unhidePid, pidOf: chromePid };
   renderer: import('playwright').Browser | null = null;
   verificationAsin: string | null = null;
@@ -131,52 +135,81 @@ export class Collector {
       return;
     }
     if (this.context) await this.close();
-    const parked = this.parked.get(market);
-    if (parked) {
-      this.parked.delete(market);
-      if (visible && !parked.page.isClosed()) {
-        // Same profile, already running: reuse it (on screen only when a person needs to see it).
-        this.context = parked.context; this.page = parked.page; this.market = market; this.visible = true; this.background = true;
-        if (!background) { await this.setBackground(false); await this.page.bringToFront(); }
-        return;
-      }
-      await parked.context.close().catch(() => {});
+    const useShared = visible && marketConfig[market].requiresVisible;
+    if (useShared && this.shared) {
+      this.context = this.shared.context; this.market = market; this.visible = true; this.background = this.shared.background;
+      this.page = await this.marketTab(market);
+      if (this.background !== background) await this.setBackground(background);
+      if (!background) await this.page.bringToFront();
+      return;
     }
     const front = visible && background ? await this.focus.frontmost() : null;
     const context = await this.launch(market, visible);
     this.context = context; this.market = market; this.visible = visible; this.background = false;
-    this.page = context.pages()[0] || await context.newPage();
+    if (useShared) {
+      this.shared = { context, pages: new Map(), background: false };
+      this.page = await this.marketTab(market);
+    } else this.page = context.pages()[0] || await context.newPage();
     if (visible && background) { await this.setBackground(true); if (front) await this.focus.activate(front); }
     context.on('close', () => {
       if (this.context === context) { this.context = null; this.page = null; this.market = null; this.visible = null; this.verificationAsin = null; }
-      for (const [m, p] of this.parked) if (p.context === context) this.parked.delete(m);
+      if (this.shared?.context === context) this.shared = null;
     });
   }
+  // The shared browser's tab for a marketplace, with that marketplace's language and timezone.
+  async marketTab(market: Market): Promise<Page> {
+    const shared = this.shared!; const existing = shared.pages.get(market);
+    if (existing && !existing.isClosed()) return existing;
+    const used = new Set(shared.pages.values());
+    let page = shared.context.pages().find(p => !p.isClosed() && !used.has(p));
+    if (!page) {
+      // A new tab brings Chrome to the front and unhides it: hide it again and give focus back.
+      const front = shared.background ? await this.focus.frontmost() : null;
+      page = await shared.context.newPage();
+      if (shared.background) { const pid = await this.focus.pidOf(path.join(this.directory, sharedProfileDir)); if (pid) await this.focus.hide(pid); if (front) await this.focus.activate(front); }
+    }
+    const { locale, timezoneId } = marketConfig[market];
+    await page.setExtraHTTPHeaders({ 'Accept-Language': `${locale},${locale.split('-')[0]};q=0.9` });
+    // Kept attached: the overrides last as long as this session does.
+    const cdp = await shared.context.newCDPSession(page);
+    await cdp.send('Emulation.setLocaleOverride', { locale }).catch(() => {});
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId }).catch(() => {});
+    shared.pages.set(market, page); return page;
+  }
+  profileDir(market: Market, visible: boolean) { return visible && marketConfig[market].requiresVisible ? sharedProfileDir : marketConfig[market].profileDir; }
   async launch(market: Market, visible: boolean): Promise<BrowserContext> {
-    const config = marketConfig[market];
-    return chromium.launchPersistentContext(path.join(this.directory, config.profileDir), {
+    const config = marketConfig[market]; const dir = path.join(this.directory, this.profileDir(market, visible));
+    if (dir.endsWith(sharedProfileDir)) {
+      // First use: start from the German profile so its cookies and delivery address carry over.
+      const seed = path.join(this.directory, marketConfig.DE.profileDir);
+      if (!existsSync(dir) && existsSync(seed)) cpSync(seed, dir, { recursive: true, filter: source => !/(?:^|\/)(?:Singleton\w*|Cache|Code Cache)$/.test(source) });
+      return chromium.launchPersistentContext(dir, { channel: 'chrome', headless: false, viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
+    }
+    return chromium.launchPersistentContext(dir, {
       channel: 'chrome', headless: !visible, locale: config.locale, timezoneId: config.timezoneId,
       viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit],
     });
   }
-  // Ends a visit. A hidden background browser is parked for the next run instead of being closed.
+  // Ends a visit. The shared hidden browser stays (its tab parked on a blank page) for the next run.
   async close() {
-    const context = this.context; const page = this.page; const market = this.market; const park = this.visible === true && this.background && page && !page.isClosed() && market;
+    const context = this.context; const page = this.page; const background = this.background;
+    const shared = Boolean(context && this.shared?.context === context);
     this.context = null; this.page = null; this.market = null; this.visible = null; this.background = false; this.verificationAsin = null;
     const renderer = this.renderer; this.renderer = null; await renderer?.close().catch(() => {});
-    if (park && context) {
+    if (shared && background) {
       // Leave the heavy product page so the idle hidden browser holds little memory until the next run.
-      await page!.goto('about:blank', { timeout: 10000 }).catch(() => {});
-      this.parked.set(market, { context, page: page! }); return;
+      if (page && !page.isClosed()) await page.goto('about:blank', { timeout: 10000 }).catch(() => {});
+      return;
     }
+    if (shared) this.shared = null;
     await context?.close().catch(() => {});
   }
-  async shutdown() { await this.close(); const parked = [...this.parked.values()]; this.parked.clear(); await Promise.all(parked.map(p => p.context.close().catch(() => {}))); }
+  async shutdown() { await this.close(); const shared = this.shared; this.shared = null; await shared?.context.close().catch(() => {}); }
   // Background: hide the browser app (and park its window at the screen edge in case it is ever unhidden).
   // Foreground (verification): unhide it and put the window back on screen.
   async setBackground(background: boolean) {
     if (!this.context || !this.page || !this.market) return;
-    const pid = await this.focus.pidOf(path.join(this.directory, marketConfig[this.market].profileDir));
+    const pid = await this.focus.pidOf(path.join(this.directory, this.profileDir(this.market, true)));
     if (!background && pid) await this.focus.unhide(pid);
     try {
       const cdp = await this.context.newCDPSession(this.page);
@@ -186,7 +219,7 @@ export class Collector {
       await cdp.detach().catch(() => {});
     } catch { /* Placement is cosmetic; collection continues in whatever window position Chrome keeps. */ }
     if (background && pid) await this.focus.hide(pid);
-    this.background = background;
+    this.background = background; if (this.shared?.context === this.context) this.shared.background = background;
   }
   // A hidden window is not drawn, so the page is saved as a self-contained snapshot (MHTML) and a
   // headless Chrome renders that local file; it never contacts Amazon (scripts off, network blocked).

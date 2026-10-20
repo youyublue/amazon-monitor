@@ -264,40 +264,60 @@ test('a Mexican page showing US dollars triggers one switch back to pesos', asyn
 });
 
 // A fake persistent context: records close() and window moves made over CDP.
+// A fake persistent context with real tabs: records tab creation, per-tab language/timezone, window moves and close().
 function fakeContext(log: string[], name: string) {
-  const page = { isClosed: () => false, bringToFront: async () => { log.push(`${name}:front`); }, goto: async (url: string) => { log.push(`${name}:goto ${url}`); } };
+  let tabs = 0;
+  const makePage = () => {
+    const tab = `${name}.tab${++tabs}`;
+    return { tab, isClosed: () => false, bringToFront: async () => { log.push(`${tab}:front`); }, goto: async (url: string) => { log.push(`${tab}:goto ${url}`); },
+      setExtraHTTPHeaders: async (h: Record<string, string>) => { log.push(`${tab}:accept-language ${h['Accept-Language']}`); } };
+  };
+  const first = makePage();
   return {
-    pages: () => [page], newPage: async () => page, on: () => {},
+    pages: () => [first], newPage: async () => { const p = makePage(); log.push(`${name}:new ${p.tab}`); return p; }, on: () => {},
     close: async () => { log.push(`${name}:close`); },
-    newCDPSession: async () => ({ send: async (method: string, params?: { bounds?: { left?: number } }) => { if (method === 'Browser.getWindowForTarget') return { windowId: 1 }; if (params?.bounds?.left != null) log.push(`${name}:${params.bounds.left > 10000 ? 'offscreen' : 'onscreen'}`); return {}; }, detach: async () => {} }),
+    newCDPSession: async (page: { tab: string }) => ({ send: async (method: string, params?: { bounds?: { left?: number }; locale?: string; timezoneId?: string }) => {
+      if (method === 'Browser.getWindowForTarget') return { windowId: 1 };
+      if (params?.bounds?.left != null) log.push(`${name}:${params.bounds.left > 10000 ? 'offscreen' : 'onscreen'}`);
+      if (method === 'Emulation.setLocaleOverride') log.push(`${page.tab}:locale ${params?.locale}`);
+      if (method === 'Emulation.setTimezoneOverride') log.push(`${page.tab}:timezone ${params?.timezoneId}`);
+      return {};
+    }, detach: async () => {} }),
   } as unknown as NonNullable<Collector['context']>;
 }
+const quietFocus = (log: string[]) => ({ frontmost: async () => 4242, activate: async (pid: number) => { log.push(`activate:${pid}`); }, hide: async (pid: number) => { log.push(`hide:${pid}`); }, unhide: async (pid: number) => { log.push(`unhide:${pid}`); }, pidOf: async () => 99 });
 
-test('the hidden German browser is launched once, parked between runs, and focus goes back to the user', async () => {
+test('Germany and Mexico share one hidden real browser: one launch, one tab per marketplace with its own language and timezone', async () => {
   const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
-  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
-  collector.focus = { frontmost: async () => 4242, activate: async pid => { log.push(`activate:${pid}`); }, hide: async pid => { log.push(`hide:${pid}`); }, unhide: async pid => { log.push(`unhide:${pid}`); }, pidOf: async () => 99 };
+  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `B${launches}`); };
+  collector.focus = quietFocus(log);
   await collector.open('DE', true, true);
-  assert.deepEqual(log, ['launch:DE:headed', 'DE1:offscreen', 'hide:99', 'activate:4242']);
-  await collector.close();                       // end of a run: parked on a blank page, not closed
-  assert.equal(log.at(-1), 'DE1:goto about:blank');
-  await collector.open('US', false);              // US stays headless next to the parked window
+  assert.deepEqual(log, ['launch:DE:headed', 'B1.tab1:accept-language de-DE,de;q=0.9', 'B1.tab1:locale de-DE', 'B1.tab1:timezone Europe/Berlin', 'B1:offscreen', 'hide:99', 'activate:4242']);
+  await collector.close();                                   // end of the German visits: tab parked on a blank page
+  assert.equal(log.at(-1), 'B1.tab1:goto about:blank');
+  await collector.open('MX', true, true);                    // Mexico: same browser, its own tab
+  assert.equal(launches, 1);
+  // a new tab brings Chrome forward and unhides it: hidden again at once, focus back to the user
+  assert.deepEqual(log.slice(-6), ['B1:new B1.tab2', 'hide:99', 'activate:4242', 'B1.tab2:accept-language es-MX,es;q=0.9', 'B1.tab2:locale es-MX', 'B1.tab2:timezone America/Mexico_City']);
   await collector.close();
-  await collector.open('DE', true, true);         // next run reuses the hidden browser: no launch, no flash
-  assert.equal(launches, 2);
-  assert.ok(!log.includes('DE1:close'));
-  await collector.open('DE', true, false);        // verification unhides the same window on screen
-  assert.deepEqual(log.slice(-3), ['unhide:99', 'DE1:onscreen', 'DE1:front']); assert.equal(launches, 2);
+  await collector.open('US', false);                         // US stays headless in its own browser
+  assert.equal(launches, 2); await collector.close();
+  const before = log.length;
+  await collector.open('DE', true, true);                    // next run: the German tab again, nothing launched, nothing shown
+  assert.equal(launches, 2); assert.deepEqual(log.slice(before), []);
+  await collector.open('DE', true, false);                   // verification shows the same window
+  assert.deepEqual(log.slice(-3), ['unhide:99', 'B1:onscreen', 'B1.tab1:front']);
   await collector.shutdown();
-  assert.ok(log.includes('DE1:close'));
+  assert.ok(log.includes('B1:close'));
 });
 
-test('a headless visit to a parked marketplace closes the parked window first (one profile, one browser)', async () => {
+test('a headless visit to Germany uses its own profile and leaves the shared hidden browser alone', async () => {
   const collector = new Collector('/tmp/collector-browser-test'); const log: string[] = []; let launches = 0;
-  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `${market}${launches}`); };
-  collector.focus = { frontmost: async () => null, activate: async () => {}, hide: async () => {}, unhide: async () => {}, pidOf: async () => null };
+  collector.launch = async (market, visible) => { launches++; log.push(`launch:${market}:${visible ? 'headed' : 'headless'}`); return fakeContext(log, `B${launches}`); };
+  collector.focus = quietFocus(log);
   await collector.open('DE', true, true); await collector.close();
   await collector.open('DE', false);
-  assert.deepEqual(log.slice(-2), ['DE1:close', 'launch:DE:headless']);
+  assert.equal(log.at(-1), 'launch:DE:headless'); assert.ok(!log.includes('B1:close'));
   await collector.shutdown();
+  assert.ok(log.includes('B1:close') && log.includes('B2:close'));
 });
