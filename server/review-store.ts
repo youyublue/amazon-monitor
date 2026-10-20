@@ -45,12 +45,24 @@ export class ReviewStore {
   }
   targets(): ReviewTarget[] { return this.db.prepare('SELECT * FROM review_targets ORDER BY createdAt,asin').all().map(r => ({ ...r, active: Boolean(r.active) })) as unknown as ReviewTarget[]; }
   overview() {
-    const countEntries = this.db.prepare('SELECT COUNT(*) AS total FROM review_entries WHERE asin=?');
-    return this.targets().map(target => ({
-      target,
-      snapshot: this.snapshots(target.asin, 1)[0] || null,
-      storedReviews: Number(countEntries.get(target.asin)?.total || 0),
-    }));
+    const counts = this.db.prepare(`SELECT COUNT(*) AS total,
+      SUM(status='active' AND json_extract(payload,'$.rating')<=3) AS negative, SUM(status='removed') AS removed, SUM(status='suspected') AS suspected
+      FROM review_entries WHERE asin=?`);
+    return this.targets().map(target => {
+      const c = counts.get(target.asin);
+      return { target, snapshot: this.snapshots(target.asin, 1)[0] || null, storedReviews: Number(c?.total || 0),
+        negative: Number(c?.negative || 0), removed: Number(c?.removed || 0), suspected: Number(c?.suspected || 0), lastRun: this.lastRun(target.asin) };
+    });
+  }
+  // Consecutive runs that stopped at a login or CAPTCHA page since the last run that got through.
+  browserHealth() {
+    let failures = 0; let since: string | null = null;
+    for (const row of this.db.prepare('SELECT * FROM review_runs ORDER BY id DESC LIMIT 200').all()) {
+      const run = this.decodeRun(row)!;
+      if (run.status === 'completed' || run.status === 'partial') break;
+      if (run.status === 'failed' && /需要登录|验证码/.test(run.message || '')) { failures++; since = run.finishedAt || run.startedAt || since; }
+    }
+    return { loginNeeded: failures > 0, failures, since };
   }
   addTarget(asin: string, market?: ReviewMarket, sku = '') {
     if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('请输入 10 位 ASIN');

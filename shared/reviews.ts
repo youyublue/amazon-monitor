@@ -37,11 +37,12 @@ export interface ReviewSnapshot extends ReviewSummary {
 }
 export interface ReviewDay { day: string; snapshot: ReviewSnapshot; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null; attempts: number; negative?: number; removed?: number }
 export interface ReviewCapture extends ReviewEntry { id: number; runId: number }
-export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnapshot | null; storedReviews: number }
+export interface ReviewOverviewRow { target: ReviewTarget; snapshot: ReviewSnapshot | null; storedReviews: number; negative?: number; removed?: number; suspected?: number; lastRun?: ReviewRun | null }
+export interface ReviewBrowserHealth { loginNeeded: boolean; failures: number; since: string | null }
 export interface ReviewDashboard {
   targets: ReviewTarget[]; overview?: ReviewOverviewRow[]; entries: ReviewEntry[]; snapshots: ReviewSnapshot[]; days: ReviewDay[];
   run: ReviewRun | null; lastRun: ReviewRun | null; mainBusy: boolean; pending?: number;
-  schedule: { enabled: boolean; times: string[] }; today: string;
+  schedule: { enabled: boolean; times: string[] }; today: string; browser?: ReviewBrowserHealth;
 }
 export type ReviewStatus = 'active' | 'suspected' | 'removed';
 // What the review's own link (/gp/customer-reviews/<id>) showed when it was missing from the list.

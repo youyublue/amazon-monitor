@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ReviewMarket } from '../shared/reviews';
-import type { ReviewCapture, ReviewDashboard, ReviewEntry, ReviewKind, ReviewOverviewRow, ReviewSnapshot, ReviewTarget } from '../shared/reviews';
+import type { ReviewCapture, ReviewDashboard, ReviewEntry, ReviewKind, ReviewOverviewRow, ReviewRun, ReviewSnapshot, ReviewTarget } from '../shared/reviews';
 import { reviewKindLabels } from '../shared/reviews';
 import { linkReasons } from '../shared/review-event-text';
 
@@ -46,18 +46,43 @@ function Distribution({ snapshot }: { snapshot: ReviewSnapshot }) {
     {snapshot.warning && <p className="warning-text small">{snapshot.warning}</p>}
   </section>;
 }
-function ReviewOverviewTable({ targets, rows, choose }: { targets: ReviewTarget[]; rows: ReviewOverviewRow[]; choose: (asin: string) => void }) {
-  const byAsin = new Map(rows.map(row => [row.target.asin, row]));
-  return <section className="review-overview"><div className="review-section-heading"><div><h2>新品汇总</h2><p>每个 ASIN 一行；变化与上次有效采集相比。— 表示未取得，窄屏可左右滑动。</p></div><span>{targets.length} 个商品</span></div>
-    <div className="review-overview-scroll"><table><thead><tr><th>商品 / SKU</th><th>综合评分</th><th>全部 ratings</th><th>文字评论</th><th>疑似点星</th><th>最新文字评论日期</th><th>本机留存</th><th>最近采集</th></tr></thead><tbody>{targets.map(target => {
-      const row = byAsin.get(target.asin); const snapshot = row?.snapshot;
-      return <tr key={target.asin}><td><button className="review-overview-product" onClick={() => choose(target.asin)}><span className="review-target-image">{target.image ? <img src={target.image} alt="" loading="lazy"/> : '待获取'}</span><span><strong>{target.sku || target.asin}</strong><small>{target.sku ? `${target.asin} · ` : ''}{marketLabel(target.market)}{target.active ? '' : ' · 已暂停'}</small><em>{target.title || '商品名称待获取'}</em></span><b aria-hidden="true">↘</b></button></td><td>{snapshot?.average == null ? '—' : `${snapshot.average.toFixed(1)} ★`}</td><td>{count(snapshot?.ratingsTotal)}{snapshot && <small>{snapshot.ratingsDelta == null ? '基线 / 未取得' : `较上次 ${delta(snapshot.ratingsDelta)}`}</small>}</td><td>{count(snapshot?.writtenTotal)}{snapshot && <small>{snapshot.writtenDelta == null ? '基线 / 未取得' : `较上次 ${delta(snapshot.writtenDelta)}`}</small>}</td><td>{count(snapshot?.ratingOnlyEstimate)}{snapshot && <small>估算 · {snapshot.ratingOnlyDelta == null ? '基线' : `较上次 ${delta(snapshot.ratingOnlyDelta)}`}</small>}</td><td>{snapshot?.latestReviewDate || '—'}</td><td>{row ? `${row.storedReviews} 条` : '读取中'}</td><td>{snapshot ? <>{stamp(snapshot.capturedAt)}<small>{snapshot.coverage === 'complete' ? '全部留存' : snapshot.coverage === 'collecting' ? '采集中' : '部分留存'}</small></> : '未采集'}</td></tr>;
-    })}</tbody></table>{!targets.length && <div className="empty-message">还没有关注的新品 ASIN。</div>}</div>
+const runLabels: Record<ReviewRun['status'], string> = { running: '正在采集', paused: '需要处理', completed: '全部留存', partial: '部分留存', failed: '失败', cancelled: '已取消' };
+const signed = (n: number | null | undefined) => n == null ? '—' : n > 0 ? `+${n}` : String(n);
+const trend = (n: number | null | undefined) => n == null || n === 0 ? '' : n > 0 ? ' up' : ' down';
+const shortStamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+// Next collection time from the Beijing-time list, e.g. "今天 20:00" or "明天 08:00".
+function nextSlot(times: string[], now = new Date()) {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+  const sorted = [...times].sort(); const today = sorted.find(t => t > clock);
+  return today ? `今天 ${today}` : sorted.length ? `明天 ${sorted[0]}` : '—';
+}
+function ReviewHealth({ data, rows, openBrowser, busy }: { data: ReviewDashboard | null; rows: ReviewOverviewRow[]; openBrowser: () => void; busy: boolean }) {
+  const health = data?.browser; const runs = rows.map(r => r.lastRun).filter((r): r is ReviewRun => Boolean(r));
+  const latest = runs.reduce<string | null>((max, r) => { const at = r.finishedAt || r.startedAt; return at && (!max || at > max) ? at : max; }, null);
+  const tally = (status: ReviewRun['status']) => runs.filter(r => r.status === status).length;
+  return <section className="rv-health">
+    <div className={`rv-health-tile${health?.loginNeeded ? ' alert' : ' ok'}`}><span className="rv-dot"/><div><small>评论浏览器</small><strong>{!health ? '—' : health.loginNeeded ? '需要登录亚马逊' : '已登录，可正常采集'}</strong>{health?.loginNeeded && <p>自 {health.since ? shortStamp(health.since) : '—'} 起 {health.failures} 次采集因登录失败</p>}</div>{health?.loginNeeded && <button className="button primary small-button write-action" disabled={busy} onClick={openBrowser}>去登录</button>}</div>
+    <div className="rv-health-tile"><span className={`rv-dot${data?.schedule.enabled ? '' : ' off'}`}/><div><small>自动采集</small><strong>{data?.schedule.enabled ? `下次 ${nextSlot(data.schedule.times)}` : '已关闭'}</strong><p>每天北京时间 {(data?.schedule.times || []).join('、') || '—'}</p></div></div>
+    <div className="rv-health-tile"><span className={`rv-dot${tally('failed') ? ' warn' : ''}`}/><div><small>最近一次采集</small><strong>{latest ? shortStamp(latest) : '还没有记录'}</strong><p>{runs.length ? `全部留存 ${tally('completed')} · 部分 ${tally('partial')} · 失败 ${tally('failed')}` : '—'}</p></div></div>
   </section>;
+}
+function ReviewProductGrid({ rows, selected, choose }: { rows: ReviewOverviewRow[]; selected: string; choose: (asin: string) => void }) {
+  return <div className="rv-grid">{rows.map(({ target, snapshot, negative = 0, removed = 0, suspected = 0, lastRun }) => <button type="button" key={target.asin} className={`rv-card${selected === target.asin ? ' selected' : ''}${target.active ? '' : ' paused'}`} onClick={() => choose(target.asin)} aria-pressed={selected === target.asin}>
+    <div className="rv-card-head"><span className="rv-thumb">{target.image ? <img src={target.image} alt="" loading="lazy"/> : '待获取'}</span><span className="rv-name"><strong>{target.sku || target.asin}</strong><small>{target.sku ? target.asin : marketLabel(target.market)}{target.active ? '' : ' · 已暂停'}</small></span><span className="rv-score">{snapshot?.average == null ? '—' : snapshot.average.toFixed(1)}<small>★</small></span></div>
+    <div className="rv-metrics">
+      <div><small>ratings</small><b>{count(snapshot?.ratingsTotal)}</b><i className={trend(snapshot?.ratingsDelta)}>{signed(snapshot?.ratingsDelta)}</i></div>
+      <div><small>文字评论</small><b>{count(snapshot?.writtenTotal)}</b><i className={trend(snapshot?.writtenDelta)}>{signed(snapshot?.writtenDelta)}</i></div>
+      <div><small>点星（估算）</small><b>{count(snapshot?.ratingOnlyEstimate)}</b><i className={trend(snapshot?.ratingOnlyDelta)}>{signed(snapshot?.ratingOnlyDelta)}</i></div>
+    </div>
+    <div className="rv-chips">{negative > 0 && <span className="rv-chip bad">差评 {negative}</span>}{removed > 0 && <span className="rv-chip bad">已掉评 {removed}</span>}{suspected > 0 && <span className="rv-chip warn">待核对 {suspected}</span>}{!negative && !removed && !suspected && <span className="rv-chip calm">无异常</span>}</div>
+    <div className="rv-card-foot"><span>最新评论 {snapshot?.latestReviewDate || '—'}</span><span className={`rv-run ${lastRun?.status || 'none'}`}>{lastRun ? `${runLabels[lastRun.status]} · ${shortStamp(lastRun.finishedAt || lastRun.startedAt)}` : '未采集'}</span></div>
+  </button>)}{!rows.length && <div className="empty-message">这个站点还没有关注的新品 ASIN。</div>}</div>;
 }
 export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: string | null; nonce: number } | null }) {
   const [asin, setAsin] = useState('B0HB8ZSCD2'); const [data, setData] = useState<ReviewDashboard | null>(null);
-  const [expandedAsin, setExpandedAsin] = useState<string | null>('B0HB8ZSCD2');
+  // Marketplace tab; remembered per browser.
+  const [site, setSite] = useState<ReviewMarket>(() => { try { return localStorage.getItem('asin-diary:review-site') === 'DE' ? 'DE' : 'US'; } catch { return 'US'; } });
+  useEffect(() => { try { localStorage.setItem('asin-diary:review-site', site); } catch { /* per-browser convenience only */ } }, [site]);
   const [overviewRows, setOverviewRows] = useState<ReviewOverviewRow[]>([]);
   const overviewRefresh = useRef({ key: '', at: 0 });
   const [loadedAsin, setLoadedAsin] = useState('');
@@ -68,7 +93,7 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
   const pendingReview = useRef<string | null>(null);
   useEffect(() => {
     if (!focus) return;
-    setAsin(focus.asin); setExpandedAsin(focus.asin); setSnapshotId(null); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
+    setAsin(focus.asin); setSnapshotId(null); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
     pendingReview.current = focus.reviewId;
     requestAnimationFrame(() => document.getElementById(`review-detail-${focus.asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, [focus?.nonce]);
@@ -129,7 +154,7 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
   }, [selectedData, asin, entries.length]);
   const lastDay = selectedData?.days[0];
   const selectTarget = (next: string, scroll = false) => {
-    setAsin(next); setExpandedAsin(next); setSnapshotId(null); setEditingSku(false); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
+    setAsin(next); setSnapshotId(null); setEditingSku(false); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
     if (scroll) requestAnimationFrame(() => document.getElementById(`review-detail-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
   const detailBody = <div className="review-detail-body">
@@ -142,18 +167,26 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
     <section className="review-list"><div className="review-list-toolbar"><div><h2>逐条评论</h2><span className="muted small">同一评论 ID 合并展示，每次截图单独保留。</span></div><input aria-label="搜索评论" placeholder="搜索昵称、标题或正文" value={search} onChange={e => setSearch(e.target.value)}/></div><div className="review-filters">{(['ALL', 'VINE', 'VP', 'DIRECT', 'UNKNOWN'] as const).map(kind => <button key={kind} aria-pressed={filter === kind} className={filter === kind ? 'selected' : ''} onClick={() => setFilter(kind)}>{kind === 'ALL' ? '全部' : reviewKindLabels[kind]} <span>{selectedData?.entries.filter(e => kind === 'ALL' || e.kind === kind).length || 0}</span></button>)}</div><div className="review-filters review-filters-secondary"><label>状态<select value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="按状态筛选"><option value="all">全部</option><option value="active">在线</option><option value="suspected">待核对</option><option value="removed">已掉评</option></select></label><label>星级<select value={starFilter} onChange={e => setStarFilter(e.target.value as typeof starFilter)} aria-label="按星级筛选"><option value="all">全部</option><option value="negative">差评（≤3 星）</option><option value="positive">4–5 星</option></select></label></div><div className="review-cards">{entries.map(e => <ReviewCard entry={e} key={`${asin}:${e.reviewId}`}/>)}</div>{!entries.length && <div className="empty-message">{selectedData?.entries.length ? '没有符合筛选的评论' : '点击“采集此 ASIN”开始；登录提示出现时打开独立评论浏览器。'}</div>}</section>
     <div className="review-bottom"><span>网页刷新只读取本机数据，不会重新访问亚马逊。静默模式也会留存截图。</span><button className="button small-button" disabled={busy || Boolean(run?.status === 'running') || Boolean(data?.mainBusy)} onClick={() => action('/api/reviews/browser/open', { asin })}>打开独立评论浏览器</button></div>
   </div>;
+  // Keep the selected product inside the current marketplace tab (and follow notifications to theirs).
+  const targets = data?.targets || [];
+  useEffect(() => { const t = targets.find(x => x.asin === asin); if (t && focus?.asin === asin && t.market !== site) setSite(t.market); }, [focus?.nonce, targets.length]);
+  useEffect(() => { if (targets.length && !targets.some(t => t.asin === asin && t.market === site)) { const first = targets.find(t => t.market === site); if (first) selectTarget(first.asin); } }, [site, targets.map(t => t.asin + t.market).join('|')]);
+  const siteRows = targets.filter(t => t.market === site).map(t => overviewRows.find(r => r.target.asin === t.asin) || { target: t, snapshot: null, storedReviews: 0 });
+  const siteCount = (m: ReviewMarket) => targets.filter(t => t.market === m).length;
+  const selectedTarget = targets.find(t => t.asin === asin && t.market === site);
   return <div className="content reviews-content">
-    <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE · NEW PRODUCT REVIEWS</div><h1>新品评论记录</h1><p>先看全部关注商品，再展开各 ASIN 的每日变化和评论证据。</p></div><div className="heading-actions"><button className="button" disabled={busy || Boolean(run) || Boolean(data?.mainBusy) || !asin} title="在服务 Mac 上打开独立的评论浏览器，用于登录亚马逊或处理验证码" onClick={() => action('/api/reviews/browser/open', { asin: run?.asin || asin })}>打开评论浏览器</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.mainBusy) || !data?.targets.some(t => t.active)} onClick={() => action('/api/reviews/runs/all', {})}>{run ? '评论任务进行中' : '采集全部 ASIN'}</button><button className="button" disabled={!reviewServerReady} onClick={() => setAdd(v => !v)}>＋ 新增 ASIN</button></div></div>
+    <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE · NEW PRODUCT REVIEWS</div><h1>新品评论记录</h1><p>按站点查看新品的评分、评论变化和需要关注的评论。</p></div><div className="heading-actions"><button className="button" disabled={busy || Boolean(run) || Boolean(data?.mainBusy) || !asin} title="在服务 Mac 上打开独立的评论浏览器，用于登录亚马逊或处理验证码" onClick={() => action('/api/reviews/browser/open', { asin: run?.asin || asin })}>打开评论浏览器</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.mainBusy) || !targets.some(t => t.active)} onClick={() => action('/api/reviews/runs/all', {})}>{run ? '评论任务进行中' : '采集全部 ASIN'}</button><button className="button" disabled={!reviewServerReady} onClick={() => setAdd(v => !v)}>＋ 新增 ASIN</button></div></div>
     {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
-    {data && !reviewServerReady && <div className="alert warning-text" role="status">后台仍在运行旧版代码。请在 item2 中停止并重新启动监控程序，然后再添加站点或 SKU；现有评论记录仍可查看。</div>}
-    {add && <form className="review-add" onSubmit={async e => { e.preventDefault(); if (!reviewServerReady) return; const next = input.trim().toUpperCase(); if (await action('/api/reviews/targets', { asin: next, market, sku })) { selectTarget(next); setAdd(false); setInput(''); setSku(''); } }}><label>新增 ASIN<input autoFocus aria-label="新增评论 ASIN" placeholder="B0HB8ZSCD2" pattern="[A-Za-z0-9]{10}" maxLength={10} required value={input} onChange={e => setInput(e.target.value)}/></label><label>站点<select aria-label="评论站点" value={market} onChange={e => setMarket(e.target.value as ReviewMarket)}><option value="US">美国站</option><option value="DE">德国站</option></select></label><label>自定义 SKU（可选）<input aria-label="自定义 SKU 名称" placeholder="例如：V2-Black" maxLength={80} value={sku} onChange={e => setSku(e.target.value)}/></label><button className="button primary" disabled={busy || !reviewServerReady}>添加</button><button className="button" type="button" onClick={() => setAdd(false)}>取消</button><p>添加后在后台获取商品主图；评论采集仍需单独启动。</p></form>}
-    {last && <section className={`run-panel ${last.status === 'paused' ? 'paused-run' : ''}`}><div className="run-info"><strong>{last.asin} · {({ running: '正在采集', paused: '需要处理', completed: '本轮全部留存', partial: '部分留存', failed: '本轮失败', cancelled: '已取消' })[last.status]}</strong><p>{last.message}{run && data?.pending ? ` · 全部采集：之后还有 ${data.pending} 个商品` : ''}</p></div><div className="run-actions">{run?.status === 'paused' && <><button className="button small-button" disabled={busy} onClick={() => action('/api/reviews/browser/open', { asin: run.asin })}>打开评论浏览器</button><button className="button primary small-button" disabled={busy} onClick={() => action('/api/reviews/runs/resume')}>登录 / 验证后继续</button></>}{run && <button className="text-button" disabled={busy} onClick={() => action('/api/reviews/runs/cancel')}>取消本轮</button>}</div></section>}
-    <ReviewOverviewTable targets={data?.targets || []} rows={overviewRows} choose={next => selectTarget(next, true)}/>
-    <p className="review-scope">固定选择 All reviewers · All stars · Text, image, video · Most recent · 当前款式，点“Show more”加载到底。VP / Vine 依据页面标签；“直评”表示未显示 VP。掉评以原评论链接打不开（亚马逊 404 狗狗页）为准：列表里找不到的评论会在采集后逐条打开原链接核对。疑似点星 = ratings − 文字评论，只记录总数和净变化，不生成虚构的个人评论。发现日期使用北京时间。</p>
-    <section className="review-details"><div className="review-section-heading"><div><h2>每个商品的明细</h2><p>点击商品展开每日记录、星级分布和逐条评论；截图保留在对应记录中。</p></div></div>{(data?.targets || []).map(item => {
-      const row = overviewRows.find(value => value.target.asin === item.asin); const open = expandedAsin === item.asin;
-      return <article className={`review-target-detail${open ? ' expanded' : ''}`} id={`review-detail-${item.asin}`} key={item.asin}><button className="review-detail-heading" aria-expanded={open} onClick={() => open ? setExpandedAsin(null) : selectTarget(item.asin)}><span className="review-target-image">{item.image ? <img src={item.image} alt="" loading="lazy"/> : '待获取'}</span><span className="review-target-names"><strong>{item.sku || item.asin}</strong><small>{item.sku ? `${item.asin} · ` : ''}{marketLabel(item.market)}{item.active ? '' : ' · 已暂停'}</small><em>{item.title || '商品名称待获取'}</em></span><span className="review-detail-brief">{row?.snapshot?.average == null ? '—' : `${row.snapshot.average.toFixed(1)} ★`}<small>{count(row?.snapshot?.ratingsTotal)} ratings · {count(row?.snapshot?.writtenTotal)} 条文字评论</small></span><span className="review-detail-chevron" aria-hidden="true">{open ? '⌃' : '⌄'}</span></button>{open && (asin === item.asin && selectedData ? detailBody : <div className="empty-message">正在读取 {item.asin} 的明细…</div>)}</article>;
-    })}</section>
-    <footer>评论登录资料与未登录价格采集浏览器分开保存。公开页面可能限制评论数量或合并变体；数量不符、截图缺失或访问受限时标为部分留存。负数表示前台数量下调，不能断定某条评论被删除。</footer>
+    {data && !reviewServerReady && <div className="alert warning-text" role="status">后台仍在运行旧版代码。请在 iTerm2 中停止并重新启动监控程序，然后再添加站点或 SKU；现有评论记录仍可查看。</div>}
+    {add && <form className="review-add" onSubmit={async e => { e.preventDefault(); if (!reviewServerReady) return; const next = input.trim().toUpperCase(); if (await action('/api/reviews/targets', { asin: next, market, sku })) { setSite(market); selectTarget(next); setAdd(false); setInput(''); setSku(''); } }}><label>新增 ASIN<input autoFocus aria-label="新增评论 ASIN" placeholder="B0HB8ZSCD2" pattern="[A-Za-z0-9]{10}" maxLength={10} required value={input} onChange={e => setInput(e.target.value)}/></label><label>站点<select aria-label="评论站点" value={market} onChange={e => setMarket(e.target.value as ReviewMarket)}><option value="US">美国站</option><option value="DE">德国站</option></select></label><label>自定义 SKU（可选）<input aria-label="自定义 SKU 名称" placeholder="例如：V2-Black" maxLength={80} value={sku} onChange={e => setSku(e.target.value)}/></label><button className="button primary" disabled={busy || !reviewServerReady}>添加</button><button className="button" type="button" onClick={() => setAdd(false)}>取消</button><p>添加后在后台获取商品主图；评论采集仍需单独启动。</p></form>}
+    {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}><div className="run-info"><strong>{run.asin} · {runLabels[run.status]}</strong><p>{run.message}{data?.pending ? ` · 全部采集：之后还有 ${data.pending} 个商品` : ''}</p></div><div className="run-actions">{run.status === 'paused' && <><button className="button small-button" disabled={busy} onClick={() => action('/api/reviews/browser/open', { asin: run.asin })}>打开评论浏览器</button><button className="button primary small-button" disabled={busy} onClick={() => action('/api/reviews/runs/resume')}>登录 / 验证后继续</button></>}<button className="text-button" disabled={busy} onClick={() => action('/api/reviews/runs/cancel')}>取消本轮</button></div></section>}
+    <ReviewHealth data={data} rows={overviewRows} busy={busy || Boolean(run) || Boolean(data?.mainBusy)} openBrowser={() => action('/api/reviews/browser/open', { asin })}/>
+    <div className="rv-toolbar"><div className="segmented" role="group" aria-label="站点">{(['US', 'DE'] as const).map(m => <button key={m} type="button" className={site === m ? 'selected' : ''} aria-pressed={site === m} onClick={() => setSite(m)}>{marketLabel(m)}<span>{siteCount(m)}</span></button>)}</div><span className="muted small">变化与上一次有效采集相比 · 点卡片查看明细</span></div>
+    <ReviewProductGrid rows={siteRows} selected={asin} choose={next => selectTarget(next, true)}/>
+    {selectedTarget && <section className="rv-detail" id={`review-detail-${selectedTarget.asin}`}>
+      <header className="rv-detail-head"><span className="rv-thumb large">{selectedTarget.image ? <img src={selectedTarget.image} alt="" loading="lazy"/> : '待获取'}</span><div><h2>{selectedTarget.sku || selectedTarget.asin}</h2><p>{selectedTarget.asin} · {marketLabel(selectedTarget.market)}{selectedTarget.active ? '' : ' · 已暂停自动记录'}</p><em>{selectedTarget.title || '商品名称待获取'}</em></div></header>
+      {selectedData ? detailBody : <div className="empty-message">正在读取 {selectedTarget.asin} 的明细…</div>}
+    </section>}
+    <details className="rv-scope"><summary>采集口径说明</summary><p>固定选择 All reviewers · All stars · Text, image, video · Most recent · 当前款式，点“Show more”加载到底。VP / Vine 依据页面标签；“直评”表示未显示 VP。掉评以原评论链接打不开（亚马逊 404 狗狗页）为准：列表里找不到的评论会在采集后逐条打开原链接核对。疑似点星 = ratings − 文字评论，只记录总数和净变化，不生成虚构的个人评论。发现日期使用北京时间。评论登录资料与未登录价格采集浏览器分开保存。数量不符、截图缺失或访问受限时标为部分留存。</p></details>
   </div>;
 }

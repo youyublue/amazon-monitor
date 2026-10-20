@@ -13,7 +13,7 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     const asin = typeof req.query.asin === 'string' ? req.query.asin : reviews.targets()[0]?.asin || '';
     if (!reviews.targets().some(t => t.asin === asin)) throw new Error('请选择已关注的评论 ASIN');
     const settings = store.settings();
-    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: (() => { const counts = events.dayCounts(asin); return reviews.days(asin).map(d => ({ ...d, negative: counts.get(d.day)?.negative ?? 0, removed: counts.get(d.day)?.removed ?? 0 })); })(), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), pending: queue.pending.length, schedule: { times: settings.reviewTimes, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
+    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: (() => { const counts = events.dayCounts(asin); return reviews.days(asin).map(d => ({ ...d, negative: counts.get(d.day)?.negative ?? 0, removed: counts.get(d.day)?.removed ?? 0 })); })(), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), pending: queue.pending.length, browser: reviews.browserHealth(), schedule: { times: settings.reviewTimes, enabled: settings.enabled }, today: dayInShanghai(new Date()) });
   });
   app.get('/api/review-events', (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);

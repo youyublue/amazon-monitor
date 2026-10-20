@@ -237,3 +237,24 @@ test('a review link is removed only when Amazon shows its not-found page', async
   assert.equal(reviewLinkStatus({ ...page, httpStatus: 503 }), 'unknown');
   assert.equal(reviewLinkStatus(page), 'unknown');
 });
+
+test('the overview carries each product\'s alerts and last run, and browser health counts login failures', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const asin = 'B0HB8ZSCD2';
+    const entry = (reviewId: string, rating: number) => ({ asin, reviewId, author: 'A', title: 't', body: 'b', rating, dateRaw: '', date: '2026-10-01', variant: '', badges: '', verifiedPurchase: true, vine: false, kind: 'VP' as const, hasMedia: false, url: '', capturedAt: '2026-10-19T00:00:00Z', image: null, warning: null });
+    const ok = reviews.createRun(asin, 'manual', true); reviews.saveEntry(entry('R1', 5), ok.id); reviews.saveEntry(entry('R2', 2), ok.id); reviews.saveEntry(entry('R3', 1), ok.id);
+    reviews.updateRun({ ...ok, status: 'completed', finishedAt: '2026-10-19T00:10:00Z' });
+    store.db.exec("UPDATE review_entries SET status='removed' WHERE reviewId='R3'");
+    assert.equal(reviews.browserHealth().loginNeeded, false);
+    for (const at of ['2026-10-19T12:06:00Z', '2026-10-20T00:06:00Z']) {
+      const run = reviews.createRun(asin, 'scheduled', true, at.slice(0, 10), `${at.slice(0, 10)}T08:00`);
+      reviews.updateRun({ ...run, status: 'failed', message: '评论页需要登录：请在服务 Mac 点“打开评论浏览器”登录亚马逊，下一个时段会自动重试', finishedAt: at });
+    }
+    const row = reviews.overview().find(r => r.target.asin === asin)!;
+    assert.deepEqual([row.negative, row.removed, row.suspected, row.lastRun?.status], [1, 1, 0, 'failed']);
+    assert.deepEqual(reviews.browserHealth(), { loginNeeded: true, failures: 2, since: '2026-10-19T12:06:00Z' });
+    const fixed = reviews.createRun(asin, 'manual', true); reviews.updateRun({ ...fixed, status: 'completed', finishedAt: '2026-10-20T01:30:00Z' });
+    assert.deepEqual(reviews.browserHealth(), { loginNeeded: false, failures: 0, since: null });
+  } finally { store.close(); }
+});
