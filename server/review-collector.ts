@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
-import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, incrementalDone, reviewMode, reviewSignature, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
 import { chromeCacheLimit } from './collector.ts';
 import { activatePid, chromePid, frontmostPid, hidePid } from './focus.ts';
@@ -101,12 +101,12 @@ export class ReviewCollector {
   // Amazon treats the background (headless) browser as signed out some hours after the last real-browser
   // visit, while a real Chrome with the same profile is still signed in and renews the session. So a silent
   // run that lands on the sign-in page first renews the session in a hidden real Chrome, then tries again.
-  async capture(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
-    const first = await this.captureOnce(asin, pageNumber, silent, market);
+  async capture(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US', options: { known?: Map<string, string> } = {}): Promise<ReviewPage> {
+    const first = await this.captureOnce(asin, pageNumber, silent, market, options);
     if (first.status !== 'login' || !silent) return first;
     const renewed = await this.refreshSession(asin, market);
     console.log(`评论登录状态${renewed === 'ready' ? '已在隐藏浏览器中自动续期' : '续期失败（需要人工登录）'}：${asin}`);
-    return renewed === 'ready' ? this.captureOnce(asin, pageNumber, silent, market) : first;
+    return renewed === 'ready' ? this.captureOnce(asin, pageNumber, silent, market, options) : first;
   }
   async refreshSession(asin: string, market: ReviewMarket = 'US'): Promise<ReviewPage['status']> {
     await this.close();
@@ -125,7 +125,8 @@ export class ReviewCollector {
     } catch { return 'login'; }
     finally { await context.close().catch(() => {}); }
   }
-  async captureOnce(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
+  async captureOnce(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US', options: { known?: Map<string, string> } = {}): Promise<ReviewPage> {
+    const known = options.known ?? new Map<string, string>();
     await this.open(!silent, market);
     const page = this.page!;
     const response = await page.goto(reviewUrl(asin, pageNumber, market), { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -143,11 +144,15 @@ export class ReviewCollector {
       }
     }
     // Load every review of the current variant: Amazon now appends 10 at a time behind "Show 10 more reviews".
+    // Above 200 written reviews only the newest are read, down to reviews already known (incremental mode).
     const cards = page.locator('[data-hook="review"]');
+    const writtenNow = exactReviewCount((await page.locator('[data-hook="cr-filter-info-review-rating-count"]').first().innerText({ timeout: 5000 }).catch(() => '')).trim(), 'reviews');
+    const mode = reviewMode(writtenNow);
     let before = 0;
     await expandAllReviews({
       count: () => cards.count(),
       click: async () => {
+        if (mode === 'incremental' && incrementalDone(await cards.evaluateAll(els => els.map(e => e.id)), known)) return false;
         const more = page.locator('[data-hook="show-more-button"]:visible').first();
         if (!await more.isVisible().catch(() => false)) return false;
         before = await cards.count(); await more.click(); return true;
@@ -191,6 +196,8 @@ export class ReviewCollector {
         url: `https://${reviewHost(market)}/gp/customer-reviews/${r.reviewId}`, image: null, warning: null };
       const missing = [entry.rating == null ? '星级' : '', !entry.date ? '日期' : '', !entry.title ? '标题' : '', !entry.body && !entry.hasMedia ? '正文' : ''].filter(Boolean);
       if (missing.length) entry.warning = `未取得：${missing.join('、')}`;
+      // Incremental mode: an unchanged known review keeps its earlier screenshot.
+      if (mode === 'incremental' && known.get(r.reviewId) === reviewSignature(entry)) { entries.push(entry); continue; }
       try { entry.image = await this.image(asin, page.locator(`[data-hook="review"][id="${r.reviewId}"]`).first(), capturedAt); }
       catch { entry.warning = [entry.warning, '本次评论截图保存失败，文字记录保留'].filter(Boolean).join('；'); }
       entries.push(entry);
@@ -208,6 +215,6 @@ export class ReviewCollector {
       } catch { summary.warning = [summary.warning, '未取得同系列文字评论总数，点星数量保持未知'].filter(Boolean).join('；'); }
     }
     // Every review is on this one page now; there is no next page to visit.
-    return { status: 'ready', title: raw.title, summary, entries, hasNext: false, listLoaded: raw.listLoaded };
+    return { status: 'ready', title: raw.title, summary, entries, hasNext: false, listLoaded: raw.listLoaded, mode };
   }
 }

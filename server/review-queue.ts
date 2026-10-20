@@ -4,12 +4,14 @@ import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
 import { dayInShanghai } from './domain.ts';
-import { reviewSlot } from './review-domain.ts';
+import { reviewSignature, reviewSlot } from './review-domain.ts';
 import type { ReviewEvents } from './review-events.ts';
 
 export interface ReviewClient {
-  capture(asin: string, page: number, silent: boolean, market: ReviewMarket): Promise<ReviewPage>; openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void>;
+  openForLogin(asin: string, page: number, market: ReviewMarket): Promise<void>; close(): Promise<void>;
   checkReview?(asin: string, reviewId: string, market: ReviewMarket, silent: boolean): Promise<{ status: ReviewLinkStatus; image: string | null }>;
+  // known: review id -> signature of what was saved, so incremental runs stop at known reviews and skip unchanged screenshots.
+  capture(asin: string, page: number, silent: boolean, market: ReviewMarket, options?: { known?: Map<string, string> }): Promise<ReviewPage>;
 }
 // Link checks per run; any left over are checked after the next run.
 const maxLinkChecks = 10;
@@ -19,6 +21,9 @@ export class ReviewQueue {
   events: ReviewEvents | null = null;
   // Products still waiting in a manual "collect all".
   pending: string[] = [];
+  // Products are spaced out: a random 30-60 s pause after each one before the next starts.
+  lastFinished = 0; nextGap = 0; waitTimer: ReturnType<typeof setTimeout> | null = null;
+  gapMs = () => 30000 + Math.floor(Math.random() * 30001);
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
   start(asin: string, kind: ReviewRun['kind'] = 'manual', slot: string | null = null) {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
@@ -32,6 +37,9 @@ export class ReviewQueue {
     return { run, queued: asins.length };
   }
   next() {
+    if (!this.pending.length) return;
+    const wait = this.lastFinished + this.nextGap - Date.now();
+    if (wait > 0) { this.waitTimer = setTimeout(() => { this.waitTimer = null; this.next(); }, wait); this.waitTimer.unref?.(); return; }
     const asin = this.pending.shift(); if (!asin) return;
     try { this.start(asin); } catch (error) { this.pending = []; console.error('全部采集已停止', error instanceof Error ? error.message : '未知错误'); }
   }
@@ -48,10 +56,13 @@ export class ReviewQueue {
     const run = this.reviews.lastRun(asin);
     if (!this.events || !run || (run.status !== 'completed' && run.status !== 'partial')) return;
     const check = this.collector.checkReview?.bind(this.collector);
-    if (check) for (const reviewId of this.events.suspects(asin).slice(0, maxLinkChecks)) {
+    // Reviews missing from a complete list, then (incremental products) a rotating share of Vine and negative reviews.
+    const suspects = this.events.suspects(asin).slice(0, maxLinkChecks).map(id => ({ id, watched: false }));
+    const watched = run.mode === 'incremental' ? this.events.watchList(asin, maxLinkChecks - suspects.length).map(id => ({ id, watched: true })) : [];
+    if (check) for (const { id: reviewId, watched: isWatched } of [...suspects, ...watched]) {
       if (this.mainBusy()) break;
       const result = await this.visitGate.run(() => check(asin, reviewId, run.market, run.silent)).catch(() => ({ status: 'unknown' as const, image: null }));
-      this.events.confirmLink(run, reviewId, result);
+      if (isWatched) this.events.checkWatched(run, reviewId, result); else this.events.confirmLink(run, reviewId, result);
       if (result.status === 'login' || result.status === 'captcha') {
         this.events.addOnce(result.status === 'login' ? 'login_required' : 'verification_required', asin, run.day, { market: run.market }, 24 * 3600000, run.id);
         break;
@@ -60,9 +71,12 @@ export class ReviewQueue {
     this.events.dailySummary(this.reviews.lastRun(asin)!);
   }
   finish(run: ReviewRun, status: 'completed' | 'partial' | 'failed' | 'cancelled', message: string) {
-    this.reviews.updateCoverage(run, status === 'completed' ? 'complete' : 'partial');
+    const incremental = run.mode === 'incremental';
+    this.reviews.updateCoverage(run, status === 'completed' ? incremental ? 'incremental' : 'complete' : 'partial');
     this.reviews.updateRun({ ...run, status, pauseReason: null, message, finishedAt: new Date().toISOString() });
-    if (this.events && (status === 'completed' || status === 'partial')) this.events.applyRun(this.reviews.lastRun(run.asin)!, status === 'completed');
+    this.lastFinished = Date.now(); this.nextGap = this.gapMs();
+    // Only a complete read of the list can show that a review disappeared; incremental runs never are.
+    if (this.events && (status === 'completed' || status === 'partial')) this.events.applyRun(this.reviews.lastRun(run.asin)!, status === 'completed' && !incremental);
   }
   async process() {
     while (true) {
@@ -72,7 +86,8 @@ export class ReviewQueue {
       this.reviews.updateRun({ ...run, message: `正在采集 ${run.asin} 第 ${run.nextPage} 页，已记录 ${run.reviewIds.length} 条` });
       let result: ReviewPage | null = null;
       for (let attempt = 0; attempt < 3; attempt++) {
-        try { result = await this.visitGate.run(() => this.collector.capture(run!.asin, run!.nextPage, run!.silent, run!.market)); break; }
+        const known = new Map(this.reviews.entries(run.asin).map(e => [e.reviewId, reviewSignature(e)]));
+        try { result = await this.visitGate.run(() => this.collector.capture(run!.asin, run!.nextPage, run!.silent, run!.market, { known })); break; }
         catch (error) {
           if (this.reviews.activeRun()?.status !== 'running') return;
           const message = error instanceof Error ? error.message.split('\n')[0] : String(error);
@@ -102,6 +117,12 @@ export class ReviewQueue {
         run = { ...run, nextPage: run.nextPage + 1, reviewIds: [...new Set([...run.reviewIds, ...newIds])], newReviews: run.newReviews + added, message: `已记录 ${run.reviewIds.length + newIds.length} 条评论` };
         this.reviews.updateRun(run); this.reviews.updateCoverage(run, 'collecting'); this.store.db.exec('COMMIT');
       } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
+      if (!result.hasNext && result.mode === 'incremental') {
+        run = { ...run, mode: 'incremental' }; this.reviews.updateRun(run);
+        const summary = this.reviews.snapshot(run.id);
+        const evidence = Boolean(summary?.image && summary.average != null);
+        this.finish(run, evidence ? 'completed' : 'partial', `增量模式（文字评论超过 200 条）：读取最新 ${run.reviewIds.length} 条，首次发现 ${run.newReviews} 条${evidence ? '' : '；评分或分布截图缺失，请核对'}`); return;
+      }
       if (!result.hasNext) {
         const summary = this.reviews.snapshot(run.id);
         const countMatches = summary?.writtenTotal != null && summary.writtenTotal === run.reviewIds.length && result.summary.writtenTotal === summary.writtenTotal && result.summary.ratingsTotal === summary.ratingsTotal;
@@ -124,15 +145,16 @@ export class ReviewQueue {
     if (!target) throw new Error('评论关注商品不存在');
     await this.visitGate.run(() => this.collector.openForLogin(run?.asin || asin, run?.nextPage || 1, run?.market || target.market));
   }
-  async cancel() { this.pending = []; const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
+  async cancel() { this.pending = []; if (this.waitTimer) clearTimeout(this.waitTimer); const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
   tick(now = new Date()) {
     if (this.processing || this.mainBusy()) return;
     if (this.reviews.activeRun()) { this.reviews.recover(); return; }
+    if (Date.now() - this.lastFinished < this.nextGap) return;
     const settings = this.store.settings(); const slot = reviewSlot(now, settings.reviewTimes);
     if (!settings.enabled || !slot) return;
     const target = this.reviews.targets().find(t => t.active && !this.reviews.scheduledInSlot(t.asin, slot));
     if (target) this.start(target.asin, 'scheduled', slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }
-  async stop() { this.pending = []; if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }
+  async stop() { this.pending = []; if (this.waitTimer) clearTimeout(this.waitTimer); if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }
 }

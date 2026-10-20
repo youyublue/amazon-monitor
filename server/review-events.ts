@@ -98,6 +98,22 @@ export class ReviewEvents {
       if (!told) this.add('suspected_missing', run.asin, run.day, { ...missing, reason: result.status }, reviewId, run.id);
     }
   }
+  // Incremental products are never read in full, so their Vine and negative reviews are re-checked
+  // by link instead, a few per run, the longest unchecked first.
+  watchList(asin: string, limit: number) {
+    return this.db.prepare(`SELECT reviewId FROM review_entries WHERE asin=? AND status='active'
+      AND (json_extract(payload,'$.vine')=1 OR json_extract(payload,'$.rating')<=3)
+      ORDER BY linkCheckedAt IS NOT NULL, linkCheckedAt, reviewId LIMIT ?`).all(asin, limit).map(r => String(r.reviewId));
+  }
+  checkWatched(run: ReviewRun, reviewId: string, result: { status: ReviewLinkStatus; image: string | null }) {
+    const row = this.db.prepare('SELECT status,payload FROM review_entries WHERE asin=? AND reviewId=?').get(run.asin, reviewId);
+    if (!row || row.status !== 'active') return;
+    const entry = JSON.parse(String(row.payload)) as ReviewEntry; const at = new Date().toISOString();
+    if (result.status === 'gone') {
+      this.db.prepare("UPDATE review_entries SET status='removed', missingSince=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, result.image, run.asin, reviewId);
+      this.add('removed', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt, missingSince: at, linkCheckedAt: at, linkImage: result.image }, reviewId, run.id);
+    } else if (result.status === 'live') this.db.prepare('UPDATE review_entries SET linkCheckedAt=? WHERE asin=? AND reviewId=?').run(at, run.asin, reviewId);
+  }
   // After the day's last review slot (and its link checks), one summary per product.
   dailySummary(run: ReviewRun) {
     if (!run.slot) return;

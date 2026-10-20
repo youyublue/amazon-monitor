@@ -20,6 +20,7 @@ export interface ReviewSummary {
 export interface ReviewPage {
   status: 'ready' | 'login' | 'captcha'; title: string; summary: ReviewSummary | null;
   entries: ReviewEntry[]; hasNext: boolean; listLoaded: boolean;
+  mode?: 'full' | 'incremental';
 }
 export type ReviewMarket = 'US' | 'DE';
 export interface ReviewTarget { asin: string; market: ReviewMarket; sku: string; title: string; image: string | null; active: boolean; createdAt: string }
@@ -29,9 +30,11 @@ export interface ReviewRun {
   pauseReason: 'login' | 'captcha' | 'interrupted' | null;
   startedAt: string; finishedAt: string | null; nextPage: number; reviewIds: string[];
   newReviews: number; message: string; errors: string[]; silent: boolean; slot?: string | null;
+  // 'incremental': a product with many reviews, read down to known reviews only (see reviewMode).
+  mode?: 'full' | 'incremental';
 }
 export interface ReviewSnapshot extends ReviewSummary {
-  runId: number; day: string; capturedReviews: number; coverage: 'collecting' | 'complete' | 'partial';
+  runId: number; day: string; capturedReviews: number; coverage: 'collecting' | 'complete' | 'partial' | 'incremental';
   latestReviewDate: string | null; latestReviewDateRaw: string;
   previousCapturedAt: string | null; ratingsDelta: number | null; writtenDelta: number | null; ratingOnlyDelta: number | null;
 }

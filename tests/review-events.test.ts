@@ -226,6 +226,7 @@ test('a login prompt ends that product run with one notification instead of paus
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
   reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return { status: 'login' as const, title: '', summary: null, entries: [], hasNext: false, listLoaded: false }; } });
+    queue.gapMs = () => 0;
   queue.events = events;
   try {
     // 08:30 Beijing today: runs of an earlier day are closed as crossed-day partials
@@ -256,6 +257,7 @@ test('collect all runs every enabled product one after another', async () => {
   store.db.prepare('UPDATE review_targets SET active=0 WHERE asin=?').run('B0GZVZZJDL');
   const visited: string[] = [];
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(a: string) {
+    queue.gapMs = () => 0;
     visited.push(a);
     return { status: 'ready' as const, title: 'ILIFE', entries: [], hasNext: false, listLoaded: true, summary: { ...summary(1, 0, new Date().toISOString()), asin: a } };
   } });
@@ -278,5 +280,61 @@ test('collect all stops at a login prompt instead of failing every product', asy
     while (queue.processing) await queue.processing;
     assert.equal(visited.length, 1);
     assert.equal(queue.pending.length, 0);
+  } finally { await queue.stop(); store.close(); }
+});
+test('an incremental run counts as done, never treats unread older reviews as missing, and keeps earlier screenshots', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  const shot = (n: string) => `2026-10-16/B0HB8ZSCD2-${n.repeat(8)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(12)}.png`;
+  let entries = [review('R1', 5, { image: shot('a') }), review('R2', 4, { image: shot('b') }), review('R3', 2, { image: shot('c') })];
+  let mode: 'full' | 'incremental' = 'full'; let known: Map<string, string> | undefined;
+  const page = () => ({ status: 'ready' as const, title: 'ILIFE V2', mode, entries, hasNext: false, listLoaded: true,
+    summary: { ...summary(4000, mode === 'full' ? entries.length : 3000, new Date().toISOString()), image: shot('d') } });
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(_a, _p, _s, _m, options) { known = options?.known; return page(); } });
+  queue.events = events;
+  try {
+    queue.start(asin); await queue.processing;
+    // now a big product: only the newest review is read (new R4), R1 unchanged without a new screenshot
+    mode = 'incremental'; entries = [review('R4', 1, { image: shot('e') }), review('R1', 5, { image: null })];
+    queue.start(asin); await queue.processing;
+    assert.deepEqual([...known!.keys()].sort(), ['R1', 'R2', 'R3']);
+    const run = reviews.lastRun(asin)!;
+    assert.deepEqual([run.status, run.mode], ['completed', 'incremental']);
+    assert.deepEqual(events.list({ unreadOnly: false }).map(e => `${e.type}:${e.reviewId}`), ['new_negative:R4']);
+    assert.deepEqual(reviews.entries(asin).filter(e => e.status !== 'active'), []);   // R2 / R3 not read, not missing
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R1')?.image, shot('a'));
+  } finally { await queue.stop(); store.close(); }
+});
+test('scheduled products are spaced out by a random 30-60 second pause', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return { status: 'ready' as const, title: '', summary: { ...summary(2, 1, new Date().toISOString()), image: 'x' }, entries: [], hasNext: false, listLoaded: true }; } });
+  try {
+    const morning = new Date(`${new Date().toISOString().slice(0, 10)}T00:30:00Z`);
+    assert.ok(queue.gapMs() >= 30000 && queue.gapMs() <= 60000);
+    queue.tick(morning); await queue.processing;
+    queue.tick(morning); assert.equal(queue.processing, null);                // too soon after the first product
+    queue.lastFinished -= 61000; queue.tick(morning); assert.ok(queue.processing); await queue.processing;
+  } finally { await queue.stop(); store.close(); }
+});
+test('incremental products have their Vine and negative reviews re-checked by link, a few per run, oldest check first', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  const img = '2026-10-16/B0HB8ZSCD2-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png';
+  let entries = [review('R1', 5), vine('R2', 5), review('R3', 2), review('R4', 4)];
+  let mode: 'full' | 'incremental' = 'full'; const checked: string[] = [];
+  const page = () => ({ status: 'ready' as const, title: 'ILIFE V2', mode, entries: entries.map(e => ({ ...e, image: img })), hasNext: false, listLoaded: true,
+    summary: { ...summary(4000, mode === 'full' ? entries.length : 3000, new Date().toISOString()), image: img } });
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page(); },
+    async checkReview(_a: string, reviewId: string) { checked.push(reviewId); return { status: reviewId === 'R2' ? 'gone' as const : 'live' as const, image: null }; } });
+  queue.events = events; queue.gapMs = () => 0;
+  try {
+    queue.start(asin); await queue.processing;
+    mode = 'incremental'; entries = [review('R5', 5)];
+    queue.start(asin); await queue.processing;
+    assert.deepEqual(checked.sort(), ['R2', 'R3']);                 // only Vine and ≤3★, R1/R4 untouched
+    assert.deepEqual(events.list({ unreadOnly: false }).filter(e => e.type === 'removed').map(e => e.reviewId), ['R2']);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R3')?.status, 'active');
   } finally { await queue.stop(); store.close(); }
 });

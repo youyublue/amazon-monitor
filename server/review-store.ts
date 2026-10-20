@@ -111,9 +111,12 @@ export class ReviewStore {
   lastRun(asin: string) { return this.decodeRun(this.db.prepare('SELECT * FROM review_runs WHERE asin=? ORDER BY id DESC LIMIT 1').get(asin)); }
   updateRun(run: ReviewRun) { this.db.prepare('UPDATE review_runs SET status=?,payload=? WHERE id=?').run(run.status, JSON.stringify(run), run.id); }
   saveEntry(entry: ReviewEntry, runId: number) {
-    const existing = this.db.prepare('SELECT 1 FROM review_entries WHERE asin=? AND reviewId=?').get(entry.asin, entry.reviewId);
+    const existing = this.db.prepare('SELECT payload FROM review_entries WHERE asin=? AND reviewId=?').get(entry.asin, entry.reviewId);
     this.db.prepare('INSERT INTO review_captures(asin,reviewId,runId,capturedAt,payload) VALUES(?,?,?,?,?) ON CONFLICT(runId,reviewId) DO NOTHING').run(entry.asin, entry.reviewId, runId, entry.capturedAt, JSON.stringify(entry));
-    this.db.prepare('INSERT INTO review_entries(asin,reviewId,firstSeen,lastSeen,payload) VALUES(?,?,?,?,?) ON CONFLICT(asin,reviewId) DO UPDATE SET lastSeen=excluded.lastSeen,payload=excluded.payload').run(entry.asin, entry.reviewId, entry.capturedAt, entry.capturedAt, JSON.stringify(entry));
+    // An unchanged review seen again without a new screenshot keeps its last one on the review itself.
+    let latest = entry;
+    if (existing && !entry.image) { const before = JSON.parse(String(existing.payload)) as ReviewEntry; if (before.image) latest = { ...entry, image: before.image }; }
+    this.db.prepare('INSERT INTO review_entries(asin,reviewId,firstSeen,lastSeen,payload) VALUES(?,?,?,?,?) ON CONFLICT(asin,reviewId) DO UPDATE SET lastSeen=excluded.lastSeen,payload=excluded.payload').run(entry.asin, entry.reviewId, entry.capturedAt, entry.capturedAt, JSON.stringify(latest));
     return !existing;
   }
   entries(asin: string): ReviewEntry[] {

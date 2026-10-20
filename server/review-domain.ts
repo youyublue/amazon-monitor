@@ -53,6 +53,16 @@ export function reviewLinkStatus(page: { httpStatus: number | null; hasReview: b
   if (page.hasReview) return 'live';
   return page.httpStatus === 404 || page.notFound ? 'gone' : 'unknown';
 }
+// Products with many reviews are followed incrementally: each run reads the newest reviews only,
+// down to ones already known (the first run keeps the newest 50), instead of the whole history.
+export const fullReviewLimit = 200;
+export const reviewMode = (writtenTotal: number | null | undefined) => writtenTotal != null && writtenTotal > fullReviewLimit ? 'incremental' as const : 'full' as const;
+export function incrementalDone(loadedIds: string[], known: Map<string, string>) {
+  if (loadedIds.length >= 200) return true;
+  return known.size ? loadedIds.some(id => known.has(id)) : loadedIds.length >= 50;
+}
+// What a review says; a different signature means it was edited.
+export const reviewSignature = (e: { rating: number | null; title: string; body: string }) => `${e.rating ?? ''}|${e.title.trim()}|${e.body.trim()}`;
 export function reviewKind(badges: string, body: string, title: string): ReviewEntry['kind'] {
   if (/Amazon Vine Customer Review of Free Product|(?:Amazon\s+)?Vine Kundenrezension eines kostenlosen Produkts/i.test(badges)) return 'VINE';
   if (/\bVerified Purchase\b|Verifizierter Kauf/i.test(badges)) return 'VP';

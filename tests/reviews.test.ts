@@ -206,6 +206,7 @@ test('reviews run in their own Beijing-time slots, twice a day by default', () =
 test('each target is claimed once per review slot and again in the next slot', async () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+    queue.gapMs = () => 0;
   try {
     const morning = new Date('2026-10-16T00:30:00Z'); const evening = new Date('2026-10-16T12:30:00Z');
     queue.tick(morning); await queue.processing; const first = reviews.lastRun(asin)!;
@@ -282,4 +283,17 @@ test('reviews of other colours captured by old all-variant runs are found, and f
     const old = reviews.snapshots(asin).find(s => s.runId === family.id)!;
     assert.deepEqual([old.ratingsTotal, old.writtenTotal, old.familyWrittenTotal], [4300, null, 3136]);
   } finally { store.close(); }
+});
+
+test('products above 200 written reviews switch to incremental mode, which stops at reviews already known', async () => {
+  const { reviewMode, incrementalDone, reviewSignature } = await import('../server/review-domain.ts');
+  assert.equal(reviewMode(200), 'full'); assert.equal(reviewMode(201), 'incremental'); assert.equal(reviewMode(null), 'full');
+  const known = new Map([['R9', 'x'], ['R8', 'y']]);
+  assert.equal(incrementalDone(['R1', 'R2'], known), false);
+  assert.equal(incrementalDone(['R1', 'R2', 'R9'], known), true);              // reached what we already have
+  assert.equal(incrementalDone(Array.from({ length: 49 }, (_, i) => `N${i}`), new Map()), false);
+  assert.equal(incrementalDone(Array.from({ length: 50 }, (_, i) => `N${i}`), new Map()), true); // first run: newest 50 only
+  assert.equal(incrementalDone(Array.from({ length: 200 }, (_, i) => `N${i}`), known), true);    // hard cap
+  assert.equal(reviewSignature({ rating: 5, title: 'Great', body: 'Works' }), reviewSignature({ rating: 5, title: 'Great', body: 'Works' }));
+  assert.notEqual(reviewSignature({ rating: 5, title: 'Great', body: 'Works' }), reviewSignature({ rating: 2, title: 'Great', body: 'Works' }));
 });
