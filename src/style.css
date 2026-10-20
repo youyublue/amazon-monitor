@@ -275,3 +275,7 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .review-filters-secondary select{height:28px;padding:0 6px;border:1px solid #dbe3d9;border-radius:6px;background:#fff;font:inherit;font-size:12px}
 .review-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:760px){.top-right .top-meta{display:none}.bell-panel{position:fixed;top:60px;right:12px;left:12px;width:auto}.review-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Read-only accounts (public address): everything that changes data is hidden; the server refuses it anyway. */
+.read-only .write-action, .read-only .heading-actions, .read-only .product-update, .read-only .run-actions, .read-only .review-detail-actions button, .read-only .bell-head .text-button, .read-only .bell-item > .text-button { display: none !important; }
+.read-only .brand-chip { pointer-events: none; }
+.account-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted, #6b7570); white-space: nowrap; }

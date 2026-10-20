@@ -35,7 +35,9 @@ const detectedMarkets = (text: string, fallback: Market = 'US') => {
 const lanMode = !['127.0.0.1', 'localhost'].includes(window.location.hostname);
 async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await response.json(); if (!response.ok) throw new Error(data.error || '请求失败，请重试'); return data;
+  const data = await response.json();
+  if (response.status === 401 && data.login) { location.href = '/login'; throw new Error(data.error); }
+  if (!response.ok) throw new Error(data.error || '请求失败，请重试'); return data;
 }
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -234,11 +236,12 @@ function App() {
       </button>
     </td>;
   }
-  return <div className="app-shell">
+  const account = data?.account; const readOnly = account?.role === 'viewer';
+  return <div className={`app-shell${readOnly ? ' read-only' : ''}`}>
     <aside className="sidebar"><div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/><div>ASIN 日记<small>Amazon Monitor</small></div></div>
       <div className="workspace"><span className="status-dot"/> {lanMode ? '局域网访问' : '本地工作区'} <span className="local-label">{lanMode ? 'LAN' : 'LOCAL'}</span></div>
       <p className="nav-label">每日观察</p><nav><button className={view === 'overview' ? 'selected' : ''} aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><Icon name="grid"/>每日总览</button><button className={view === 'reviews' ? 'selected' : ''} aria-current={view === 'reviews' ? 'page' : undefined} onClick={() => { setView('reviews'); setTableFocused(false); }}><Icon name="list"/>新品评论记录</button></nav>
-      <p className="nav-label">管理</p><nav><button onClick={() => setDialog('manage')}><Icon name="list"/>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button><button onClick={openSettings}><Icon name="settings"/>采集设置</button></nav>
+      <p className="nav-label write-action">管理</p><nav className="write-action"><button onClick={() => setDialog('manage')}><Icon name="list"/>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button><button onClick={openSettings}><Icon name="settings"/>采集设置</button></nav>
       <div className="sidebar-bottom"><div className="schedule-label"><Icon name="clock" size={17}/>下次价格巡检</div>{(() => {
         if (!data) return <strong>—</strong>;
         const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
@@ -250,7 +253,7 @@ function App() {
         return <><strong>{tomorrow ? <small className="schedule-day">明天</small> : null}{label}<span>{countdownText(next.getTime() - clock)}</span></strong><p>{every} · 北京时间{run?.status === 'paused' ? ' · 当前任务暂停中' : ''}<br/>电脑与程序保持运行时执行</p></>;
       })()}<div className="market-label">US / DE / JP / MX <span>四个站点</span></div></div>
     </aside>
-    <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : '新品评论记录'}</div><div className="top-right"><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span><NotificationBell unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/></div></header>
+    <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : '新品评论记录'}</div><div className="top-right"><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span>{account && <span className="account-chip">{account.username}{readOnly ? ' · 只读' : ''}<button type="button" className="text-button" onClick={async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; }}>退出</button></span>}<NotificationBell readOnly={readOnly} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/></div></header>
       {data && data.marketsVersion === 1 && data.reviewEventsVersion !== 2 && <div className="restart-alert top-restart">新品评论监控已更新（逐条追踪、按原链接确认掉评、差评通知、每天两次采集），后台仍是旧版本。请在原 iTerm2 窗口按 Ctrl+C，再运行原启动脚本。</div>}
       {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : <div className="content"><div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · DAILY TRACKER</div><h1>每日总览</h1><p>同一商品的价格、活动、评分和评价，一眼看全。</p></div><div className="heading-actions"><button className="button" onClick={() => openAdd(false)}><Icon name="plus" size={17}/>添加 ASIN</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}><Icon name="play" size={16}/>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button></div></div>
         {data && data.settings.priceIntervalHours == null && <div className="restart-alert">页面已更新，后台仍是旧版。请在原 iTerm2 启动窗口停止并重新运行启动脚本；重启后高频巡检和“当日曾有”活动汇总才会生效。</div>}

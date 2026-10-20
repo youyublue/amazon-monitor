@@ -9,7 +9,7 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
 }
 
 // In-app notifications for review events (new negative reviews, removals, login prompts, daily summaries).
-export function NotificationBell({ unread, onOpenEvent, onChanged }: { unread: number; onOpenEvent: (event: ReviewEvent) => void; onChanged: () => void }) {
+export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = false }: { unread: number; onOpenEvent: (event: ReviewEvent) => void; onChanged: () => void; readOnly?: boolean }) {
   const [open, setOpen] = useState(false); const [showAll, setShowAll] = useState(false);
   const [events, setEvents] = useState<ReviewEvent[] | null>(null); const [targets, setTargets] = useState<ReviewTarget[]>([]);
   const [error, setError] = useState(''); const wrap = useRef<HTMLDivElement>(null);
@@ -42,7 +42,7 @@ export function NotificationBell({ unread, onOpenEvent, onChanged }: { unread: n
       <div className="bell-list">{events?.map(event => {
         const text = describeEvent(event);
         return <div className={`bell-item severity-${event.severity}${event.readAt ? ' read' : ''}`} key={event.id}>
-          <button type="button" className="bell-item-main" onClick={() => { if (!event.readAt) void markRead([event.id]); onOpenEvent(event); setOpen(false); }}>
+          <button type="button" className="bell-item-main" onClick={() => { if (!event.readAt && !readOnly) void markRead([event.id]); onOpenEvent(event); setOpen(false); }}>
             <strong>{text.title}</strong><span>{label(event.asin)} · {stamp(event.createdAt)}</span><p>{text.detail}</p>
           </button>
           {!event.readAt && <button type="button" className="text-button" onClick={() => markRead([event.id])}>标为已读</button>}

@@ -43,6 +43,7 @@ test('the public address is accepted as a host, with its https origin for writes
 test('the public access settings must be complete, or the public address stays closed', () => {
   assert.equal(publicAccessConfig(null), null);
   assert.deepEqual(publicAccessConfig({ publicHost: 'Monitor.YouyuBlue.top', team: 'youyublue.cloudflareaccess.com', aud }), { publicHost: 'monitor.youyublue.top', team, aud });
+  assert.deepEqual(publicAccessConfig({ publicHost: 'monitor.youyublue.top' }), { publicHost: 'monitor.youyublue.top' });
   assert.throws(() => publicAccessConfig({ publicHost: 'monitor.youyublue.top', team: '', aud }));
   assert.throws(() => publicAccessConfig({ publicHost: 'monitor.youyublue.top', team: 'evil.example.com', aud }));
   assert.throws(() => publicAccessConfig({ publicHost: 'http://monitor.youyublue.top', team, aud }));

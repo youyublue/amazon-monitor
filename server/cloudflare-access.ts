@@ -2,9 +2,9 @@ import { createPublicKey, verify, type JsonWebKey, type KeyObject } from 'node:c
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-// Public access goes through a Cloudflare Tunnel guarded by Cloudflare Access (email login).
-// Every request to the public address must carry Access's signed login token; anything else is refused.
-export interface PublicAccess { publicHost: string; team: string; aud: string }
+// Public access goes through a Cloudflare Tunnel. People log in with this app's own accounts;
+// optionally (team + aud set) Cloudflare Access must also have let the request through.
+export interface PublicAccess { publicHost: string; team?: string; aud?: string }
 
 export function publicAccessConfig(raw: unknown): PublicAccess | null {
   if (raw == null) return null;
@@ -13,6 +13,7 @@ export function publicAccessConfig(raw: unknown): PublicAccess | null {
   const team = typeof value.team === 'string' ? value.team.trim().toLowerCase() : '';
   const aud = typeof value.aud === 'string' ? value.aud.trim() : '';
   if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(publicHost)) throw new Error('公网地址格式错误，例如 monitor.youyublue.top');
+  if (!team && !aud) return { publicHost };
   if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)) throw new Error('Cloudflare Access 团队域名格式错误，例如 youyublue.cloudflareaccess.com');
   if (!/^[a-f0-9]{64}$/.test(aud)) throw new Error('Cloudflare Access 应用的 AUD 标签格式错误（64 位十六进制）');
   return { publicHost, team, aud };
@@ -41,7 +42,7 @@ async function keyFor(team: string, kid: string, load: FetchKeys, now: number) {
   return cached.keys.get(kid) ?? null;
 }
 
-export async function verifyAccessJwt(token: string | undefined, config: PublicAccess, load: FetchKeys = fetchKeys, now = Date.now()): Promise<{ email: string } | null> {
+export async function verifyAccessJwt(token: string | undefined, config: Required<PublicAccess>, load: FetchKeys = fetchKeys, now = Date.now()): Promise<{ email: string } | null> {
   try {
     const parts = token?.split('.');
     if (!parts || parts.length !== 3) return null;

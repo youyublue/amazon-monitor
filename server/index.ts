@@ -12,6 +12,8 @@ import { exportWorkbook } from './export.ts';
 import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
 import { evidenceImagePattern } from './screenshot-store.ts';
 import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
+import { Accounts, LoginLimiter, canWrite, type Account } from './auth.ts';
+import { loginPage } from './login-page.ts';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
 import { VisitGate } from './visit-gate.ts';
 import { ReviewStore } from './review-store.ts';
@@ -39,14 +41,28 @@ const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = r
 const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
+const accounts = new Accounts(store.db); const loginLimiter = new LoginLimiter();
+const sessionCookie = 'asin_session';
+const cookie = (req: express.Request, name: string) => req.headers.cookie?.split(';').map(c => c.trim().split('=')).find(([k]) => k === name)?.[1];
+const isPublic = (req: express.Request) => Boolean(publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost);
 const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
 app.use(async (req, res, next) => {
   if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
-  // Public address: only requests that passed Cloudflare Access (email login) get through; no local password on top.
-  if (publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost) {
-    const header = req.headers['cf-access-jwt-assertion'];
-    if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, publicAccess)) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
-    res.setHeader('Cache-Control', 'no-store'); next(); return;
+  // Public address: this app's own accounts (admin or read-only); optionally Cloudflare Access first.
+  if (publicAccess && isPublic(req)) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (publicAccess.team && publicAccess.aud) {
+      const header = req.headers['cf-access-jwt-assertion'];
+      if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, { publicHost: publicAccess.publicHost, team: publicAccess.team, aud: publicAccess.aud })) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
+    }
+    if ((req.method === 'GET' && (req.path === '/login' || req.path === '/logo.svg')) || (req.method === 'POST' && req.path === '/api/login')) { next(); return; }
+    const account = accounts.session(cookie(req, sessionCookie));
+    if (!account) {
+      if (req.method === 'GET' && !req.path.startsWith('/api/')) { res.redirect(302, '/login'); return; }
+      res.status(401).json({ error: '登录已失效，请重新登录', login: true }); return;
+    }
+    if (!canWrite(account.role, req.method, req.path)) { res.status(403).json({ error: '只读账号不能修改或采集，只能查看和导出' }); return; }
+    res.locals.account = account; next(); return;
   }
   if (access.password && !basicAuthorized(req.headers.authorization, access.password)) {
     res.setHeader('WWW-Authenticate', 'Basic realm="ASIN Diary", charset="UTF-8"');
@@ -64,13 +80,31 @@ const range = (query: express.Request['query']) => {
   const days = Array.from({ length: diff + 1 }, (_, i) => new Date(Date.parse(from) + i * 86400000).toISOString().slice(0, 10));
   return { from, to, days, today };
 };
+app.get('/login', (req, res) => { if (!isPublic(req)) { res.redirect(302, '/'); return; } res.type('html').send(loginPage); });
+app.post('/api/login', async (req, res) => {
+  if (!isPublic(req)) throw new Error('只有公网地址需要登录');
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase().slice(0, 64) : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const forwarded = req.headers['cf-connecting-ip'];
+  const ip = typeof forwarded === 'string' ? forwarded : req.socket.remoteAddress || '';
+  if (loginLimiter.blocked(ip, username)) { res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试' }); return; }
+  const account = await accounts.login(username, password);
+  if (!account) { loginLimiter.fail(ip, username); res.status(401).json({ error: '用户名或密码错误' }); return; }
+  loginLimiter.clear(username);
+  res.setHeader('Set-Cookie', `${sessionCookie}=${accounts.createSession(account.username)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${7 * 86400}`);
+  res.json({ username: account.username, role: account.role });
+});
+app.post('/api/logout', (req, res) => {
+  accounts.endSession(cookie(req, sessionCookie));
+  res.setHeader('Set-Cookie', `${sessionCookie}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`); res.json({ ok: true });
+});
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
 app.get('/api/dashboard', (req, res) => {
   const { from, to, days, today } = range(req.query);
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount() });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(), account: res.locals.account ? { username: (res.locals.account as Account).username, role: (res.locals.account as Account).role } : null });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -160,7 +194,7 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
 let listenersReady = 0;
 const onListening = () => {
   if (++listenersReady < (access.password ? 2 : 1)) return;
-  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（Cloudflare 邮箱登录）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（账号密码登录；账号 ${accounts.list().length} 个）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
   imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
