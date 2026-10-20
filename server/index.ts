@@ -11,6 +11,7 @@ import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
 import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
 import { evidenceImagePattern } from './screenshot-store.ts';
+import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
 import { VisitGate } from './visit-gate.ts';
 import { ReviewStore } from './review-store.ts';
@@ -37,9 +38,16 @@ queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
+const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
 const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
+  // Public address: only requests that passed Cloudflare Access (email login) get through; no local password on top.
+  if (publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost) {
+    const header = req.headers['cf-access-jwt-assertion'];
+    if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, publicAccess)) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
+    res.setHeader('Cache-Control', 'no-store'); next(); return;
+  }
   if (access.password && !basicAuthorized(req.headers.authorization, access.password)) {
     res.setHeader('WWW-Authenticate', 'Basic realm="ASIN Diary", charset="UTF-8"');
     res.status(401).send('请输入局域网访问密码'); return;
@@ -152,7 +160,7 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
 let listenersReady = 0;
 const onListening = () => {
   if (++listenersReady < (access.password ? 2 : 1)) return;
-  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（Cloudflare 邮箱登录）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
   imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }

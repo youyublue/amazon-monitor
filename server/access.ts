@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 
 // names: this Mac's own Bonjour name (e.g. ygp-macbook-air.local), accepted next to the LAN IP.
-export interface AccessConfig { host: string; password: string | null; names: string[] }
+export interface AccessConfig { host: string; password: string | null; names: string[]; publicHost?: string | null }
 
 export function privateIPv4(host: string): boolean {
   if (isIP(host) !== 4) return false;
@@ -20,6 +20,12 @@ export function accessConfig(env: NodeJS.ProcessEnv, localHostName?: string): Ac
 
 export function allowedRequestOrigin(access: AccessConfig, hostHeader: string | undefined, origin: string | undefined, method: string, port: number): boolean {
   const host = hostHeader?.split(':')[0].toLowerCase();
+  // The public address arrives through Cloudflare over https; its login is checked separately.
+  if (access.publicHost && host === access.publicHost) {
+    const own = `https://${access.publicHost}`;
+    if (origin && origin !== own) return false;
+    return ['GET', 'HEAD', 'OPTIONS'].includes(method) || origin === own;
+  }
   const allowedHosts = access.password ? [access.host, ...access.names, '127.0.0.1', 'localhost'] : ['127.0.0.1', 'localhost'];
   if (!host || !allowedHosts.includes(host)) return false;
   const allowedOrigins = allowedHosts.map(h => `http://${h}:${port}`);
