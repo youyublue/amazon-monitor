@@ -265,7 +265,7 @@ test('a Mexican page showing US dollars triggers one switch back to pesos', asyn
 
 // A fake persistent context: records close() and window moves made over CDP.
 function fakeContext(log: string[], name: string) {
-  const page = { isClosed: () => false, bringToFront: async () => { log.push(`${name}:front`); } };
+  const page = { isClosed: () => false, bringToFront: async () => { log.push(`${name}:front`); }, goto: async (url: string) => { log.push(`${name}:goto ${url}`); } };
   return {
     pages: () => [page], newPage: async () => page, on: () => {},
     close: async () => { log.push(`${name}:close`); },
@@ -279,7 +279,8 @@ test('the hidden German browser is launched once, parked between runs, and focus
   collector.focus = { frontmost: async () => 4242, activate: async pid => { log.push(`activate:${pid}`); }, hide: async pid => { log.push(`hide:${pid}`); }, unhide: async pid => { log.push(`unhide:${pid}`); }, pidOf: async () => 99 };
   await collector.open('DE', true, true);
   assert.deepEqual(log, ['launch:DE:headed', 'DE1:offscreen', 'hide:99', 'activate:4242']);
-  await collector.close();                       // end of a run: parked, not closed
+  await collector.close();                       // end of a run: parked on a blank page, not closed
+  assert.equal(log.at(-1), 'DE1:goto about:blank');
   await collector.open('US', false);              // US stays headless next to the parked window
   await collector.close();
   await collector.open('DE', true, true);         // next run reuses the hidden browser: no launch, no flash

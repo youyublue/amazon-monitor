@@ -164,7 +164,11 @@ export class Collector {
     const context = this.context; const page = this.page; const market = this.market; const park = this.visible === true && this.background && page && !page.isClosed() && market;
     this.context = null; this.page = null; this.market = null; this.visible = null; this.background = false; this.verificationAsin = null;
     const renderer = this.renderer; this.renderer = null; await renderer?.close().catch(() => {});
-    if (park && context) { this.parked.set(market, { context, page: page! }); return; }
+    if (park && context) {
+      // Leave the heavy product page so the idle hidden browser holds little memory until the next run.
+      await page!.goto('about:blank', { timeout: 10000 }).catch(() => {});
+      this.parked.set(market, { context, page: page! }); return;
+    }
     await context?.close().catch(() => {});
   }
   async shutdown() { await this.close(); const parked = [...this.parked.values()]; this.parked.clear(); await Promise.all(parked.map(p => p.context.close().catch(() => {}))); }
