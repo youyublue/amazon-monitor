@@ -62,14 +62,23 @@ start() {
   print "启动失败，最近日志："; tail -n 20 "$LOG"; return 1
 }
 
+# Collection browsers started by this project: their profile folder is inside this project's data/.
+# The user's own Chrome uses its own profile folder and is never matched.
+project_chromes() { ps -axo pid=,args= | grep -F -- "--user-data-dir=$PROJECT/data/" | grep -v -- '--type=' | grep -v grep | awk '{print $1}'; }
+close_chromes() {
+  local pids i; pids=($(project_chromes)); (( ${#pids} )) || return 0
+  kill -TERM $pids 2>/dev/null
+  for i in {1..20}; do [[ -z "$(project_chromes)" ]] && { print "已关闭 ${#pids} 个采集用 Chrome。"; return 0; }; sleep 0.5; done
+  kill -KILL $(project_chromes) 2>/dev/null; print "已强制关闭 ${#pids} 个采集用 Chrome。"
+}
 stop() {
   local pid i
-  if ! pid=$(service_pid); then print 'ASIN 日记没有在运行。'; rm -f "$PIDFILE"; return 0; fi
+  if ! pid=$(service_pid); then print 'ASIN 日记没有在运行。'; rm -f "$PIDFILE"; close_chromes; return 0; fi
   kill -INT $pid
-  for i in {1..60}; do kill -0 $pid 2>/dev/null || { rm -f "$PIDFILE"; print "已关闭（进程 $pid）。"; return 0; }; sleep 0.5; done
+  for i in {1..60}; do kill -0 $pid 2>/dev/null || { rm -f "$PIDFILE"; print "已关闭（进程 $pid）。"; close_chromes; return 0; }; sleep 0.5; done
   print '30 秒内没有退出，强制结束…'; kill -TERM $pid; sleep 3
   kill -0 $pid 2>/dev/null && kill -KILL $pid
-  rm -f "$PIDFILE"; print "已关闭（进程 $pid）。"
+  rm -f "$PIDFILE"; print "已关闭（进程 $pid）。"; close_chromes
 }
 
 status() {
