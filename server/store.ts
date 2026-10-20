@@ -155,6 +155,10 @@ export class Store {
     }
     if (patch.removed) this.db.prepare('UPDATE products SET active=0 WHERE asin=?').run(asin);
   }
+  // Enabled products with no record at all yet (e.g. added while the service was stopped).
+  neverCaptured(): string[] {
+    return this.db.prepare('SELECT asin FROM products p WHERE removed=0 AND active=1 AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.asin=p.asin) ORDER BY createdAt, rowid').all().map(r => String(r.asin));
+  }
   saveObservation(o: Observation, runId?: number) {
     const result = this.db.prepare('INSERT INTO observations(asin,day,capturedAt,status,runId,payload) VALUES(?,?,?,?,?,?)').run(o.asin, o.day, o.capturedAt, o.status, runId ?? null, JSON.stringify(o));
     return { ...o, id: Number(result.lastInsertRowid), runId };

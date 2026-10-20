@@ -164,6 +164,10 @@ const onListening = () => {
     const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible).map(p => p.market))];
     if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
   }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') {
+    // Every newly added product is checked once right away, however it was added.
+    try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
+  }
   if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
 };
 const server = app.listen(port, access.host, onListening);

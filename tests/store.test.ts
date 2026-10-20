@@ -280,3 +280,13 @@ test('products can be added to a named group and moved between groups', () => {
     assert.throws(() => store.addProducts(['B09NPJZ7F6'], {}, '', 'x'.repeat(41)));
   } finally { store.close(); }
 });
+
+test('products never captured are listed so they can be collected once', () => {
+  const store = new Store(':memory:');
+  try {
+    store.addProducts(['B0B5STCX1L', 'B08Z7Q5LCP', 'B09NPJZ7F6']);
+    store.updateProduct('B09NPJZ7F6', { active: false });
+    store.saveObservation({ ...failedObservation('B08Z7Q5LCP', '10001', 'x'), status: 'complete', error: null });
+    assert.deepEqual(store.neverCaptured(), ['B0B5STCX1L']);
+  } finally { store.close(); }
+});
