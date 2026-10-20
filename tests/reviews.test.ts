@@ -258,3 +258,28 @@ test('the overview carries each product\'s alerts and last run, and browser heal
     assert.deepEqual(reviews.browserHealth(), { loginNeeded: false, failures: 0, since: null });
   } finally { store.close(); }
 });
+
+test('reviews of other colours captured by old all-variant runs are found, and family counts are not shown as this variant\'s', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const asin = 'B0H9YZ491J'; reviews.addTarget(asin, 'US', 'V2黑色');
+    const filters = (format: string | null) => ({ sort: 'recent', reviewer: 'all_reviews', star: 'all_stars', media: 'all_contents', format });
+    const summary = (format: string | null, ratings: number, written: number, at: string) => ({ asin, capturedAt: at, average: 4, ratingsTotal: ratings, writtenTotal: written, ratingsRaw: '', writtenRaw: `${written} customer reviews`, stars: {}, filters: filters(format), filtersVerified: true, ratingOnlyEstimate: ratings - written, image: null, warning: null });
+    const entry = (reviewId: string, variant: string, date: string, at: string) => ({ asin, reviewId, author: 'A', title: 't', body: 'b', rating: 5, dateRaw: '', date, variant, badges: '', verifiedPurchase: true, vine: false, kind: 'VP' as const, hasMedia: false, url: '', capturedAt: at, image: null, warning: null });
+    const family = reviews.createRun(asin, 'scheduled', true, '2026-10-11');
+    reviews.saveSummary(summary('all_formats', 4300, 3136, '2026-10-11T00:50:00Z'), family.id, '');
+    for (const [id, variant, date] of [['RA4S1', 'Color: A4s', '2024-03-26'], ['RA4S2', 'Color: A4s', '2025-08-11'], ['RBLK0', 'Color: Black', '2026-10-11'], ['RBLK1', 'Color: Black', '2026-10-03']]) reviews.saveEntry(entry(id, variant, date, '2026-10-11T00:50:00Z'), family.id);
+    reviews.updateRun({ ...family, status: 'partial', finishedAt: '2026-10-11T00:51:00Z' });
+    const own = reviews.createRun(asin, 'manual', true, '2026-10-20');
+    reviews.saveSummary(summary('current_format', 4, 5, '2026-10-20T01:31:00Z'), own.id, '');
+    reviews.saveEntry(entry('RBLK1', 'Color: Black', '2026-10-03', '2026-10-20T01:31:00Z'), own.id);
+    // only the other colour's reviews; the black one seen only in the family run is still this variant's
+    assert.deepEqual(reviews.otherVariantEntries().map(e => e.reviewId).sort(), ['RA4S1', 'RA4S2']);
+    assert.equal(reviews.removeEntries(reviews.otherVariantEntries()), 2);
+    assert.deepEqual(reviews.entries(asin).map(e => e.reviewId).sort(), ['RBLK0', 'RBLK1']);
+    assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM review_captures WHERE reviewId LIKE 'RA4S%'").get()?.n, 0);
+    // the old family-wide snapshot keeps ratings but its written count is the family's, not this variant's
+    const old = reviews.snapshots(asin).find(s => s.runId === family.id)!;
+    assert.deepEqual([old.ratingsTotal, old.writtenTotal, old.familyWrittenTotal], [4300, null, 3136]);
+  } finally { store.close(); }
+});

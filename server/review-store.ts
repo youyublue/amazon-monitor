@@ -13,6 +13,12 @@ function reviewMarket(value: string): ReviewMarket {
   return value;
 }
 
+// Snapshots from old all-variant runs: ratings were family-wide either way, but their written count
+// was the whole family's, so it is reported as the family count and not as this variant's.
+function variantScope(s: ReviewSnapshot): ReviewSnapshot {
+  if (s.filters?.format !== 'all_formats') return s;
+  return { ...s, familyWrittenTotal: s.familyWrittenTotal ?? s.writtenTotal, familyWrittenRaw: s.familyWrittenRaw ?? s.writtenRaw, writtenTotal: null, writtenRaw: '', writtenDelta: null };
+}
 export class ReviewStore {
   db: DatabaseSync;
   constructor(db: DatabaseSync) {
@@ -115,8 +121,34 @@ export class ReviewStore {
   }
   captures(asin: string, reviewId: string): ReviewCapture[] { return this.db.prepare('SELECT * FROM review_captures WHERE asin=? AND reviewId=? ORDER BY capturedAt DESC,id DESC').all(asin, reviewId).map(r => ({ ...JSON.parse(String(r.payload)), id: Number(r.id), runId: Number(r.runId) })); }
   evidenceComplete(runId: number) { return this.db.prepare('SELECT payload FROM review_captures WHERE runId=?').all(runId).every(r => { const e: ReviewEntry = JSON.parse(String(r.payload)); return e.image && e.rating != null && e.date && e.title && (e.body || e.hasMedia) && e.kind !== 'UNKNOWN'; }); }
-  snapshots(asin: string, limit = 120): ReviewSnapshot[] { return this.db.prepare('SELECT payload FROM review_snapshots WHERE asin=? ORDER BY capturedAt DESC,runId DESC LIMIT ?').all(asin, limit).map(r => JSON.parse(String(r.payload))); }
-  snapshot(runId: number): ReviewSnapshot | null { const row = this.db.prepare('SELECT payload FROM review_snapshots WHERE runId=?').get(runId); return row ? JSON.parse(String(row.payload)) : null; }
+  snapshots(asin: string, limit = 120): ReviewSnapshot[] { return this.db.prepare('SELECT payload FROM review_snapshots WHERE asin=? ORDER BY capturedAt DESC,runId DESC LIMIT ?').all(asin, limit).map(r => variantScope(JSON.parse(String(r.payload)))); }
+  snapshot(runId: number): ReviewSnapshot | null { const row = this.db.prepare('SELECT payload FROM review_snapshots WHERE runId=?').get(runId); return row ? variantScope(JSON.parse(String(row.payload))) : null; }
+  // Old runs read every variant ("all_formats") and could keep reviews of other colours or merged models.
+  // A review counts as another variant's when it was only ever seen in such runs and its variant label
+  // differs from the one seen in this product's own current-variant runs.
+  otherVariantEntries(): { asin: string; reviewId: string; variant: string; date: string | null }[] {
+    const format = new Map(this.db.prepare('SELECT runId, payload FROM review_snapshots').all().map(r => [Number(r.runId), (JSON.parse(String(r.payload)) as ReviewSnapshot).filters?.format ?? null]));
+    const seen = new Map<string, Set<string | null>>();
+    for (const c of this.db.prepare('SELECT asin, reviewId, runId FROM review_captures').all()) {
+      const key = `${c.asin} ${c.reviewId}`; if (!seen.has(key)) seen.set(key, new Set());
+      seen.get(key)!.add(format.get(Number(c.runId)) ?? null);
+    }
+    const entries = this.db.prepare('SELECT asin, reviewId, payload FROM review_entries').all().map(r => ({ asin: String(r.asin), reviewId: String(r.reviewId), entry: JSON.parse(String(r.payload)) as ReviewEntry }));
+    const familyOnly = (e: { asin: string; reviewId: string }) => { const f = seen.get(`${e.asin} ${e.reviewId}`); return Boolean(f && f.size && [...f].every(v => v === 'all_formats')); };
+    const ownVariants = new Map<string, Set<string>>();
+    for (const e of entries) if (!familyOnly(e) && e.entry.variant) { if (!ownVariants.has(e.asin)) ownVariants.set(e.asin, new Set()); ownVariants.get(e.asin)!.add(e.entry.variant); }
+    return entries.filter(e => familyOnly(e) && ownVariants.has(e.asin) && e.entry.variant && !ownVariants.get(e.asin)!.has(e.entry.variant))
+      .map(e => ({ asin: e.asin, reviewId: e.reviewId, variant: e.entry.variant, date: e.entry.date }));
+  }
+  removeEntries(list: { asin: string; reviewId: string }[]) {
+    let removed = 0;
+    for (const { asin, reviewId } of list) {
+      this.db.prepare('DELETE FROM review_captures WHERE asin=? AND reviewId=?').run(asin, reviewId);
+      if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='review_events'").get()) this.db.prepare('DELETE FROM review_events WHERE asin=? AND reviewId=?').run(asin, reviewId);
+      removed += Number(this.db.prepare('DELETE FROM review_entries WHERE asin=? AND reviewId=?').run(asin, reviewId).changes);
+    }
+    return removed;
+  }
   saveSummary(summary: ReviewSummary, runId: number, title: string) {
     if (this.snapshot(runId)) return;
     const previous = this.snapshots(summary.asin).find(s => s.filtersVerified && s.ratingsTotal != null);
