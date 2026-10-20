@@ -34,7 +34,7 @@ function hidden(prompt: string): Promise<string> {
   });
 }
 async function askPassword() {
-  const first = await hidden('密码（至少 10 位）：'); const second = await hidden('再输入一次：');
+  const first = await hidden('密码（至少 8 位，含大写、小写、数字、符号中的至少两种）：'); const second = await hidden('再输入一次：');
   if (first !== second) throw new Error('两次输入的密码不一致');
   return first;
 }

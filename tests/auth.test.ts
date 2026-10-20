@@ -13,10 +13,15 @@ test('accounts store a salted password hash and log in only with the right passw
     assert.equal((await accounts.login('boss', 'correct horse 42'))?.role, 'admin');
     assert.equal(await accounts.login('boss', 'wrong password!!'), null);
     assert.equal(await accounts.login('nobody', 'correct horse 42'), null);
-    await assert.rejects(() => accounts.add('short', 'short', 'viewer'), /至少 10 位/);
+    await assert.rejects(() => accounts.add('short', 'Ab1', 'viewer'), /至少 8 位/);
+    await assert.rejects(() => accounts.add('plain', 'abcdefgh', 'viewer'), /至少两种/);
+    await assert.rejects(() => accounts.add('digits', '12345678', 'viewer'), /至少两种/);
+    await accounts.add('mixed', 'abcd1234', 'viewer');
+    await accounts.add('cases', 'abcdEFGH', 'viewer');
+    await accounts.add('symbol', 'abcdefg!', 'viewer');
     await assert.rejects(() => accounts.add('Bad Name!', 'long enough pw', 'viewer'), /用户名/);
     await assert.rejects(() => accounts.add('boss', 'another password', 'admin'), /已存在/);
-    assert.deepEqual(accounts.list().map(a => `${a.username}:${a.role}`), ['boss:admin', 'team:viewer']);
+    assert.deepEqual(accounts.list().map(a => `${a.username}:${a.role}`), ['boss:admin', 'cases:viewer', 'mixed:viewer', 'symbol:viewer', 'team:viewer']);
   } finally { store.close(); }
 });
 

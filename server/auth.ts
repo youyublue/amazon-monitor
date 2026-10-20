@@ -54,7 +54,10 @@ export class Accounts {
 }
 
 async function hash(password: string) {
-  if (typeof password !== 'string' || password.length < 10) throw new Error('密码至少 10 位');
+  if (typeof password !== 'string' || password.length < 8) throw new Error('密码至少 8 位');
+  // At least two kinds of: upper-case letters, lower-case letters, digits, symbols.
+  const kinds = [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(kind => kind.test(password)).length;
+  if (kinds < 2) throw new Error('密码需包含大写字母、小写字母、数字、符号中的至少两种');
   if (password.length > 200) throw new Error('密码最多 200 位');
   const salt = randomBytes(16);
   return `scrypt$${salt.toString('hex')}$${(await scrypt(password, salt, 64)).toString('hex')}`;
