@@ -8,6 +8,7 @@ import type { ReviewMarket } from '../shared/reviews.ts';
 import { allReviewFilters, exactReviewCount, expandAllReviews, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
 import { dayInShanghai } from './domain.ts';
 import { chromeCacheLimit } from './collector.ts';
+import { activatePid, chromePid, frontmostPid, hidePid } from './focus.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
 interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; stars: Record<string, number | null>; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
@@ -97,7 +98,34 @@ export class ReviewCollector {
     }
     return { status, image };
   }
+  // Amazon treats the background (headless) browser as signed out some hours after the last real-browser
+  // visit, while a real Chrome with the same profile is still signed in and renews the session. So a silent
+  // run that lands on the sign-in page first renews the session in a hidden real Chrome, then tries again.
   async capture(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
+    const first = await this.captureOnce(asin, pageNumber, silent, market);
+    if (first.status !== 'login' || !silent) return first;
+    const renewed = await this.refreshSession(asin, market);
+    console.log(`评论登录状态${renewed === 'ready' ? '已在隐藏浏览器中自动续期' : '续期失败（需要人工登录）'}：${asin}`);
+    return renewed === 'ready' ? this.captureOnce(asin, pageNumber, silent, market) : first;
+  }
+  async refreshSession(asin: string, market: ReviewMarket = 'US'): Promise<ReviewPage['status']> {
+    await this.close();
+    const profile = path.join(this.directory, 'review-browser-profile');
+    const front = await frontmostPid();
+    const context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
+    try {
+      const page = context.pages()[0] || await context.newPage();
+      // Out of sight at once: off the screen edge, hidden like ⌘H, and focus back to the user's app.
+      try { const cdp = await context.newCDPSession(page); const { windowId } = await cdp.send('Browser.getWindowForTarget'); await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: 20000, top: 20000 } }); await cdp.detach(); } catch { /* cosmetic */ }
+      const pid = await chromePid(profile); if (pid) await hidePid(pid); if (front) await activatePid(front);
+      await page.goto(reviewUrl(asin, 1, market), { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.locator('[data-hook="review"], #cm_cr-review_list, #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container').first().waitFor({ timeout: 12000 }).catch(() => {});
+      await page.waitForTimeout(3000);
+      return (await page.evaluate(readReviewPage)).status;
+    } catch { return 'login'; }
+    finally { await context.close().catch(() => {}); }
+  }
+  async captureOnce(asin: string, pageNumber: number, silent: boolean, market: ReviewMarket = 'US'): Promise<ReviewPage> {
     await this.open(!silent, market);
     const page = this.page!;
     const response = await page.goto(reviewUrl(asin, pageNumber, market), { waitUntil: 'domcontentloaded', timeout: 45000 });
