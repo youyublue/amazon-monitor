@@ -1,17 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Market } from '../shared/types.ts';
 import { marketConfig } from '../shared/markets.ts';
+import type { SalesMetrics } from '../shared/sales.ts';
+export type { SalesMetrics } from '../shared/sales.ts';
 
-// One day of one ASIN in one marketplace, from LingXing's "ASIN product performance" (by order date).
-// Ratios are fractions (0.2285 = 22.85 %); money is in the marketplace's own currency.
-export interface SalesMetrics {
-  units: number | null; orders: number | null; sales: number | null; currency: string;
-  sessions: number | null; cvr: number | null;
-  adSpend: number | null; adOrders: number | null; acos: number | null; acoas: number | null; tacos: number | null; roas: number | null;
-  clicks: number | null; impressions: number | null; ctr: number | null; cpc: number | null; adCvr: number | null;
-  stockDays: number | null; fbaStock: number | null; rating: number | null; reviews: number | null;
-  returnRate: number | null; grossProfit: number | null;
-}
 export interface SalesDay { market: Market; asin: string; day: string; metrics: SalesMetrics; fetchedAt: string }
 export interface SalesClient { call(toolId: string, params: Record<string, unknown>): Promise<any> }
 

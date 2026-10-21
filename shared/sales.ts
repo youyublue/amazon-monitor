@@ -1,0 +1,53 @@
+import type { Market } from './types.ts';
+import { marketConfig, markets } from './markets.ts';
+
+// One day of one ASIN in one marketplace, from LingXing's "ASIN product performance" (by local order date).
+// Ratios are fractions (0.2285 = 22.85 %); money is in the marketplace's own currency.
+export interface SalesMetrics {
+  units: number | null; orders: number | null; sales: number | null; currency: string;
+  sessions: number | null; cvr: number | null;
+  adSpend: number | null; adOrders: number | null; acos: number | null; acoas: number | null; tacos: number | null; roas: number | null;
+  clicks: number | null; impressions: number | null; ctr: number | null; cpc: number | null; adCvr: number | null;
+  stockDays: number | null; fbaStock: number | null; rating: number | null; reviews: number | null;
+  returnRate: number | null; grossProfit: number | null;
+}
+
+export type SalesAlertType = 'drop' | 'surge' | 'low_stock' | 'idle_ads' | 'acos_up';
+export const salesAlertLabels: Record<SalesAlertType, string> = { drop: '销量突然下跌', surge: '销量明显上涨', low_stock: '库存不够', idle_ads: '没销量还在花广告', acos_up: '广告变贵' };
+
+export interface SalesRules {
+  dropRatio: number; surgeRatio: number; minBaseline: number; baselineDays: number; recentDays: number;
+  stockDays: number; idleDays: number; idleSpend: Record<Market, number>; acosRisePoints: number; acosMinSpend: Record<Market, number>;
+}
+export const defaultSalesRules: SalesRules = {
+  dropRatio: 0.5, surgeRatio: 2, minBaseline: 3, baselineDays: 14, recentDays: 3, stockDays: 20, idleDays: 3,
+  idleSpend: { US: 30, DE: 30, JP: 4500, MX: 600 }, acosRisePoints: 5, acosMinSpend: { US: 100, DE: 100, JP: 15000, MX: 2000 },
+};
+export function normalizeSalesRules(value: unknown): SalesRules {
+  const v = (value && typeof value === 'object' ? value : {}) as Partial<SalesRules>;
+  const r: SalesRules = { ...defaultSalesRules, ...v, idleSpend: { ...defaultSalesRules.idleSpend, ...v.idleSpend }, acosMinSpend: { ...defaultSalesRules.acosMinSpend, ...v.acosMinSpend } };
+  const dayCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 60;
+  const money = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const ok = typeof r.dropRatio === 'number' && r.dropRatio > 0 && r.dropRatio < 1 && typeof r.surgeRatio === 'number' && r.surgeRatio > 1
+    && [r.baselineDays, r.recentDays, r.stockDays, r.idleDays].every(dayCount) && money(r.minBaseline) && money(r.acosRisePoints)
+    && markets.every(m => money(r.idleSpend[m]) && money(r.acosMinSpend[m]));
+  if (!ok) throw new Error('销量提醒规则格式不正确');
+  return r;
+}
+
+export function localDay(market: Market, now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: marketConfig[market].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+export const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+export function salesMoney(value: number | null, currency: string): string {
+  if (value == null || !currency) return '—';
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value);
+}
+
+export interface SalesAlert { type: SalesAlertType; asin: string; summary: string; context: string[] }
+export interface SalesRow { asin: string; label: string; image: string | null; days: Record<string, SalesMetrics> }
+// days: the 30 local days ending today (ascending); today is still in progress.
+export interface SalesView {
+  market: Market; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<Market, number>;
+  updatedAt: string | null; lastError: string | null; configured: boolean; rules: SalesRules;
+}
