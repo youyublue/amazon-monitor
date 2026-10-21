@@ -67,6 +67,6 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     const file = typeof req.query.file === 'string' ? req.query.file : '';
     const exists = safeReviewImage(file) && (store.db.prepare("SELECT 1 FROM review_captures WHERE json_extract(payload,'$.image')=? LIMIT 1").get(file) || store.db.prepare("SELECT 1 FROM review_snapshots WHERE json_extract(payload,'$.image')=? LIMIT 1").get(file));
     if (!exists) { res.status(404).json({ error: '这次评论记录没有截图' }); return; }
-    res.sendFile(path.join(directory, 'review-screenshots', file));
+    res.sendFile(path.join(directory, 'review-screenshots', file), { cacheControl: false });
   });
 }

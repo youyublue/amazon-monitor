@@ -15,6 +15,8 @@ import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
 import { Accounts, LoginLimiter, canWrite, type Account } from './auth.ts';
 import { loginPage } from './login-page.ts';
 import { syncOwnCatalog } from './catalog-sync.ts';
+import { cachePolicy, thumbnailFile } from './http-cache.ts';
+import compression from 'compression';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
 import { VisitGate } from './visit-gate.ts';
 import { ReviewStore } from './review-store.ts';
@@ -55,12 +57,12 @@ function syncCatalog() {
   } catch (error) { console.error('我方产品同步失败', error instanceof Error ? error.message : error); }
 }
 setInterval(syncCatalog, 60000).unref();
-const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
+const app = express(); app.disable('x-powered-by'); app.use(compression()); app.use(express.json({ limit: '64kb' }));
 app.use(async (req, res, next) => {
   if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
   // Public address: this app's own accounts (admin or read-only); optionally Cloudflare Access first.
   if (publicAccess && isPublic(req)) {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', cachePolicy(req.path));
     if (publicAccess.team && publicAccess.aud) {
       const header = req.headers['cf-access-jwt-assertion'];
       if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, { publicHost: publicAccess.publicHost, team: publicAccess.team, aud: publicAccess.aud })) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
@@ -78,7 +80,7 @@ app.use(async (req, res, next) => {
     res.setHeader('WWW-Authenticate', 'Basic realm="ASIN Diary", charset="UTF-8"');
     res.status(401).send('请输入局域网访问密码'); return;
   }
-  res.setHeader('Cache-Control', 'no-store'); next();
+  res.setHeader('Cache-Control', cachePolicy(req.path)); next();
 });
 const range = (query: express.Request['query']) => {
   const today = dayInShanghai(new Date());
@@ -125,7 +127,7 @@ app.get('/api/evidence/:id/image', (req, res) => {
   const row = store.db.prepare('SELECT * FROM observations WHERE id=?').get(id);
   const image = row ? store.decodeObservation(row).evidence?.image : null;
   if (!image || !evidenceImagePattern.test(image)) { res.status(404).json({ error: '这次记录没有保存截图' }); return; }
-  res.sendFile(path.join(dataDir, 'screenshots', image));
+  res.sendFile(path.join(dataDir, 'screenshots', image), { cacheControl: false });
 });
 app.post('/api/products', (req, res) => {
   if (req.body?.brand !== undefined && typeof req.body.brand !== 'string') throw new Error('品牌格式错误');
@@ -196,11 +198,17 @@ app.get('/api/export', async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
 });
 reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
-app.use('/product-images', express.static(path.join(dataDir, 'product-images')));
-app.use('/review-product-images', express.static(path.join(dataDir, 'review-product-images')));
-app.use(express.static(path.join(root, 'public')));
-app.use(express.static(path.join(root, 'dist')));
-app.get('/', (_req, res) => existsSync(path.join(root, 'dist/index.html')) ? res.sendFile(path.join(root, 'dist/index.html')) : res.status(503).send('请先运行 npm run build'));
+app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {
+  const file = await thumbnailFile(dataDir, String(req.params[0]), String(req.params[1]));
+  if (!file) { res.status(404).json({ error: '图片不存在' }); return; }
+  res.sendFile(file, { cacheControl: false });
+});
+// Cache-Control comes from cachePolicy (set in the access middleware), not from the static handler.
+app.use('/product-images', express.static(path.join(dataDir, 'product-images'), { cacheControl: false }));
+app.use('/review-product-images', express.static(path.join(dataDir, 'review-product-images'), { cacheControl: false }));
+app.use(express.static(path.join(root, 'public'), { cacheControl: false }));
+app.use(express.static(path.join(root, 'dist'), { cacheControl: false }));
+app.get('/', (_req, res) => existsSync(path.join(root, 'dist/index.html')) ? res.sendFile(path.join(root, 'dist/index.html'), { cacheControl: false }) : res.status(503).send('请先运行 npm run build'));
 app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { console.error(error.message); res.status(400).json({ error: error.message.includes('UNIQUE constraint') ? '该任务已经创建，请勿重复启动' : error.message }); });
 let listenersReady = 0;
 const onListening = () => {
