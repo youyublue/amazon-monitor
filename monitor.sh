@@ -27,7 +27,7 @@ lan_ip() {
 urls() {
   print "本机：http://127.0.0.1:$PORT"
   local ip; ip=$(lan_ip)
-  if [[ "$1" != local && -n "$ip" ]]; then print "局域网：http://$ip:$PORT 或 http://$(scutil --get LocalHostName 2>/dev/null | tr 'A-Z' 'a-z').local:$PORT（账号 admin，密码见“启动亚马逊监控-局域网.command”）"; fi
+  if [[ "$1" != local && -n "$ip" ]]; then print "局域网：http://$ip:$PORT 或 http://$(scutil --get LocalHostName 2>/dev/null | tr 'A-Z' 'a-z').local:$PORT（用各自账号登录）"; fi
   [[ -f data/cloudflare-access.json ]] && print "公网：https://$(sed -n 's/.*"publicHost" *: *"\([^"]*\)".*/\1/p' data/cloudflare-access.json)（账号密码登录）"
 }
 
@@ -39,14 +39,12 @@ start() {
   if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != 24 ]]; then print '需要 Node.js 24。'; return 1; fi
   [[ -d node_modules ]] || npm ci --no-audit --no-fund || { print '依赖安装失败'; return 1; }
   [[ -f dist/index.html ]] || npm run build || { print '构建失败'; return 1; }
-  unset MONITOR_LAN_HOST MONITOR_LAN_PASSWORD
+  unset MONITOR_LAN_HOST
   if [[ $mode == lan ]]; then
     local ip; ip=$(lan_ip)
     if [[ -z "$ip" ]]; then print '没有找到已连接 Wi-Fi 的局域网地址，改为只允许本机访问。'; mode=local
     else
       export MONITOR_LAN_HOST="$ip"
-      export MONITOR_LAN_PASSWORD="$(sed -n "s/^export MONITOR_LAN_PASSWORD=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" 启动亚马逊监控-局域网.command)"
-      [[ -n "$MONITOR_LAN_PASSWORD" ]] || { print '没能从“启动亚马逊监控-局域网.command”读到局域网密码'; return 1; }
     fi
   fi
   mkdir -p data/logs

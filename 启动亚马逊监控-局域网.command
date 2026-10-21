@@ -29,10 +29,8 @@ if [[ ! -f dist/index.html ]]; then
   npm run build || { read 'reply?构建失败。按回车关闭…'; exit 1; }
 fi
 export MONITOR_LAN_HOST="$lan_host"
-export MONITOR_LAN_PASSWORD='ilife123'
 print '本机网址：http://127.0.0.1:4317'
 print "局域网网址：http://$lan_host:4317"
-print '访问用户名：admin'
-print "访问密码：$MONITOR_LAN_PASSWORD"
+print '局域网和公网访问需用各自账号登录（在本机打开 127.0.0.1 免登录，可在“账号管理”里建账号）。'
 print '请手动在浏览器打开上述网址，并保持此终端窗口运行。'
 exec node server/index.ts
