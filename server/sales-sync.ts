@@ -43,14 +43,20 @@ export class SalesSync {
   }
   private notify(market: Market, products: { asin: string }[]) {
     const now = this.now(); if (localHour(market, now) < 9) return;
-    const yesterday = shiftDay(localDay(market, now), -1);
-    if (this.options.sales.state().notified[market] === yesterday) return;
+    const yesterday = shiftDay(localDay(market, now), -1); const state = this.options.sales.state();
+    if (state.notified[market] === yesterday) return;
+    // Only on data refreshed today: stale days would read as sales falling to zero.
+    const last = state.markets[market]?.lastSuccess;
+    if (!last || localDay(market, new Date(last)) !== localDay(market, now)) return;
     const days = Array.from({ length: 30 }, (_, i) => shiftDay(yesterday, i - 29));
     const wanted = new Set(products.map(p => p.asin)); const series = new Map<string, Record<string, any>>();
     for (const row of this.options.sales.days(market, days[0], yesterday)) if (wanted.has(row.asin)) series.set(row.asin, { ...series.get(row.asin), [row.day]: row.metrics });
     const alerts = salesAlerts(market, days, series, this.options.rules());
-    if (alerts.length) this.options.events.add('sales_alerts', '-', yesterday, { market, count: new Set(alerts.map(a => a.asin)).size, items: alerts.map(a => ({ asin: a.asin, type: a.type })) });
-    this.update(s => { s.notified[market] = yesterday; });
+    // Only anomalies that were not in the previous summary; a lasting one rings once.
+    const key = (a: { asin: string; type: string }) => `${a.asin}:${a.type}`; const before = new Set(state.reported?.[market] || []);
+    const fresh = alerts.filter(a => !before.has(key(a)));
+    if (fresh.length) this.options.events.add('sales_alerts', '-', yesterday, { market, count: new Set(fresh.map(a => a.asin)).size, items: fresh.map(a => ({ asin: a.asin, type: a.type })) });
+    this.update(s => { s.notified[market] = yesterday; s.reported = { ...s.reported, [market]: alerts.map(key) }; });
   }
   async tick() {
     const client = this.options.client(); if (this.busy || !client) return;

@@ -23,7 +23,7 @@ export function salesAlerts(market: Market, days: string[], series: Map<string, 
     const baselineDays = days.slice(-rules.recentDays - rules.baselineDays, -rules.recentDays);
     const recent = recentDays.reduce((s, d) => s + units(d), 0) / recentDays.length;
     const baseline = median(baselineDays.map(units));
-    if (baseline != null && baselineDays.filter(d => byDay[d]).length >= 7 && baseline >= rules.minBaseline) {
+    if (baseline != null && baseline > 0 && baselineDays.filter(d => byDay[d]).length >= 7 && baseline >= rules.minBaseline) {
       const change = (recent - baseline) / baseline;
       const text = `近 ${rules.recentDays} 天日均 ${round(recent)} 件，平时 ${round(baseline)} 件`;
       if (recent <= baseline * rules.dropRatio) found.push({ type: 'drop', asin, summary: `${text}（▼ ${Math.round(-change * 100)}%）`, context: [], weight: -change });

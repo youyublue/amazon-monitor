@@ -60,6 +60,12 @@ test('null and zero metrics never alert or divide', () => {
   assert.ok(alerts.every(a => !/NaN|Infinity/.test(a.summary)));
 });
 
+test('a zero usual level never gives a NaN drop, even with minBaseline 0', () => {
+  const rules = { ...defaultSalesRules, minBaseline: 0 };
+  const alerts = salesAlerts('DE', days, series('B0HGG56797', usual(0, [day(0), day(0), day(0)])), rules);
+  assert.deepEqual(alerts.filter(a => a.type === 'drop' || a.type === 'surge'), []);
+});
+
 test('localDay uses the marketplace time zone', () => {
   const now = new Date('2026-10-20T16:30:00Z');
   assert.equal(localDay('JP', now), '2026-10-21');

@@ -24,6 +24,8 @@ for (let i = 0; i < 30; i++) {
   sales.save('US', 'B0F4DKGRDN', day, salesMetrics({ volume: day >= shiftDay(yesterday, -2) ? 2 : 40, amount: '4000', spend: '400', sessions: 500, available_days: 30, currency_code: 'USD' }));
   sales.save('US', 'B0G5YDVR99', day, salesMetrics({ volume: 20, amount: '2000', spend: '200', sessions: 300, available_days: 12, currency_code: 'USD' }));
 }
+// The last refresh succeeded today, a later one failed: the header shows both.
+sales.setState({ markets: { US: { lastSuccess: new Date().toISOString(), lastError: '领星接口错误' } }, notified: {} });
 const app = express(); app.use(express.json());
 app.get('/api/dashboard', (req, res) => {
   const from = String(req.query.from); const to = String(req.query.to); const days = [];
@@ -45,6 +47,7 @@ try {
     await page.getByRole('heading', { name: '销量', exact: true }).waitFor();
     const cards = page.locator('.sales-alert');
     await cards.first().waitFor();
+    assert.match(await page.locator('.sales-content .page-heading p').innerText(), /领星更新失败：领星接口错误.*上次成功/);
     const text = await cards.allInnerTexts();
     assert.ok(text.some(t => t.includes('销量突然下跌') && t.includes('近 3 天日均 2 件，平时 40 件')), text.join('\n'));
     assert.ok(text.some(t => t.includes('库存不够') && t.includes('FBA 可售约 12 天')), text.join('\n'));

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Market } from '../shared/types';
 import { marketConfig, markets } from '../shared/markets';
-import { defaultSalesRules, salesAlertLabels, salesMoney, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
+import { salesAlertLabels, salesMoney, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
 import { thumbUrl } from '../shared/thumb';
 
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
@@ -51,7 +51,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
 
   return <div className="content sales-content">
     <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · SALES</div><h1>销量</h1>
-      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)} · 按当地下单日期` : '按当地下单日期，每 4 小时从领星更新'}</p></div>
+      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)} · 按当地下单日期` : '按当地下单日期，每 4 小时从领星更新'}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
     {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
@@ -97,7 +97,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
 export function SalesSettings() {
   const [status, setStatus] = useState<{ configured: boolean; host: string | null } | null>(null); const [text, setText] = useState('');
   const [rules, setRules] = useState<SalesRules | null>(null); const [message, setMessage] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { request<{ configured: boolean; host: string | null }>('/api/sales/lingxing').then(setStatus).catch(e => setError(e.message)); request<SalesView>('/api/sales?market=US').then(v => setRules(v.rules)).catch(() => setRules(defaultSalesRules)); }, []);
+  useEffect(() => { request<{ configured: boolean; host: string | null }>('/api/sales/lingxing').then(setStatus).catch(e => setError(e.message)); request<SalesRules>('/api/sales/rules').then(setRules).catch(e => setError(`读取提醒规则失败：${e.message}`)); }, []);
   const run = async (fn: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); setMessage(''); try { await fn(); setMessage(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const num = (key: keyof SalesRules, scale = 1) => <input type="number" min="0" step="any" value={Number(rules?.[key]) * scale} onChange={e => setRules({ ...rules!, [key]: Number(e.target.value) / scale })}/>;
   return <section className="sales-settings perm-settings">

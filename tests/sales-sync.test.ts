@@ -95,6 +95,35 @@ test('daily summary after 09:00 local, once', async () => {
   } finally { t.store.close(); }
 });
 
+test('a failing refresh after 09:00 sends no anomaly summary, and stale data is not read as a drop', async () => {
+  const client = fakeClient(); const t = setup([{ asin: 'B06XCPQTBS', market: 'JP' }], client, '2026-10-21T01:00:00Z');   // 10:00 JST
+  try {
+    seed(t.sales, 'JP', 'B06XCPQTBS', new Date('2026-10-17T01:00:00Z'));   // data ends 4 days ago
+    client.failWith('领星接口错误'); await t.sync.tick();
+    assert.equal(t.eventsOf('sales_sync_failed').length, 1); assert.equal(t.eventsOf('sales_alerts').length, 0);
+    assert.equal(t.sales.state().notified.JP, undefined);
+  } finally { t.store.close(); }
+});
+
+test('the bell only reports anomalies that are new since the last summary', async () => {
+  // Same drop on two days: one summary. A new low-stock alert on day 3: a summary with only that one.
+  const units = (d: string) => d >= '2026-10-18' ? 1 : 10;
+  const client = fakeClient((_a, d) => units(d)); const t = setup([{ asin: 'B06XCPQTBS', market: 'JP' }], client, '2026-10-21T00:30:00Z');
+  try {
+    seed(t.sales, 'JP', 'B06XCPQTBS', t.clock.now, units);
+    await t.sync.tick(); assert.equal(t.eventsOf('sales_alerts').length, 1);
+    t.later(24); await t.sync.tick(); assert.equal(t.eventsOf('sales_alerts').length, 1);
+    t.later(24);
+    // Day 3: LingXing now reports 5 days of stock left.
+    const original = client.call.bind(client);
+    client.call = async (toolId: string, params: Record<string, any>) => { const r = await original(toolId, params); for (const row of (r.list || []) as any[]) if (row.rdate === '2026-10-22') row.available_days = 5; return r; };
+    await t.sync.tick();
+    const events = t.eventsOf('sales_alerts');
+    assert.equal(events.length, 2);
+    assert.deepEqual(events[1].payload.items, [{ asin: 'B06XCPQTBS', type: 'low_stock' }]);
+  } finally { t.store.close(); }
+});
+
 test('no client configured → nothing happens', async () => {
   const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }], null, '2026-10-21T03:00:00Z');
   try { await t.sync.tick(); assert.deepEqual(t.sales.state(), { markets: {}, notified: {} }); } finally { t.store.close(); }

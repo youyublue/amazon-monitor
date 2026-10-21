@@ -5,7 +5,7 @@ import { normalizeSalesRules, type SalesMetrics, type SalesRules } from '../shar
 export type { SalesMetrics } from '../shared/sales.ts';
 
 // Progress of the scheduled LingXing refresh (meta key sales-sync).
-export interface SalesSyncState { markets: Partial<Record<Market, { lastSuccess?: string; lastAttempt?: string; lastError?: string | null }>>; notified: Partial<Record<Market, string>> }
+export interface SalesSyncState { markets: Partial<Record<Market, { lastSuccess?: string; lastAttempt?: string; lastError?: string | null }>>; notified: Partial<Record<Market, string>>; reported?: Partial<Record<Market, string[]>> }
 export interface SalesDay { market: Market; asin: string; day: string; metrics: SalesMetrics; fetchedAt: string }
 export interface SalesClient { call(toolId: string, params: Record<string, unknown>): Promise<any> }
 

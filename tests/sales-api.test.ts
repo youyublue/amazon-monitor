@@ -68,6 +68,24 @@ test('alerts carry what else changed in the period', async () => {
   } finally { t.close(); }
 });
 
+test('stale data ends the alert window at the last refreshed day', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN']); t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' });
+    const today = localDay('US', t.now);
+    for (let i = 5; i < 35; i++) t.sales.save('US', 'B0F4DKGRDN', shiftDay(today, -i), salesMetrics({ volume: 10 }));
+    t.sales.setState({ markets: { US: { lastSuccess: new Date(t.now.getTime() - 4 * 86400000).toISOString(), lastError: '领星接口错误' } }, notified: {} });
+    const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
+    assert.deepEqual(json.alerts, []); assert.equal(json.alertCounts.US, 0);
+    assert.equal(json.lastError, '领星接口错误'); assert.ok(json.updatedAt);
+  } finally { t.close(); }
+});
+
+test('rules can be read on their own', async () => {
+  const t = await setup();
+  try { assert.equal((await t.call('GET', '/api/sales/rules')).json.stockDays, 20); } finally { t.close(); }
+});
+
 test('rules are saved normalized and returned with the view', async () => {
   const t = await setup();
   try {

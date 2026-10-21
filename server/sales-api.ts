@@ -20,8 +20,12 @@ export function salesProducts(store: Store): { asin: string; market: Market }[] 
   return store.products(true).filter(p => !p.removed && !p.productGroup && isOwnBrand(p.brand || '')).map(p => ({ asin: p.asin, market: p.market }));
 }
 
+// Alerts end at the last complete day that was refreshed: yesterday, or earlier when LingXing updates have
+// been failing (stale days would otherwise read as sales falling to zero).
 function alertsFor(deps: SalesApiDeps, market: Market, now: Date) {
-  const yesterday = shiftDay(localDay(market, now), -1);
+  const last = deps.sales.state().markets[market]?.lastSuccess; const today = localDay(market, now);
+  const refreshedTo = last ? shiftDay(localDay(market, new Date(last)), -1) : null;
+  const yesterday = refreshedTo && refreshedTo < shiftDay(today, -1) ? refreshedTo : shiftDay(today, -1);
   const days = Array.from({ length: 30 }, (_, i) => shiftDay(yesterday, i - 29));
   const wanted = new Set(salesProducts(deps.store).filter(p => p.market === market).map(p => p.asin));
   const series = new Map<string, Record<string, SalesMetrics>>();
@@ -66,6 +70,7 @@ export function salesApi(app: Express, deps: SalesApiDeps) {
     if (deps.sync.busy) throw new Error('正在更新，请稍候');
     await deps.sync.refresh(market); res.json({ ok: true });
   });
+  app.get('/api/sales/rules', (_req, res) => { res.json(deps.sales.rules()); });
   app.put('/api/sales/rules', (req, res) => { res.json(deps.sales.setRules(req.body?.rules)); });
   app.get('/api/sales/lingxing', (_req, res) => {
     const config = lingxingConfig(deps.dataDir); const state = deps.sales.state().markets;
