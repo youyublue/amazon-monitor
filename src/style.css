@@ -329,3 +329,8 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .rv-cal-day dt{font-size:10px;color:var(--muted)}.rv-cal-day dd{margin:4px 0 0;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}.rv-cal-day dd b{font-size:11px;font-weight:500;margin-left:4px;color:#9aa69c}.rv-cal-day dd b.up{color:#3f8a62}.rv-cal-day dd b.down{color:#c0583c}.rv-cal-day dd.bad{color:#a5402a}
 .rv-cal tr.picked td{background:#f4f9f3}.rv-cal tbody tr{cursor:pointer}
 @media (max-width:900px){.rv-cal{padding:14px}.rv-cal-cell{min-height:52px;padding:5px}.rv-cal-date em{display:none}.rv-cal-lines i{display:none}.rv-cal-lines i.bad{display:block;font-size:9px}.rv-cal-cell.moved .rv-cal-date::after{content:"•";color:#3f8a62;margin-left:2px}.rv-cal-day dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Colours of one model grouped together */
+.rv-groups{display:flex;flex-direction:column;gap:18px;margin-bottom:26px}.rv-groups>.rv-grid,.rv-group .rv-grid{margin-bottom:0}
+.rv-group{border:1px solid var(--line);border-radius:18px;padding:14px;background:#f8faf6}
+.rv-group-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:2px 4px 12px}.rv-group-head strong{font-size:16px;font-weight:650}.rv-group-head span{font-size:12px;color:var(--muted)}
+.review-sku-edit{flex-wrap:wrap}.review-sku-edit p{flex-basis:100%;margin-top:4px}

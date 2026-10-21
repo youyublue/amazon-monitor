@@ -1,3 +1,4 @@
+import { isOwnBrand } from '../shared/catalog.ts';
 import type { Express } from 'express';
 import path from 'node:path';
 import { ReviewStore } from './review-store.ts';
@@ -32,15 +33,23 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     if (market !== undefined && typeof market !== 'string' || typeof sku !== 'string') throw new Error('站点或 SKU 格式错误');
     reviews.addTarget(asin, market as 'US' | 'DE' | undefined, sku); images.enqueue([asin]); res.json({ asin });
   });
+  // Every own-brand (ILIFE / EASINE) product of the main watch list, US and Germany.
+  app.post('/api/reviews/targets/import-own', (_req, res) => {
+    const own = store.products().filter(p => p.active && !p.productGroup && isOwnBrand(p.brand || '')).map(p => ({ asin: p.asin, market: p.market }));
+    const added = reviews.importTargets(own); images.enqueue(added);
+    res.json({ added, skipped: own.filter(p => p.market !== 'US' && p.market !== 'DE').length });
+  });
   app.patch('/api/reviews/targets/:asin', (req, res) => {
     const asin = String(req.params.asin);
     if (req.body?.active !== undefined && typeof req.body.active !== 'boolean') throw new Error('启用状态格式错误');
     if (req.body?.sku !== undefined && typeof req.body.sku !== 'string' || req.body?.market !== undefined && typeof req.body.market !== 'string') throw new Error('站点或 SKU 格式错误');
-    if (req.body?.sku !== undefined || req.body?.market !== undefined) {
-      reviews.updateTargetDetails(asin, { sku: req.body.sku, market: req.body.market }); images.enqueue([asin]);
+    for (const key of ['model', 'color'] as const) if (req.body?.[key] !== undefined && typeof req.body[key] !== 'string') throw new Error('型号或颜色格式错误');
+    if (req.body?.sku !== undefined || req.body?.market !== undefined || req.body?.model !== undefined || req.body?.color !== undefined) {
+      reviews.updateTargetDetails(asin, { sku: req.body.sku, market: req.body.market, model: req.body.model, color: req.body.color });
+      if (req.body?.sku !== undefined || req.body?.market !== undefined) images.enqueue([asin]);
     }
     if (req.body?.active !== undefined) reviews.updateTarget(asin, req.body.active);
-    if (req.body?.active === undefined && req.body?.sku === undefined && req.body?.market === undefined) throw new Error('请指定要修改的关注信息');
+    if ([req.body?.active, req.body?.sku, req.body?.market, req.body?.model, req.body?.color].every(v => v === undefined)) throw new Error('请指定要修改的关注信息');
     res.json({ ok: true });
   });
   app.post('/api/reviews/targets/:asin/image', (req, res) => {

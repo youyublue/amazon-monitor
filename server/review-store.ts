@@ -2,7 +2,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewCapture, ReviewDay, ReviewEntry, ReviewRun, ReviewSnapshot, ReviewSummary, ReviewTarget } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
 import { dayInShanghai } from './domain.ts';
+import { colorFromTitle, colorFromVariant, modelFromTitle } from '../shared/review-model.ts';
 
+function groupLabel(value: string) {
+  const label = value.trim();
+  if (label.length > 40 || /[\x00-\x1f\x7f]/.test(label)) throw new Error('型号和颜色最多 40 个字符，且不能包含换行或控制字符');
+  return label;
+}
 function reviewSku(value: string) {
   const sku = value.trim();
   if (sku.length > 80 || /[\x00-\x1f\x7f]/.test(sku)) throw new Error('SKU 名称最多 80 个字符，且不能包含换行或控制字符');
@@ -34,6 +40,8 @@ export class ReviewStore {
     if (!columns.has('market')) db.exec("ALTER TABLE review_targets ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
     if (!columns.has('sku')) db.exec("ALTER TABLE review_targets ADD COLUMN sku TEXT NOT NULL DEFAULT ''");
     if (!columns.has('image')) db.exec('ALTER TABLE review_targets ADD COLUMN image TEXT');
+    if (!columns.has('model')) db.exec("ALTER TABLE review_targets ADD COLUMN model TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('color')) db.exec("ALTER TABLE review_targets ADD COLUMN color TEXT NOT NULL DEFAULT ''");
     const entryColumns = new Set(db.prepare('PRAGMA table_info(review_entries)').all().map(row => String(row.name)));
     if (!entryColumns.has('status')) db.exec("ALTER TABLE review_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
     if (!entryColumns.has('missCount')) db.exec('ALTER TABLE review_entries ADD COLUMN missCount INTEGER NOT NULL DEFAULT 0');
@@ -49,7 +57,17 @@ export class ReviewStore {
       db.prepare("INSERT INTO meta VALUES('review-seeded-v1','true')").run();
     }
   }
-  targets(): ReviewTarget[] { return this.db.prepare('SELECT * FROM review_targets ORDER BY createdAt,asin').all().map(r => ({ ...r, active: Boolean(r.active) })) as unknown as ReviewTarget[]; }
+  // Model and colour: set by hand, else recognised from the review page / watch-list title and the reviews' variant label.
+  targets(): ReviewTarget[] {
+    const products = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'").get();
+    const rows = this.db.prepare(`SELECT t.*${products ? ', p.title AS listTitle' : ''} FROM review_targets t${products ? ' LEFT JOIN products p ON p.asin=t.asin' : ''} ORDER BY t.createdAt, t.asin`).all();
+    const variant = this.db.prepare("SELECT json_extract(payload,'$.variant') AS v, COUNT(*) AS n FROM review_entries WHERE asin=? AND status<>'removed' AND json_extract(payload,'$.variant')<>'' GROUP BY v ORDER BY n DESC LIMIT 1");
+    return rows.map(({ listTitle, model, color, ...r }) => {
+      const title = String(r.title || listTitle || '');
+      return { ...r, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
+        model: String(model || '') || modelFromTitle(title), color: String(color || '') || colorFromVariant(String(variant.get(r.asin)?.v || '')) || colorFromTitle(title) };
+    }) as unknown as ReviewTarget[];
+  }
   overview() {
     const counts = this.db.prepare(`SELECT COUNT(*) AS total,
       SUM(status='active' AND json_extract(payload,'$.rating')<=3) AS negative, SUM(status='removed') AS removed, SUM(status='suspected') AS suspected
@@ -80,14 +98,21 @@ export class ReviewStore {
       this.db.prepare('UPDATE review_targets SET active=1,sku=CASE WHEN ?<>\'\' THEN ? ELSE sku END WHERE asin=?').run(selectedSku, selectedSku, asin);
     } else this.db.prepare('INSERT INTO review_targets(asin,market,sku,createdAt) VALUES(?,?,?,?)').run(asin, selectedMarket, selectedSku, new Date().toISOString());
   }
+  // Adds products not tracked yet (US and German only: review collection supports those); returns the added ASINs.
+  importTargets(list: { asin: string; market: string }[]) {
+    const tracked = new Set(this.targets().map(t => t.asin)); const added: string[] = [];
+    for (const { asin, market } of list) if (!tracked.has(asin) && (market === 'US' || market === 'DE')) { this.addTarget(asin, market); tracked.add(asin); added.push(asin); }
+    return added;
+  }
   updateTarget(asin: string, active: boolean) { if (!this.db.prepare('UPDATE review_targets SET active=? WHERE asin=?').run(Number(active), asin).changes) throw new Error('评论关注商品不存在'); }
-  updateTargetDetails(asin: string, patch: { market?: ReviewMarket; sku?: string }) {
+  updateTargetDetails(asin: string, patch: { market?: ReviewMarket; sku?: string; model?: string; color?: string }) {
     const current = this.targets().find(t => t.asin === asin);
     if (!current) throw new Error('评论关注商品不存在');
     const market = patch.market === undefined ? current.market : reviewMarket(patch.market);
     const sku = patch.sku === undefined ? current.sku : reviewSku(patch.sku);
     if (market !== current.market && this.db.prepare('SELECT 1 FROM review_runs WHERE asin=? LIMIT 1').get(asin)) throw new Error('该 ASIN 已有评论历史，不能更换站点');
     this.db.prepare('UPDATE review_targets SET market=?,sku=?,image=CASE WHEN market<>? THEN NULL ELSE image END,title=CASE WHEN market<>? THEN \'\' ELSE title END WHERE asin=?').run(market, sku, market, market, asin);
+    for (const key of ['model', 'color'] as const) if (patch[key] !== undefined) this.db.prepare(`UPDATE review_targets SET ${key}=? WHERE asin=?`).run(groupLabel(patch[key]!), asin);
   }
   updateTargetImage(asin: string, market: ReviewMarket, image: string, title: string) {
     const valid = /^[A-Z0-9]{10}$/.test(asin) && (market === 'US' || market === 'DE') && (

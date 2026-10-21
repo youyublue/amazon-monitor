@@ -297,3 +297,33 @@ test('products above 200 written reviews switch to incremental mode, which stops
   assert.equal(reviewSignature({ rating: 5, title: 'Great', body: 'Works' }), reviewSignature({ rating: 5, title: 'Great', body: 'Works' }));
   assert.notEqual(reviewSignature({ rating: 5, title: 'Great', body: 'Works' }), reviewSignature({ rating: 2, title: 'Great', body: 'Works' }));
 });
+
+test('targets carry a model and colour: recognised from titles and reviews, or set by hand', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    store.addProducts(['B0F4DKGRDN', 'B0HB2HTNXQ']);
+    store.updateProduct('B0F4DKGRDN', { title: 'ILIFE V2 Robot Vacuum Cleaner, Tangle-Free Suction, White' });
+    store.updateProduct('B0HB2HTNXQ', { title: 'ILIFE A30s Plus Robot Vacuum, Self-Emptying Station, 10000Pa Max Suction' });
+    reviews.addTarget('B0F4DKGRDN', 'US'); reviews.addTarget('B0HB2HTNXQ', 'US');
+    const run = reviews.createRun('B0HB2HTNXQ', 'manual', true);
+    reviews.saveEntry({ asin: 'B0HB2HTNXQ', reviewId: 'R1', author: 'A', title: 't', body: 'b', rating: 5, dateRaw: '', date: '2026-10-01', variant: 'Color: Black', badges: '', verifiedPurchase: true, vine: false, kind: 'VP', hasMedia: false, url: '', capturedAt: '2026-10-19T00:00:00Z', image: null, warning: null }, run.id);
+    const pick = (asin: string) => { const t = reviews.targets().find(x => x.asin === asin)!; return [t.model, t.color]; };
+    assert.deepEqual(pick('B0F4DKGRDN'), ['V2', '白色']);
+    assert.deepEqual(pick('B0HB2HTNXQ'), ['A30s Plus', '黑色']);
+    reviews.updateTargetDetails('B0HB2HTNXQ', { model: 'A30s Plus 自集尘', color: '曜石黑' });
+    assert.deepEqual(pick('B0HB2HTNXQ'), ['A30s Plus 自集尘', '曜石黑']);
+    reviews.updateTargetDetails('B0HB2HTNXQ', { model: '', color: '' });   // cleared: back to recognised values
+    assert.deepEqual(pick('B0HB2HTNXQ'), ['A30s Plus', '黑色']);
+  } finally { store.close(); }
+});
+
+test('own-brand US and German products from the watch list can be added in one go, skipping ones already tracked', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    const before = reviews.targets().map(t => t.asin);
+    const added = reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }, { asin: 'B0F2TF7RJP', market: 'DE' }, { asin: before[0], market: 'US' }, { asin: 'B0HCY92VP5', market: 'JP' }]);
+    assert.deepEqual(added, ['B0F4DKGRDN', 'B0F2TF7RJP']);
+    assert.equal(reviews.targets().find(t => t.asin === 'B0F2TF7RJP')?.market, 'DE');
+    assert.deepEqual(reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }]), []);
+  } finally { store.close(); }
+});

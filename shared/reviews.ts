@@ -23,7 +23,8 @@ export interface ReviewPage {
   mode?: 'full' | 'incremental';
 }
 export type ReviewMarket = 'US' | 'DE';
-export interface ReviewTarget { asin: string; market: ReviewMarket; sku: string; title: string; image: string | null; active: boolean; createdAt: string }
+// model / color: what is shown (set by hand, else recognised); modelSet / colorSet: what was set by hand.
+export interface ReviewTarget { asin: string; market: ReviewMarket; sku: string; title: string; image: string | null; active: boolean; createdAt: string; model?: string; color?: string; modelSet?: string; colorSet?: string }
 export interface ReviewRun {
   id: number; asin: string; market: ReviewMarket; kind: 'manual' | 'scheduled'; day: string;
   status: 'running' | 'paused' | 'completed' | 'partial' | 'failed' | 'cancelled';
