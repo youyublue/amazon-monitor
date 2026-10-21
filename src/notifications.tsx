@@ -32,18 +32,18 @@ export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = fa
   }, [open]);
   const label = (asin: string) => { const target = targets.find(t => t.asin === asin); return target?.sku ? `${target.sku} · ${asin}` : asin; };
   return <div className="bell-wrap" ref={wrap}>
-    <button type="button" className="bell-button" aria-label={`评论通知，${unread} 条未读`} aria-expanded={open} onClick={() => setOpen(v => !v)}>
+    <button type="button" className="bell-button" aria-label={`通知，${unread} 条未读`} aria-expanded={open} onClick={() => setOpen(v => !v)}>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
       {unread > 0 && <span className="bell-count">{unread > 99 ? '99+' : unread}</span>}
     </button>
-    {open && <div className="bell-panel" role="dialog" aria-label="评论通知">
-      <div className="bell-head"><strong>评论通知</strong><div className="segmented" role="group" aria-label="通知范围"><button type="button" className={!showAll ? 'selected' : ''} onClick={() => setShowAll(false)}>未读 <span>{unread}</span></button><button type="button" className={showAll ? 'selected' : ''} onClick={() => setShowAll(true)}>全部</button></div><button type="button" className="text-button" disabled={!unread} onClick={() => markRead('all')}>全部已读</button></div>
+    {open && <div className="bell-panel" role="dialog" aria-label="通知">
+      <div className="bell-head"><strong>通知</strong><div className="segmented" role="group" aria-label="通知范围"><button type="button" className={!showAll ? 'selected' : ''} onClick={() => setShowAll(false)}>未读 <span>{unread}</span></button><button type="button" className={showAll ? 'selected' : ''} onClick={() => setShowAll(true)}>全部</button></div><button type="button" className="text-button" disabled={!unread} onClick={() => markRead('all')}>全部已读</button></div>
       {error && <p className="error small">{error}</p>}
       <div className="bell-list">{events?.map(event => {
         const text = describeEvent(event);
         return <div className={`bell-item severity-${event.severity}${event.readAt ? ' read' : ''}`} key={event.id}>
           <button type="button" className="bell-item-main" onClick={() => { if (!event.readAt && !readOnly) void markRead([event.id]); onOpenEvent(event); setOpen(false); }}>
-            <strong>{text.title}</strong><span>{label(event.asin)} · {stamp(event.createdAt)}</span><p>{text.detail}</p>
+            <strong>{text.title}</strong><span>{event.asin && event.asin !== '-' ? `${label(event.asin)} · ` : ''}{stamp(event.createdAt)}</span><p>{text.detail}</p>
           </button>
           {!event.readAt && <button type="button" className="text-button" onClick={() => markRead([event.id])}>标为已读</button>}
         </div>;

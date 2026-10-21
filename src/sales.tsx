@@ -53,7 +53,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
   const cellValue = (v: number) => metric === 'units' ? v.toLocaleString('en-US') : money(v);
 
   return <div className="content sales-content">
-    <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · SALES</div><h1>销量</h1>
+    <div className="page-heading"><div><h1>销量</h1>
       <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : '每 4 小时从领星更新'}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
@@ -87,7 +87,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
         <div className="sales-scroll" ref={heatRef}><table className="sales-heat"><thead><tr><th>产品</th>{heatDays.map(d => <th key={d} className="sales-day">{md(d)}{d === shown.today && <small>进行中</small>}</th>)}<th>近 7 天</th><th>环比</th></tr></thead><tbody>
           {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend';
             return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><strong>{r.label}</strong></td>{heatDays.map(d => { const v = Number(r.days[d]?.[metric]) || 0; const a = v ? 0.12 + 0.78 * Math.sqrt(v / heatMax) : 0;
-              return <td key={d} className="sales-cell" style={{ background: `rgba(47,107,87,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}
+              return <td key={d} className="sales-cell" style={{ background: `rgba(29,95,191,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}
               <td><b>{cellValue(t[k])}</b></td><td><Change now={t[k]} before={p[k]}/></td></tr>; })}
           <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}<td colSpan={2}/></tr>
         </tbody></table></div></>}

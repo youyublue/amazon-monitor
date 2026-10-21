@@ -57,8 +57,8 @@ export function AccountsPanel() {
   const togglePermission = (role: Role, key: Permission, on: boolean) => act(() => request(`/api/roles/${role}`, 'PUT', { permissions: { ...data!.rolePermissions[role], [key]: on } }), `${roleLabels[role]}：${on ? '已开启' : '已关闭'}「${permissionLabels[key]}」`);
 
   return <div className="content accounts-content">
-    <div className="page-heading"><div><div className="eyebrow">ACCOUNTS</div><h1>账号管理</h1></div><div className="heading-actions"><button className="button primary" onClick={() => setCreating(v => !v)}>＋ 新建账号</button></div></div>
-    {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
+    <div className="page-heading"><div><h1>账号管理</h1></div><div className="heading-actions"><button className="button primary" onClick={() => setCreating(v => !v)}>新建账号</button></div></div>
+    {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {superAdmin && (data?.recentFailures ?? 0) >= 10 && <div className="alert warning-text" role="status">过去 1 小时有 {data!.recentFailures} 次登录失败，请查看下方登录记录确认来源。</div>}
     {!data && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取账号"><i/></div>}
