@@ -3,8 +3,8 @@ import type { ReviewEntry, ReviewEvent, ReviewEventType, ReviewLinkStatus, Revie
 import type { ReviewStore } from './review-store.ts';
 
 const severityOf: Record<ReviewEventType, ReviewEvent['severity']> = {
-  new_negative: 'high', removed: 'high', login_required: 'high', verification_required: 'high', login_failures: 'high',
-  suspected_missing: 'warn', edited: 'warn', count_drop: 'warn', merge_change: 'warn',
+  new_negative: 'high', removed: 'high', login_required: 'high', verification_required: 'high', login_failures: 'high', sales_sync_failed: 'high',
+  suspected_missing: 'warn', edited: 'warn', count_drop: 'warn', merge_change: 'warn', sales_alerts: 'warn',
   new_review: 'normal', reappeared: 'normal', daily_summary: 'normal',
 };
 const negative = (rating: number | null | undefined) => rating != null && rating <= 3;

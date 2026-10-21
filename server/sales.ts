@@ -4,6 +4,8 @@ import { marketConfig } from '../shared/markets.ts';
 import type { SalesMetrics } from '../shared/sales.ts';
 export type { SalesMetrics } from '../shared/sales.ts';
 
+// Progress of the scheduled LingXing refresh (meta key sales-sync).
+export interface SalesSyncState { markets: Partial<Record<Market, { lastSuccess?: string; lastAttempt?: string; lastError?: string | null }>>; notified: Partial<Record<Market, string>> }
 export interface SalesDay { market: Market; asin: string; day: string; metrics: SalesMetrics; fetchedAt: string }
 export interface SalesClient { call(toolId: string, params: Record<string, unknown>): Promise<any> }
 
@@ -32,6 +34,12 @@ export class SalesStore {
     this.db.prepare('INSERT INTO sales_days(market,asin,day,fetchedAt,payload) VALUES(?,?,?,?,?) ON CONFLICT(market,asin,day) DO UPDATE SET fetchedAt=excluded.fetchedAt,payload=excluded.payload')
       .run(market, asin, day, fetchedAt, JSON.stringify(metrics));
   }
+  hasRows(market: Market, asin: string, from: string) { return Boolean(this.db.prepare('SELECT 1 FROM sales_days WHERE market=? AND asin=? AND day>=? LIMIT 1').get(market, asin, from)); }
+  state(): SalesSyncState {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='sales-sync'").get();
+    return row ? JSON.parse(String(row.value)) : { markets: {}, notified: {} };
+  }
+  setState(state: SalesSyncState) { this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state)); }
   days(market: Market, from: string, to: string): SalesDay[] {
     return this.db.prepare('SELECT * FROM sales_days WHERE market=? AND day BETWEEN ? AND ? ORDER BY asin,day').all(market, from, to)
       .map(r => ({ market: r.market as Market, asin: String(r.asin), day: String(r.day), fetchedAt: String(r.fetchedAt), metrics: JSON.parse(String(r.payload)) as SalesMetrics }));

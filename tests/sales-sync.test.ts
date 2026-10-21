@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../server/store.ts';
+import { ReviewStore } from '../server/review-store.ts';
+import { ReviewEvents } from '../server/review-events.ts';
+import { SalesStore, salesMetrics } from '../server/sales.ts';
+import { SalesSync } from '../server/sales-sync.ts';
+import { defaultSalesRules, localDay, shiftDay } from '../shared/sales.ts';
+import { describeEvent } from '../shared/review-event-text.ts';
+import type { ReviewEvent } from '../shared/reviews.ts';
+import type { Market } from '../shared/types.ts';
+
+const stores = { list: [{ id: 2597, country_code: 'US' }, { id: 2615, country_code: 'JP' }] };
+// A fake LingXing: one row per requested ASIN and day, units from `units(asin, day)`.
+function fakeClient(units: (asin: string, day: string) => number = () => 10) {
+  const calls: Record<string, any>[] = []; let fail: string | null = null;
+  return {
+    calls, failWith(message: string | null) { fail = message; },
+    async call(toolId: string, params: Record<string, any>) {
+      if (fail) throw new Error(fail);
+      if (toolId === 'get_my_sids') return stores;
+      calls.push(params);
+      const list = [];
+      for (let d = params.start_date; d <= params.end_date; d = shiftDay(d, 1)) for (const asin of params.search_value) list.push({ asin, rdate: d, volume: units(asin, d), amount: '100', spend: '1' });
+      return { total: list.length, list: list.slice(params.offset, params.offset + params.length) };
+    },
+  };
+}
+function setup(products: { asin: string; market: Market }[], client: ReturnType<typeof fakeClient> | null, start: string) {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews); const sales = new SalesStore(store.db);
+  const clock = { now: new Date(start) };
+  const sync = new SalesSync({ sales, events, products: () => products, client: () => client, rules: () => defaultSalesRules, now: () => clock.now });
+  const later = (hours: number) => { clock.now = new Date(clock.now.getTime() + hours * 3600000); };
+  const eventsOf = (type: string) => store.db.prepare('SELECT * FROM review_events WHERE type=?').all(type).map(r => ({ ...r, payload: JSON.parse(String(r.payload)) }) as Record<string, any>);
+  return { store, sales, sync, later, eventsOf, clock };
+}
+// Rows for the last 30 local days, so a refresh does not backfill.
+function seed(sales: SalesStore, market: Market, asin: string, now: Date, units: (day: string) => number = () => 10) {
+  const today = localDay(market, now);
+  for (let i = 0; i < 30; i++) { const d = shiftDay(today, -i); sales.save(market, asin, d, salesMetrics({ volume: units(d), amount: '100', spend: '1' })); }
+}
+
+test('refreshes each market every 4 hours, not more', async () => {
+  const client = fakeClient(); const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }, { asin: 'B06XCPQTBS', market: 'JP' }], client, '2026-10-21T03:00:00Z');
+  try {
+    seed(t.sales, 'US', 'B0F4DKGRDN', t.clock.now); seed(t.sales, 'JP', 'B06XCPQTBS', t.clock.now);
+    await t.sync.tick();
+    assert.deepEqual(client.calls.map(c => c.sids).sort(), ['2597', '2615']);
+    const us = client.calls.find(c => c.sids === '2597')!;
+    assert.equal(us.start_date, shiftDay(localDay('US', t.clock.now), -6)); assert.equal(us.end_date, localDay('US', t.clock.now));
+    t.later(1); await t.sync.tick(); assert.equal(client.calls.length, 2);
+    t.later(3); await t.sync.tick(); assert.equal(client.calls.length, 4);
+  } finally { t.store.close(); }
+});
+
+test('backfills 30 days for a product without rows', async () => {
+  const client = fakeClient(); const t = setup([{ asin: 'B0HGG56797', market: 'US' }], client, '2026-10-21T03:00:00Z');
+  try {
+    await t.sync.tick();
+    assert.equal(client.calls[0].start_date, shiftDay(localDay('US', t.clock.now), -29));
+    assert.equal(t.sales.days('US', '2026-09-01', '2026-10-31').length, 30);
+  } finally { t.store.close(); }
+});
+
+test('failure keeps data, records the error and notifies once', async () => {
+  const client = fakeClient(); const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }], client, '2026-10-21T03:00:00Z');
+  try {
+    seed(t.sales, 'US', 'B0F4DKGRDN', t.clock.now, () => 7);
+    client.failWith('领星密钥无效或已过期，请在“采集设置”里更新');
+    await t.sync.tick(); t.later(1); await t.sync.tick();
+    assert.ok(t.sales.days('US', '2026-09-01', '2026-10-31').every(d => d.metrics.units === 7));
+    assert.match(t.sales.state().markets.US?.lastError || '', /领星密钥无效/);
+    assert.equal(t.eventsOf('sales_sync_failed').length, 1);
+    assert.match(describeEvent(t.eventsOf('sales_sync_failed')[0] as unknown as ReviewEvent).title, /领星销量更新失败/);
+    client.failWith(null); t.later(1); await t.sync.tick();
+    assert.equal(t.sales.state().markets.US?.lastError, null);
+  } finally { t.store.close(); }
+});
+
+test('daily summary after 09:00 local, once', async () => {
+  // Tokyo 08:30 on 10-21; yesterday (10-20) and the two days before it sold 1 instead of 10.
+  const start = '2026-10-20T23:30:00Z'; const yesterday = '2026-10-20';
+  const units = (d: string) => d >= shiftDay(yesterday, -2) ? 1 : 10;
+  const client = fakeClient((_asin, d) => units(d)); const t = setup([{ asin: 'B06XCPQTBS', market: 'JP' }], client, start);
+  try {
+    seed(t.sales, 'JP', 'B06XCPQTBS', t.clock.now, units);
+    await t.sync.tick(); assert.equal(t.eventsOf('sales_alerts').length, 0);
+    t.later(0.7); await t.sync.tick();
+    const events = t.eventsOf('sales_alerts');
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].payload, { market: 'JP', count: 1, items: [{ asin: 'B06XCPQTBS', type: 'drop' }] });
+    assert.equal(events[0].day, yesterday);
+    assert.deepEqual(describeEvent(events[0] as unknown as ReviewEvent), { title: '日本站 1 个产品销量异动', detail: '销量突然下跌' });
+    t.later(1); await t.sync.tick(); assert.equal(t.eventsOf('sales_alerts').length, 1);
+  } finally { t.store.close(); }
+});
+
+test('no client configured → nothing happens', async () => {
+  const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }], null, '2026-10-21T03:00:00Z');
+  try { await t.sync.tick(); assert.deepEqual(t.sales.state(), { markets: {}, notified: {} }); } finally { t.store.close(); }
+});

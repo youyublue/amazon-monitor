@@ -1,5 +1,7 @@
 import type { ReviewEvent, ReviewKind } from './reviews.ts';
 import { reviewKindLabels } from './reviews.ts';
+import { isMarket, marketConfig } from './markets.ts';
+import { salesAlertLabels, type SalesAlertType } from './sales.ts';
 
 const stars = (rating: unknown) => rating == null ? '' : ` ${rating}★`;
 const signed = (n: unknown) => n == null ? '未取得' : `${Number(n) > 0 ? '+' : ''}${n}`;
@@ -23,6 +25,8 @@ export function describeEvent(event: ReviewEvent): { title: string; detail: stri
     case 'login_required': return { title: '评论浏览器需要重新登录', detail: '在运行服务的 Mac 上点“打开评论浏览器”登录亚马逊，下一个时段会自动重试' };
     case 'verification_required': return { title: '评论页要求验证码', detail: '在运行服务的 Mac 上点“打开评论浏览器”处理，下一个时段会自动重试' };
     case 'login_failures': return { title: '网站登录失败次数异常', detail: `过去 ${p.minutes ?? 60} 分钟内有 ${p.failures ?? '多'} 次登录失败，可能有人在尝试密码；可在“账号管理”的登录记录里查看来源` };
+    case 'sales_alerts': return { title: `${isMarket(p.market) ? marketConfig[p.market].label : ''} ${p.count ?? 0} 个产品销量异动`, detail: [...new Set(((p.items || []) as { type: SalesAlertType }[]).map(i => salesAlertLabels[i.type]))].join('、') };
+    case 'sales_sync_failed': return { title: '领星销量更新失败', detail: `${isMarket(p.market) ? marketConfig[p.market].label : ''}：${p.error ?? '未知错误'}` };
     case 'daily_summary': return { title: '每日汇总', detail: `新增 ${p.newReviews ?? 0} 条（差评 ${p.newNegative ?? 0}）· 掉评 ${p.removed ?? 0}（Vine ${p.vineRemoved ?? 0}）· 点星 ${signed(p.ratingOnlyDelta)}` };
   }
 }

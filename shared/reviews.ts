@@ -53,7 +53,7 @@ export interface ReviewDashboard {
 export type ReviewStatus = 'active' | 'suspected' | 'removed';
 // What the review's own link (/gp/customer-reviews/<id>) showed when it was missing from the list.
 export type ReviewLinkStatus = 'live' | 'gone' | 'login' | 'captcha' | 'unknown';
-export type ReviewEventType = 'new_review' | 'new_negative' | 'suspected_missing' | 'removed' | 'reappeared' | 'edited' | 'count_drop' | 'merge_change' | 'login_required' | 'verification_required' | 'daily_summary' | 'login_failures';
+export type ReviewEventType = 'new_review' | 'new_negative' | 'suspected_missing' | 'removed' | 'reappeared' | 'edited' | 'count_drop' | 'merge_change' | 'login_required' | 'verification_required' | 'daily_summary' | 'login_failures' | 'sales_alerts' | 'sales_sync_failed';
 export interface ReviewEvent {
   id: number; asin: string; reviewId: string | null; runId: number | null; day: string;
   type: ReviewEventType; severity: 'high' | 'warn' | 'normal'; createdAt: string; readAt: string | null;

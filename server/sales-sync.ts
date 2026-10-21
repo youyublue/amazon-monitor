@@ -1,0 +1,76 @@
+import type { Market } from '../shared/types.ts';
+import { marketConfig } from '../shared/markets.ts';
+import { localDay, shiftDay, type SalesRules } from '../shared/sales.ts';
+import { importSales, type SalesClient, type SalesStore } from './sales.ts';
+import { salesAlerts } from './sales-alerts.ts';
+import type { ReviewEvents } from './review-events.ts';
+export type { SalesSyncState } from './sales.ts';
+
+const hour = 3600000;
+const localHour = (market: Market, now: Date) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: marketConfig[market].timezoneId, hour: '2-digit', hourCycle: 'h23' }).format(now));
+
+interface Options {
+  sales: SalesStore; events: ReviewEvents; products: () => { asin: string; market: Market }[];
+  client: () => SalesClient | null; rules: () => SalesRules; now?: () => Date;
+}
+
+// Keeps each marketplace's last 7 local days fresh from LingXing (every 4 hours, retrying a failure after
+// 30 minutes), backfills 30 days for products without data, and once per local day after 09:00 puts that
+// marketplace's anomalies into the bell.
+export class SalesSync {
+  busy = false;
+  private options: Options; private timer: ReturnType<typeof setInterval> | null = null;
+  constructor(options: Options) { this.options = options; }
+  private now() { return this.options.now?.() ?? new Date(); }
+  private byMarket(only?: Market) {
+    const groups = new Map<Market, { asin: string; market: Market }[]>();
+    for (const p of this.options.products()) if (!only || p.market === only) groups.set(p.market, [...(groups.get(p.market) || []), p]);
+    return groups;
+  }
+  private update(change: (state: ReturnType<SalesStore['state']>) => void) { const state = this.options.sales.state(); change(state); this.options.sales.setState(state); }
+  private async refreshMarket(client: SalesClient, market: Market, products: { asin: string; market: Market }[]) {
+    const now = this.now(); const today = localDay(market, now); const monthAgo = shiftDay(today, -29);
+    const from = products.some(p => !this.options.sales.hasRows(market, p.asin, monthAgo)) ? monthAgo : shiftDay(today, -6);
+    this.update(s => { s.markets[market] = { ...s.markets[market], lastAttempt: now.toISOString() }; });
+    try {
+      await importSales(client, this.options.sales, products, from, today);
+      this.update(s => { s.markets[market] = { ...s.markets[market], lastSuccess: now.toISOString(), lastError: null }; });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.update(s => { s.markets[market] = { ...s.markets[market], lastError: message }; });
+      this.options.events.addOnce('sales_sync_failed', '-', today, { market, error: message }, 6 * hour);
+    }
+  }
+  private notify(market: Market, products: { asin: string }[]) {
+    const now = this.now(); if (localHour(market, now) < 9) return;
+    const yesterday = shiftDay(localDay(market, now), -1);
+    if (this.options.sales.state().notified[market] === yesterday) return;
+    const days = Array.from({ length: 30 }, (_, i) => shiftDay(yesterday, i - 29));
+    const wanted = new Set(products.map(p => p.asin)); const series = new Map<string, Record<string, any>>();
+    for (const row of this.options.sales.days(market, days[0], yesterday)) if (wanted.has(row.asin)) series.set(row.asin, { ...series.get(row.asin), [row.day]: row.metrics });
+    const alerts = salesAlerts(market, days, series, this.options.rules());
+    if (alerts.length) this.options.events.add('sales_alerts', '-', yesterday, { market, count: new Set(alerts.map(a => a.asin)).size, items: alerts.map(a => ({ asin: a.asin, type: a.type })) });
+    this.update(s => { s.notified[market] = yesterday; });
+  }
+  async tick() {
+    const client = this.options.client(); if (this.busy || !client) return;
+    this.busy = true;
+    try {
+      for (const [market, products] of this.byMarket()) {
+        const state = this.options.sales.state().markets[market] ?? {}; const now = this.now().getTime();
+        const due = (!state.lastSuccess || now - Date.parse(state.lastSuccess) >= 4 * hour) && (!state.lastAttempt || now - Date.parse(state.lastAttempt) >= 0.5 * hour);
+        if (due) await this.refreshMarket(client, market, products);
+        this.notify(market, products);
+      }
+    } finally { this.busy = false; }
+  }
+  // 「立即更新」: refresh now, regardless of the 4-hour wait.
+  async refresh(market?: Market) {
+    if (this.busy) throw new Error('正在更新，请稍候');
+    const client = this.options.client(); if (!client) throw new Error('尚未配置领星接口，请在“采集设置”里填写');
+    this.busy = true;
+    try { for (const [m, products] of this.byMarket(market)) await this.refreshMarket(client, m, products); } finally { this.busy = false; }
+  }
+  start() { this.timer = setInterval(() => { this.tick().catch(e => console.error('领星销量更新失败', e instanceof Error ? e.message : e)); }, 0.5 * hour); this.timer.unref(); setTimeout(() => { void this.tick().catch(() => {}); }, 5000).unref(); }
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+}
