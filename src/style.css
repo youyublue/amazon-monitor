@@ -560,7 +560,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
   .product-wrap{padding:12px}
   .product-title{white-space:normal;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
   .table-focused .data-table .product-cell{width:132px;min-width:132px}
-  .table-focused .product-wrap>img,.table-focused .product-wrap>.image-placeholder,.table-focused .product-stats{display:none}
+  .table-focused .product-wrap>img,.table-focused .product-wrap>.image-placeholder,.table-focused .product-stats,.table-focused .brand-chip,.table-focused .product-update{display:none!important}
   .table-focused .data-table th,.table-focused .data-table td{width:150px;min-width:150px}
   .run-panel{flex-direction:column;align-items:stretch}
   .run-actions{justify-content:flex-start}
