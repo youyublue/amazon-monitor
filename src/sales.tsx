@@ -1,0 +1,119 @@
+import React, { useEffect, useState } from 'react';
+import type { Market } from '../shared/types';
+import { marketConfig, markets } from '../shared/markets';
+import { defaultSalesRules, salesAlertLabels, salesMoney, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
+import { thumbUrl } from '../shared/thumb';
+
+async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 401 && result.login) { location.href = '/login'; throw new Error(result.error); }
+  if (!response.ok) throw new Error(result.error || '请求失败'); return result;
+}
+const remembered = (key: string, fallback: string) => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
+const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const pct = (n: number | null) => n == null ? '—' : `${(n * 100).toFixed(1)}%`;
+
+function Spark({ values }: { values: number[] }) {
+  const w = 120, h = 30, max = Math.max(...values, 1);
+  const points = values.map((v, i) => `${(i / Math.max(values.length - 1, 1) * w).toFixed(1)},${(h - 3 - v / max * (h - 6)).toFixed(1)}`).join(' ');
+  return <svg className="sales-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline fill="none" stroke="currentColor" strokeWidth="1.6" points={points}/></svg>;
+}
+
+// Sums over complete days (today is still in progress and left out).
+function totals(row: SalesRow, days: string[]) {
+  const pick = (k: keyof SalesMetrics) => days.reduce((s, d) => s + (Number(row.days[d]?.[k]) || 0), 0);
+  return { units: pick('units'), sales: pick('sales'), spend: pick('adSpend'), sessions: pick('sessions') };
+}
+function Change({ now, before }: { now: number; before: number }) {
+  if (!before) return <span className="muted">—</span>;
+  const p = (now - before) / before;
+  return <span className={p >= 0 ? 'sales-up' : 'sales-down'}>{p >= 0 ? '▲' : '▼'} {Math.abs(p * 100).toFixed(0)}%</span>;
+}
+
+export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m: Market) => void }) {
+  const [view, setView] = useState<SalesView | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
+  const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table')); const [metric, setMetric] = useState<'units' | 'sales' | 'adSpend'>('units');
+  useEffect(() => { let live = true; setError(''); request<SalesView>(`/api/sales?market=${market}`).then(v => { if (live) setView(v); }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, [market, revision]);
+  const shown = view?.market === market ? view : null;
+  const complete = shown ? shown.days.slice(0, -1) : []; const last7 = complete.slice(-7), prev7 = complete.slice(-14, -7);
+  const names = new Map(shown?.rows.map(r => [r.asin, r]) || []);
+  // Best sellers of the last 7 complete days first.
+  const rows = shown ? [...shown.rows].sort((a, b) => totals(b, last7).units - totals(a, last7).units) : [];
+  const money = (v: number | null) => salesMoney(v, shown?.currency || '');
+  const refresh = async () => { setBusy(true); setError(''); try { await request('/api/sales/refresh', 'POST', { market }); setRevision(v => v + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const jump = (asin: string) => document.getElementById(`sales-row-${asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const heatDays = shown ? shown.days.slice(-14) : [];
+  const heatMax = shown ? Math.max(1, ...shown.rows.flatMap(r => heatDays.map(d => Number(r.days[d]?.[metric]) || 0))) : 1;
+  const cellValue = (v: number) => metric === 'units' ? v.toLocaleString('en-US') : money(v);
+
+  return <div className="content sales-content">
+    <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · SALES</div><h1>销量</h1>
+      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)} · 按当地下单日期` : '按当地下单日期，每 4 小时从领星更新'}</p></div>
+      <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
+    <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
+    {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
+    {!shown && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取销量"><i/></div>}
+    {shown && !shown.configured && <div className="info-box sales-gap">尚未配置领星接口：在“采集设置”的“领星与销量提醒”里粘贴领星提供的 MCP 配置。</div>}
+
+    {shown && <section className="sales-section"><h2>需要注意 <small>{shown.alerts.length ? `${new Set(shown.alerts.map(a => a.asin)).size} 个产品` : ''}</small></h2>
+      {shown.alerts.length ? <div className="sales-alerts">{shown.alerts.map((a, i) => { const row = names.get(a.asin); return <button type="button" key={`${a.asin}-${a.type}-${i}`} className={`sales-alert ${a.type}`} onClick={() => jump(a.asin)}>
+        <span className="sales-alert-type">{salesAlertLabels[a.type]}</span>
+        <strong>{row?.label || a.asin}</strong><small>{a.asin}</small>
+        <p>{a.summary}</p>
+        {row && <Spark values={complete.slice(-14).map(d => row.days[d]?.units ?? 0)}/>}
+        {a.context.length > 0 && <ul>{a.context.map(c => <li key={c}>{c}</li>)}</ul>}
+      </button>; })}</div> : <div className="empty-message">近期没有需要注意的产品</div>}
+    </section>}
+
+    {shown && <section className="sales-section">
+      <div className="row-between"><h2>全部产品 <small>近 7 天 = {last7[0] ? `${md(last7[0])}–${md(last7.at(-1)!)}` : '—'}，对比前 7 天</small></h2>
+        <div className="segmented" role="group" aria-label="视图">{([['table', '表格'], ['heat', '热力表']] as const).map(([k, label]) => <button key={k} type="button" className={mode === k ? 'selected' : ''} onClick={() => { setMode(k); remember('asin-diary:sales-view', k); }}>{label}</button>)}</div></div>
+      {!shown.rows.length && <div className="empty-message">这个站点还没有监控中的我方产品</div>}
+      {shown.rows.length > 0 && mode !== 'heat' && <div className="sales-scroll"><table className="sales-table"><thead><tr><th>产品</th><th>近 7 天销量</th><th>环比</th><th>30 天走势</th><th>销售额</th><th>ACoAS</th><th>转化率</th><th>可售天数</th></tr></thead><tbody>
+        {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const has = Object.keys(r.days).length > 0;
+          const stock = [...complete].reverse().map(d => r.days[d]?.stockDays).find(v => v != null) ?? null;
+          return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><span className="sales-product">{r.image ? <img src={thumbUrl(r.image)!} alt="" loading="lazy"/> : <i/>}<span><strong>{r.label}</strong><small>{r.asin}</small></span></span></td>
+            {has ? <><td><b>{t.units.toLocaleString('en-US')}</b></td><td><Change now={t.units} before={p.units}/></td><td><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td>{money(t.sales)}</td><td>{t.sales ? pct(t.spend / t.sales) : '—'}</td><td>{t.sessions ? pct(t.units / t.sessions) : '—'}</td><td className={stock != null && stock < shown.rules.stockDays ? 'sales-warn' : ''}>{stock ?? '—'}</td></>
+              : <td colSpan={7} className="muted">暂无领星数据</td>}</tr>; })}
+      </tbody></table></div>}
+      {shown.rows.length > 0 && mode === 'heat' && <>
+        <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ['adSpend', '广告花费']] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
+        <div className="sales-scroll"><table className="sales-heat"><thead><tr><th>产品</th>{heatDays.map(d => <th key={d} className="sales-day">{md(d)}{d === shown.today && <small>进行中</small>}</th>)}<th>近 7 天</th><th>环比</th></tr></thead><tbody>
+          {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend';
+            return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><strong>{r.label}</strong></td>{heatDays.map(d => { const v = Number(r.days[d]?.[metric]) || 0; const a = v ? 0.12 + 0.78 * Math.sqrt(v / heatMax) : 0;
+              return <td key={d} className="sales-cell" style={{ background: `rgba(47,107,87,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}
+              <td><b>{cellValue(t[k])}</b></td><td><Change now={t[k]} before={p[k]}/></td></tr>; })}
+          <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}<td colSpan={2}/></tr>
+        </tbody></table></div></>}
+      <p className="muted small sales-note">数据来自领星“产品表现”，按站点当地下单日期统计，和运营表格差几单属正常（取消订单等）。金额为当地货币。今天的数据还在变化，不参与提醒。</p>
+    </section>}
+  </div>;
+}
+
+// 「采集设置」 section: LingXing config and alert thresholds (needs the settings permission).
+export function SalesSettings() {
+  const [status, setStatus] = useState<{ configured: boolean; host: string | null } | null>(null); const [text, setText] = useState('');
+  const [rules, setRules] = useState<SalesRules | null>(null); const [message, setMessage] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { request<{ configured: boolean; host: string | null }>('/api/sales/lingxing').then(setStatus).catch(e => setError(e.message)); request<SalesView>('/api/sales?market=US').then(v => setRules(v.rules)).catch(() => setRules(defaultSalesRules)); }, []);
+  const run = async (fn: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); setMessage(''); try { await fn(); setMessage(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const num = (key: keyof SalesRules, scale = 1) => <input type="number" min="0" step="any" value={Number(rules?.[key]) * scale} onChange={e => setRules({ ...rules!, [key]: Number(e.target.value) / scale })}/>;
+  return <section className="sales-settings perm-settings">
+    <h3>领星与销量提醒</h3>
+    <p className="muted small">领星接口：{status == null ? '读取中…' : status.configured ? `已配置（${status.host}）` : '未配置'}。领星更换密钥后，把新的整段 MCP 配置或新密钥粘贴到下面，验证通过才会保存；密钥不会再显示出来。</p>
+    <textarea rows={3} value={text} placeholder='{"mcpServers": {"LingXing-MCP": {"url": "https://openmcp.lingxing.com/…", "headers": {"X-Mcp-Key": "…"}}}}' onChange={e => setText(e.target.value)} aria-label="领星配置"/>
+    <div className="modal-actions"><span/><button type="button" className="button" disabled={busy || !text.trim()} onClick={() => run(async () => { await request('/api/sales/lingxing', 'PUT', { text }); setText(''); setStatus(await request('/api/sales/lingxing')); }, '领星配置已验证并保存')}>验证并保存</button></div>
+    {rules && <div className="sales-rule-grid">
+      <label>销量下跌提醒：低于平时的<span>{num('dropRatio', 100)}%</span></label>
+      <label>销量上涨提醒：达到平时的<span>{num('surgeRatio')}倍</span></label>
+      <label>平时每天少于<span>{num('minBaseline')}件</span>不提醒涨跌</label>
+      <label>可售天数少于<span>{num('stockDays')}天</span></label>
+      <label>连续 0 单<span>{num('idleDays')}天</span>且广告花费达到：</label>
+      <div className="sales-money">{markets.map(m => <label key={m}>{marketConfig[m].shortLabel}<input type="number" min="0" value={rules.idleSpend[m]} onChange={e => setRules({ ...rules, idleSpend: { ...rules.idleSpend, [m]: Number(e.target.value) } })}/>{marketConfig[m].currency}</label>)}</div>
+      <label>ACoAS 上升至少<span>{num('acosRisePoints')}个百分点</span></label>
+    </div>}
+    <div className="modal-actions"><span>{message && <span className="muted small">{message}</span>}{error && <span className="error">{error}</span>}</span><button type="button" className="button primary" disabled={busy || !rules} onClick={() => run(async () => setRules(await request<SalesRules>('/api/sales/rules', 'PUT', { rules })), '提醒规则已保存')}>保存提醒规则</button></div>
+  </section>;
+}

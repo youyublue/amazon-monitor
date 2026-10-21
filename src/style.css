@@ -359,3 +359,30 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .switch span::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 .switch input:checked+span{background:var(--green)}.switch input:checked+span::after{transform:translateX(16px)}.switch input:disabled+span{opacity:.5;cursor:not-allowed}.switch input:focus-visible+span{outline:2px solid #8cb8a8;outline-offset:2px}
 .account-chip .text-button{padding:4px}
+/* 销量 */
+.sales-tabs{margin-bottom:18px;flex-wrap:wrap}.sales-badge{margin-left:6px;font-weight:600;color:#b8452f}.segmented button.selected .sales-badge{color:#ffd9cf}
+.sales-section{margin-bottom:28px}.sales-section h2{font-size:15px;font-weight:600;margin-bottom:12px}.sales-section h2 small{font-size:11px;font-weight:400;color:var(--muted);margin-left:8px}
+.sales-alerts{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.sales-alert{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:14px 16px;background:#fff;border:1px solid var(--line);border-left:4px solid #2f6b57;border-radius:12px;min-width:0}
+.sales-alert:hover{box-shadow:0 4px 18px #1e3a2f14}.sales-alert:focus-visible{outline:2px solid #8cb8a8}
+.sales-alert.drop,.sales-alert.idle_ads{border-left-color:#b8452f}.sales-alert.low_stock,.sales-alert.acos_up{border-left-color:#c08a2b}.sales-alert.surge{border-left-color:#2e7d4f}
+.sales-alert-type{font-size:11px;font-weight:600;color:#b8452f}.sales-alert.low_stock .sales-alert-type,.sales-alert.acos_up .sales-alert-type{color:#9a6b10}.sales-alert.surge .sales-alert-type{color:#2e7d4f}
+.sales-alert strong{font-size:14px}.sales-alert small{font-size:10px;color:var(--muted)}.sales-alert p{font-size:12px;margin:4px 0}
+.sales-alert ul{margin:6px 0 0;padding:8px 0 0 16px;border-top:1px dashed var(--line);font-size:11px;color:#5d6d64;line-height:1.7}
+.sales-spark{color:#2f6b57;display:block}.sales-up{color:#2e7d4f}.sales-down{color:#b8452f}.sales-warn{color:#b07a16;font-weight:600}
+.sales-scroll{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}
+.sales-table,.sales-heat{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+.sales-table th,.sales-heat th{font-weight:500;color:var(--muted);text-align:right;padding:10px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:#f7f9f5}
+.sales-table td,.sales-heat td{text-align:right;padding:8px 10px;border-bottom:1px solid #f0f3ee;white-space:nowrap}
+.sales-table th:first-child,.sales-table td:first-child,.sales-heat th:first-child,.sales-heat td:first-child{text-align:left;position:sticky;left:0;background:#fff;z-index:1}
+.sales-table th:first-child,.sales-heat th:first-child{background:#f7f9f5}
+.sales-product{display:flex;align-items:center;gap:10px}.sales-product img,.sales-product i{width:34px;height:34px;object-fit:contain;border:1px solid #edf0e9;border-radius:6px;background:#fff;flex-shrink:0}
+.sales-product span{display:flex;flex-direction:column}.sales-product small{font-size:10px;color:var(--muted)}
+.sales-heat th.sales-day{text-align:center}.sales-heat th.sales-day small{display:block;font-size:9px;color:#b07a16}.sales-heat td.sales-cell{text-align:center;min-width:42px}
+.sales-total td{font-weight:600;background:#fafbf8}.sales-metric{margin:0 0 10px}.sales-note{margin-top:10px}.sales-gap{margin-bottom:18px}
+.sales-settings{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}.sales-settings h3{font-size:15px;font-weight:600;margin-bottom:8px}
+.sales-settings textarea{width:100%;font-family:ui-monospace,monospace;font-size:11px;margin-top:10px}
+.sales-rule-grid{display:grid;gap:10px;font-size:12px;margin-top:18px}.sales-rule-grid label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sales-rule-grid label span{display:inline-flex;align-items:center;gap:6px}.sales-rule-grid input{width:84px;padding:6px 8px}
+.sales-money{display:flex;flex-wrap:wrap;gap:10px;padding-left:12px}.sales-money label{font-size:11px;gap:4px}
+@media(max-width:760px){.sales-alerts{grid-template-columns:1fr}.sales-section .row-between{align-items:flex-start}}
