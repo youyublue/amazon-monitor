@@ -19,7 +19,7 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
 }
 const statusLabels = { active: '在线', suspected: '待核对', removed: '已掉评' } as const;
 function ReviewCard({ entry }: { entry: ReviewEntry }) {
-  const [captures, setCaptures] = useState<ReviewCapture[] | null>(null); const [error, setError] = useState('');
+  const [captures, setCaptures] = useState<ReviewCapture[] | null>(null); const [captureCount, setCaptureCount] = useState(5); const [error, setError] = useState('');
   async function loadHistory() { try { setCaptures(await request<ReviewCapture[]>(`/api/reviews/history/${entry.asin}/${entry.reviewId}`)); } catch (e) { setError((e as Error).message); } }
   const status = entry.status || 'active';
   return <article className={`review-card status-${status}${entry.rating != null && entry.rating <= 3 ? ' negative' : ''}`} id={`review-${entry.asin}-${entry.reviewId}`}>
@@ -38,7 +38,7 @@ function ReviewCard({ entry }: { entry: ReviewEntry }) {
       <p className="muted small">标签原文：{entry.badges || '未显示 VP / Vine 标记'}</p><p className="muted small">日期原文：{entry.dateRaw || '未取得'}</p>
       <button className="button small-button" onClick={loadHistory}>读取历史截图</button>
       {error && <p className="error">{error}</p>}
-      {captures && <div className="capture-links">{captures.map(c => <div key={c.id}><span>{stamp(c.capturedAt)} · {c.rating ?? '—'}★ · {reviewKindLabels[c.kind]}</span>{c.image ? <a href={imageUrl(c.image)} target="_blank" rel="noreferrer">查看截图 ↗</a> : <span>截图缺失</span>}</div>)}</div>}
+      {captures && <div className="capture-links">{captures.slice(0, captureCount).map(c => <div key={c.id}><span>{stamp(c.capturedAt)} · {c.rating ?? '—'}★ · {reviewKindLabels[c.kind]}</span>{c.image ? <a href={imageUrl(c.image)} target="_blank" rel="noreferrer">查看截图 ↗</a> : <span>截图缺失</span>}</div>)}{captures.length > captureCount && <button className="text-button" onClick={() => setCaptureCount(n => n + 20)}>更多（还有 {captures.length - captureCount} 次）</button>}</div>}
     </details>
   </article>;
 }

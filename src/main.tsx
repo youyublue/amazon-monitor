@@ -66,12 +66,14 @@ function Modal({ title, children, close, wide = false }: { title: string; childr
 }
 function History({ product, day, close }: { product: Product; day: string; close: () => void }) {
   const [items, setItems] = useState<Observation[] | null>(null); const [error, setError] = useState('');
+  // The latest few attempts first; older ones on request so a busy day opens quickly.
+  const [shownCount, setShownCount] = useState(3);
   useEffect(() => { api<Observation[]>(`/api/history/${product.asin}?day=${day}`).then(setItems).catch(e => setError(e.message)); }, [product.asin, day]);
   return <Modal title={`${day} · 采集记录`} close={close} wide>
     <div className="history-product">{product.image ? <img src={thumbUrl(product.image)!} alt=""/> : <span className="image-placeholder">待获取</span>}<div><strong>{product.asin}</strong><p>{product.title || product.note || '尚未取得商品名称'}</p><a href={productUrl(product)} target="_blank" rel="noreferrer">在 Amazon.{product.market === 'DE' ? 'de' : 'com'} 查看 <Icon name="arrow" size={13}/></a></div></div>
     <p className="muted small">时间均为北京时间。日表价格取当天有效采集中的最低值，评分取最近一次完整记录；下方保留每次尝试。</p>
-    {error && <p className="error">{error}</p>}{!items && !error && <p className="empty-message">正在读取记录…</p>}{items?.length === 0 && <p className="empty-message">这一天还没有采集记录。</p>}
-    <div className="history-list">{items?.map(o => {
+    {error && <p className="error">{error}</p>}{!items && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取记录"><i/></div>}{items?.length === 0 && <p className="empty-message">这一天还没有采集记录。</p>}
+    <div className="history-list">{items?.slice(0, shownCount).map(o => {
       const shown = displayPrice(o);
       const estimate = bestEstimatedOffer(o);
       const tone = promotionColorType(o);
@@ -88,7 +90,7 @@ function History({ product, day, close }: { product: Product; day: string; close
       {o.evidence?.warning && <p className="muted small">{o.evidence.warning}</p>}
       {Boolean(o.evidence?.ocr.length) && <details><summary>查看截图识别原文</summary><pre>{o.evidence!.ocr.map(l => l.text).join('\n')}</pre></details>}
       {o.raw && <details><summary>查看页面字段原文</summary><pre>{JSON.stringify(o.raw, null, 2)}</pre></details>}
-    </article>; })}</div>
+    </article>; })}{items && items.length > shownCount && <button type="button" className="button more-button" onClick={() => setShownCount(n => n + 10)}>显示更早的 {Math.min(10, items.length - shownCount)} 条（共 {items.length} 条）</button>}</div>
   </Modal>;
 }
 function App() {
