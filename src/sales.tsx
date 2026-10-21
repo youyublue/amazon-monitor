@@ -54,12 +54,12 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
 
   return <div className="content sales-content">
     <div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · SALES</div><h1>销量</h1>
-      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)} · 按当地下单日期` : '按当地下单日期，每 4 小时从领星更新'}</p></div>
+      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : '每 4 小时从领星更新'}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
     {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {!shown && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取销量"><i/></div>}
-    {shown && !shown.configured && <div className="info-box sales-gap">尚未配置领星接口：在“采集设置”的“领星与销量提醒”里粘贴领星提供的 MCP 配置。</div>}
+    {shown && !shown.configured && <div className="info-box sales-gap">尚未配置领星接口，请在“采集设置”中填写。</div>}
 
     {shown && <section className="sales-section"><h2>需要注意 <small>{shown.alerts.length ? `${new Set(shown.alerts.map(a => a.asin)).size} 个产品` : ''}</small></h2>
       {shown.alerts.length ? <div className="sales-alerts">{shown.alerts.map((a, i) => { const row = names.get(a.asin); return <button type="button" key={`${a.asin}-${a.type}-${i}`} className={`sales-alert ${a.type}`} onClick={() => jump(a.asin)}>
@@ -91,7 +91,6 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
               <td><b>{cellValue(t[k])}</b></td><td><Change now={t[k]} before={p[k]}/></td></tr>; })}
           <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}<td colSpan={2}/></tr>
         </tbody></table></div></>}
-      <p className="muted small sales-note">数据来自领星“产品表现”，按站点当地下单日期统计，和运营表格差几单属正常（取消订单等）。金额为当地货币。今天的数据还在变化，不参与提醒。</p>
     </section>}
   </div>;
 }
@@ -105,7 +104,7 @@ export function SalesSettings() {
   const num = (key: keyof SalesRules, scale = 1) => <input type="number" min="0" step="any" value={Number(rules?.[key]) * scale} onChange={e => setRules({ ...rules!, [key]: Number(e.target.value) / scale })}/>;
   return <section className="sales-settings perm-settings">
     <h3>领星与销量提醒</h3>
-    <p className="muted small">领星接口：{status == null ? '读取中…' : status.configured ? `已配置（${status.host}）` : '未配置'}。领星更换密钥后，把新的整段 MCP 配置或新密钥粘贴到下面，验证通过才会保存；密钥不会再显示出来。</p>
+    <p className="muted small">领星接口：{status == null ? '读取中…' : status.configured ? `已配置（${status.host}）` : '未配置'}。更换密钥时粘贴新的配置或密钥，验证通过才保存。</p>
     <textarea rows={3} value={text} placeholder='{"mcpServers": {"LingXing-MCP": {"url": "https://openmcp.lingxing.com/…", "headers": {"X-Mcp-Key": "…"}}}}' onChange={e => setText(e.target.value)} aria-label="领星配置"/>
     <div className="modal-actions"><span/><button type="button" className="button" disabled={busy || !text.trim()} onClick={() => run(async () => { await request('/api/sales/lingxing', 'PUT', { text }); setText(''); setStatus(await request('/api/sales/lingxing')); }, '领星配置已验证并保存')}>验证并保存</button></div>
     {rules && <div className="sales-rule-grid">

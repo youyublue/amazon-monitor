@@ -57,7 +57,7 @@ export function AccountsPanel() {
   const togglePermission = (role: Role, key: Permission, on: boolean) => act(() => request(`/api/roles/${role}`, 'PUT', { permissions: { ...data!.rolePermissions[role], [key]: on } }), `${roleLabels[role]}：${on ? '已开启' : '已关闭'}「${permissionLabels[key]}」`);
 
   return <div className="content accounts-content">
-    <div className="page-heading"><div><div className="eyebrow">ACCOUNTS</div><h1>账号管理</h1><p>{superAdmin ? '管理所有账号、各角色的权限和登录记录。超级管理员始终拥有全部权限。' : '管理普通成员账号。'}</p></div><div className="heading-actions"><button className="button primary" onClick={() => setCreating(v => !v)}>＋ 新建账号</button></div></div>
+    <div className="page-heading"><div><div className="eyebrow">ACCOUNTS</div><h1>账号管理</h1></div><div className="heading-actions"><button className="button primary" onClick={() => setCreating(v => !v)}>＋ 新建账号</button></div></div>
     {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {superAdmin && (data?.recentFailures ?? 0) >= 10 && <div className="alert warning-text" role="status">过去 1 小时有 {data!.recentFailures} 次登录失败，请查看下方登录记录确认来源。</div>}
@@ -95,14 +95,14 @@ export function AccountsPanel() {
       </tbody></table></div>
     </section>}
 
-    {data && superAdmin && <section className="account-card"><div className="row-between"><h2>登录记录</h2><span className="muted small">最近 100 次（保留 90 天）· 同一来源或账号 15 分钟内失败 5 次会被锁定 15 分钟</span></div>
+    {data && superAdmin && <section className="account-card"><div className="row-between"><h2>登录记录</h2><span className="muted small">最近 100 次</span></div>
       <div className="account-table-wrap"><table className="account-table"><thead><tr><th>时间</th><th>账号</th><th>来源 IP</th><th>结果</th></tr></thead><tbody>
         {data.loginLog.map((l, i) => <tr key={i}><td>{stamp(l.at)}</td><td>{l.username}</td><td>{l.ip}</td><td>{l.success ? <span className="account-state on">成功</span> : <span className="account-state off">失败</span>}</td></tr>)}
       </tbody></table>{!data.loginLog.length && <div className="empty-message">还没有登录记录</div>}</div>
     </section>}
 
     {resetting && <Dialog title={`重置 ${resetting.username} 的密码`} close={() => setResetting(null)}>
-      <p className="muted small">设置新密码后请当面或私下告诉对方；该账号在所有设备上的登录会立即失效。</p>
+      <p className="muted small">该账号在所有设备上的登录会立即失效。</p>
       <NewPassword role={resetting.role} busy={busy} submitLabel="重置密码" onSubmit={password => act(() => request(`/api/accounts/${resetting.username}/password`, 'POST', { password }), `已重置 ${resetting.username} 的密码`).then(ok => { if (ok) setResetting(null); })}/>
     </Dialog>}
   </div>;
