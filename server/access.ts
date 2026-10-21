@@ -1,8 +1,8 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 
+// lan: also listening on the Wi-Fi address (people sign in with their accounts there).
 // names: this Mac's own Bonjour name (e.g. ygp-macbook-air.local), accepted next to the LAN IP.
-export interface AccessConfig { host: string; password: string | null; names: string[]; publicHost?: string | null }
+export interface AccessConfig { host: string; lan: boolean; names: string[]; publicHost?: string | null }
 
 export function privateIPv4(host: string): boolean {
   if (isIP(host) !== 4) return false;
@@ -11,11 +11,10 @@ export function privateIPv4(host: string): boolean {
 }
 
 export function accessConfig(env: NodeJS.ProcessEnv, localHostName?: string): AccessConfig {
-  if (!env.MONITOR_LAN_HOST) return { host: '127.0.0.1', password: null, names: [] };
+  if (!env.MONITOR_LAN_HOST) return { host: '127.0.0.1', lan: false, names: [] };
   if (!privateIPv4(env.MONITOR_LAN_HOST)) throw new Error('局域网地址必须是 Wi-Fi 的私有 IPv4 地址');
-  if (!env.MONITOR_LAN_PASSWORD || env.MONITOR_LAN_PASSWORD.length < 8) throw new Error('局域网访问密码至少需要 8 位');
   const names = localHostName && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(localHostName) ? [`${localHostName.toLowerCase()}.local`] : [];
-  return { host: env.MONITOR_LAN_HOST, password: env.MONITOR_LAN_PASSWORD, names };
+  return { host: env.MONITOR_LAN_HOST, lan: true, names };
 }
 
 export function allowedRequestOrigin(access: AccessConfig, hostHeader: string | undefined, origin: string | undefined, method: string, port: number): boolean {
@@ -26,17 +25,10 @@ export function allowedRequestOrigin(access: AccessConfig, hostHeader: string | 
     if (origin && origin !== own) return false;
     return ['GET', 'HEAD', 'OPTIONS'].includes(method) || origin === own;
   }
-  const allowedHosts = access.password ? [access.host, ...access.names, '127.0.0.1', 'localhost'] : ['127.0.0.1', 'localhost'];
+  const allowedHosts = access.lan ? [access.host, ...access.names, '127.0.0.1', 'localhost'] : ['127.0.0.1', 'localhost'];
   if (!host || !allowedHosts.includes(host)) return false;
   const allowedOrigins = allowedHosts.map(h => `http://${h}:${port}`);
-  if (!access.password) allowedOrigins.push('http://127.0.0.1:5173', 'http://localhost:5173');
+  if (!access.lan) allowedOrigins.push('http://127.0.0.1:5173', 'http://localhost:5173');
   if (origin && !allowedOrigins.includes(origin)) return false;
-  return !(access.password && !['GET', 'HEAD', 'OPTIONS'].includes(method) && origin !== `http://${host}:${port}`);
-}
-
-export function basicAuthorized(header: string | undefined, password: string): boolean {
-  if (!header?.startsWith('Basic ')) return false;
-  const received = createHash('sha256').update(Buffer.from(header.slice(6), 'base64')).digest();
-  const expected = createHash('sha256').update(`admin:${password}`).digest();
-  return timingSafeEqual(received, expected);
+  return !(access.lan && !['GET', 'HEAD', 'OPTIONS'].includes(method) && origin !== `http://${host}:${port}`);
 }

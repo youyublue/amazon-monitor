@@ -22,6 +22,7 @@ export function describeEvent(event: ReviewEvent): { title: string; detail: stri
     case 'merge_change': return { title: '统计口径变化（变体合并或拆分）', detail: `ratings ${p.ratingsBefore ?? '—'} → ${p.ratingsAfter ?? '—'}；同系列文字评论 ${p.familyWrittenBefore ?? '—'} → ${p.familyWrittenAfter ?? '—'}` };
     case 'login_required': return { title: '评论浏览器需要重新登录', detail: '在运行服务的 Mac 上点“打开评论浏览器”登录亚马逊，下一个时段会自动重试' };
     case 'verification_required': return { title: '评论页要求验证码', detail: '在运行服务的 Mac 上点“打开评论浏览器”处理，下一个时段会自动重试' };
+    case 'login_failures': return { title: '网站登录失败次数异常', detail: `过去 ${p.minutes ?? 60} 分钟内有 ${p.failures ?? '多'} 次登录失败，可能有人在尝试密码；可在“账号管理”的登录记录里查看来源` };
     case 'daily_summary': return { title: '每日汇总', detail: `新增 ${p.newReviews ?? 0} 条（差评 ${p.newNegative ?? 0}）· 掉评 ${p.removed ?? 0}（Vine ${p.vineRemoved ?? 0}）· 点星 ${signed(p.ratingOnlyDelta)}` };
   }
 }

@@ -30,7 +30,7 @@ test('a Cloudflare Access login token is accepted only when signed, for this app
 });
 
 test('the public address is accepted as a host, with its https origin for writes', () => {
-  const lan = { ...accessConfig({ MONITOR_LAN_HOST: '192.168.5.115', MONITOR_LAN_PASSWORD: 'ilife123' }), publicHost: 'monitor.youyublue.top' };
+  const lan = { ...accessConfig({ MONITOR_LAN_HOST: '192.168.5.115' }), publicHost: 'monitor.youyublue.top' };
   assert.equal(allowedRequestOrigin(lan, 'monitor.youyublue.top', undefined, 'GET', 4317), true);
   assert.equal(allowedRequestOrigin(lan, 'monitor.youyublue.top', 'https://monitor.youyublue.top', 'POST', 4317), true);
   assert.equal(allowedRequestOrigin(lan, 'monitor.youyublue.top', 'http://192.168.5.115:4317', 'POST', 4317), false);

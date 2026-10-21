@@ -9,10 +9,11 @@ import { Collector } from './collector.ts';
 import { Queue } from './queue.ts';
 import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
-import { accessConfig, allowedRequestOrigin, basicAuthorized } from './access.ts';
+import { accessConfig, allowedRequestOrigin } from './access.ts';
 import { evidenceImagePattern } from './screenshot-store.ts';
 import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
-import { Accounts, LoginLimiter, canWrite, type Account } from './auth.ts';
+import { Accounts, permissionFor, permissionLabels, roleLabels, type Account } from './auth.ts';
+import { accountsApi } from './accounts-api.ts';
 import { loginPage } from './login-page.ts';
 import { syncOwnCatalog } from './catalog-sync.ts';
 import { cachePolicy, thumbnailFile } from './http-cache.ts';
@@ -44,10 +45,17 @@ const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = r
 const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
-const accounts = new Accounts(store.db); const loginLimiter = new LoginLimiter();
+const accounts = new Accounts(store.db);
+// What the page needs to know about who is signed in: role and switched-on permissions.
+const accountView = (a: (Account & { local?: boolean }) | undefined) => a ? { username: a.username, role: a.role, local: Boolean(a.local), permissions: accounts.rolePermissions()[a.role] } : null;
 const sessionCookie = 'asin_session';
 const cookie = (req: express.Request, name: string) => req.headers.cookie?.split(';').map(c => c.trim().split('=')).find(([k]) => k === name)?.[1];
 const isPublic = (req: express.Request) => Boolean(publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost);
+// Opened on this Mac itself (loopback listener, loopback address, not through Cloudflare): the owner, no sign-in.
+const isOwner = (req: express.Request) => !req.headers['cf-connecting-ip'] && !req.headers['cf-ray']
+  && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.localAddress || '') && /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host || '');
+const clientIp = (req: express.Request) => { const forwarded = req.headers['cf-connecting-ip']; return typeof forwarded === 'string' && isPublic(req) ? forwarded : req.socket.remoteAddress || ''; };
+const sessionCookieFor = (req: express.Request, value: string, maxAge: number) => `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isPublic(req) ? '; Secure' : ''}`;
 // Own-brand products added on either list also go onto the other one (see catalog-sync.ts).
 function syncCatalog() {
   try {
@@ -58,29 +66,30 @@ function syncCatalog() {
 }
 setInterval(syncCatalog, 60000).unref();
 const app = express(); app.disable('x-powered-by'); app.use(compression()); app.use(express.json({ limit: '64kb' }));
+app.use((req, res, next) => {
+  // Browser hardening: no framing, no type sniffing, no referrer leaks; https-only on the public address.
+  res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin');
+  if (isPublic(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
 app.use(async (req, res, next) => {
   if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
-  // Public address: this app's own accounts (admin or read-only); optionally Cloudflare Access first.
-  if (publicAccess && isPublic(req)) {
-    res.setHeader('Cache-Control', cachePolicy(req.path));
-    if (publicAccess.team && publicAccess.aud) {
-      const header = req.headers['cf-access-jwt-assertion'];
-      if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, { publicHost: publicAccess.publicHost, team: publicAccess.team, aud: publicAccess.aud })) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
-    }
-    if ((req.method === 'GET' && (req.path === '/login' || req.path === '/logo.svg')) || (req.method === 'POST' && req.path === '/api/login')) { next(); return; }
-    const account = accounts.session(cookie(req, sessionCookie));
-    if (!account) {
-      if (req.method === 'GET' && !req.path.startsWith('/api/')) { res.redirect(302, '/login'); return; }
-      res.status(401).json({ error: '登录已失效，请重新登录', login: true }); return;
-    }
-    if (!canWrite(account.role, req.method, req.path)) { res.status(403).json({ error: '只读账号不能修改或采集，只能查看和导出' }); return; }
-    res.locals.account = account; next(); return;
+  res.setHeader('Cache-Control', cachePolicy(req.path));
+  if (publicAccess?.team && publicAccess.aud && isPublic(req)) {
+    const header = req.headers['cf-access-jwt-assertion'];
+    if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, { publicHost: publicAccess.publicHost, team: publicAccess.team, aud: publicAccess.aud })) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
   }
-  if (access.password && !basicAuthorized(req.headers.authorization, access.password)) {
-    res.setHeader('WWW-Authenticate', 'Basic realm="ASIN Diary", charset="UTF-8"');
-    res.status(401).send('请输入局域网访问密码'); return;
+  if (isOwner(req)) { res.locals.account = { username: '本机', role: 'super_admin', local: true }; next(); return; }
+  // Everyone else (LAN and the public address) signs in with an account and gets that role's permissions.
+  if ((req.method === 'GET' && (req.path === '/login' || req.path === '/logo.svg')) || (req.method === 'POST' && req.path === '/api/login')) { next(); return; }
+  const account = accounts.session(cookie(req, sessionCookie));
+  if (!account) {
+    if (req.method === 'GET' && !req.path.startsWith('/api/')) { res.redirect(302, '/login'); return; }
+    res.status(401).json({ error: '登录已失效，请重新登录', login: true }); return;
   }
-  res.setHeader('Cache-Control', cachePolicy(req.path)); next();
+  const needed = permissionFor(req.method, req.path, req.body);
+  if (needed && !accounts.allowed(account.role, needed)) { res.status(403).json({ error: `当前账号（${roleLabels[account.role]}）没有权限：${needed === 'unknown' ? '此操作仅超级管理员可用' : permissionLabels[needed]}` }); return; }
+  res.locals.account = account; next();
 });
 const range = (query: express.Request['query']) => {
   const today = dayInShanghai(new Date());
@@ -92,31 +101,35 @@ const range = (query: express.Request['query']) => {
   const days = Array.from({ length: diff + 1 }, (_, i) => new Date(Date.parse(from) + i * 86400000).toISOString().slice(0, 10));
   return { from, to, days, today };
 };
-app.get('/login', (req, res) => { if (!isPublic(req)) { res.redirect(302, '/'); return; } res.type('html').send(loginPage); });
+app.get('/login', (req, res) => { if (isOwner(req)) { res.redirect(302, '/'); return; } res.type('html').send(loginPage); });
 app.post('/api/login', async (req, res) => {
-  if (!isPublic(req)) throw new Error('只有公网地址需要登录');
   const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase().slice(0, 64) : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  const forwarded = req.headers['cf-connecting-ip'];
-  const ip = typeof forwarded === 'string' ? forwarded : req.socket.remoteAddress || '';
-  if (loginLimiter.blocked(ip, username)) { res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试' }); return; }
+  const ip = clientIp(req);
+  if (accounts.blocked(ip, username)) { res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试' }); return; }
   const account = await accounts.login(username, password);
-  if (!account) { loginLimiter.fail(ip, username); res.status(401).json({ error: '用户名或密码错误' }); return; }
-  loginLimiter.clear(username);
-  res.setHeader('Set-Cookie', `${sessionCookie}=${accounts.createSession(account.username)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${7 * 86400}`);
+  accounts.logLogin(username || '(空)', ip, Boolean(account));
+  if (!account) {
+    // Many failures across accounts within an hour: tell the super admin once every 6 hours.
+    const failures = accounts.recentFailures(60);
+    if (failures >= 20) reviewEvents.addOnce('login_failures', '-', dayInShanghai(new Date()), { failures, minutes: 60 }, 6 * 3600000);
+    res.status(401).json({ error: '用户名或密码错误，或账号已停用' }); return;
+  }
+  res.setHeader('Set-Cookie', sessionCookieFor(req, accounts.createSession(account.username), 7 * 86400));
   res.json({ username: account.username, role: account.role });
 });
 app.post('/api/logout', (req, res) => {
   accounts.endSession(cookie(req, sessionCookie));
-  res.setHeader('Set-Cookie', `${sessionCookie}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`); res.json({ ok: true });
+  res.setHeader('Set-Cookie', sessionCookieFor(req, '', 0)); res.json({ ok: true });
 });
+accountsApi(app, accounts, (req, token) => sessionCookieFor(req, token, 7 * 86400));
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
 app.get('/api/dashboard', (req, res) => {
   const { from, to, days, today } = range(req.query);
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(), account: res.locals.account ? { username: (res.locals.account as Account).username, role: (res.locals.account as Account).role } : null });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(), account: accountView(res.locals.account as (Account & { local?: boolean }) | undefined) });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });
@@ -212,8 +225,8 @@ app.get('/', (_req, res) => existsSync(path.join(root, 'dist/index.html')) ? res
 app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { console.error(error.message); res.status(400).json({ error: error.message.includes('UNIQUE constraint') ? '该任务已经创建，请勿重复启动' : error.message }); });
 let listenersReady = 0;
 const onListening = () => {
-  if (++listenersReady < (access.password ? 2 : 1)) return;
-  console.log(`本机访问：http://127.0.0.1:${port}${access.password ? '（需输入局域网账号密码）' : ''}${access.password ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（需输入账号密码）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（账号密码登录；账号 ${accounts.list().length} 个）` : ''}\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  if (++listenersReady < (access.lan ? 2 : 1)) return;
+  console.log(`本机访问：http://127.0.0.1:${port}（本机免登录，视为超级管理员）${access.lan ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（账号登录）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（账号登录）` : ''}\n账号 ${accounts.list().length} 个；管理账号：本机打开页面后进入“账号管理”，或 node scripts/accounts.ts\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
   imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
@@ -233,7 +246,7 @@ const onListening = () => {
   if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
 };
 const server = app.listen(port, access.host, onListening);
-const localServer = access.password ? app.listen(port, '127.0.0.1', onListening) : null;
+const localServer = access.lan ? app.listen(port, '127.0.0.1', onListening) : null;
 const onServerError = (error: Error) => { console.error('启动失败：', error.message); store.close(); process.exit(1); };
 server.on('error', onServerError);
 localServer?.on('error', onServerError);

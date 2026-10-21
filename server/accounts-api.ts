@@ -1,0 +1,77 @@
+import type { Express, Request, Response } from 'express';
+import { Accounts, permissionKeys, permissionLabels, roleLabels, roles, type Account, type Permissions, type Role } from './auth.ts';
+
+type Actor = Account & { local?: boolean };
+const actorOf = (res: Response) => res.locals.account as Actor;
+const deny = (res: Response, message: string) => { res.status(403).json({ error: message }); };
+const roleOf = (value: unknown): Role => { if (!roles.includes(value as Role)) throw new Error('角色只能是超级管理员、管理员或普通成员'); return value as Role; };
+
+// Account management: super admins manage every account and the role permissions; admins with the
+// "accounts" permission manage ordinary members only. Everyone can change their own password.
+export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: Request, token: string) => string) {
+  const mayManageAny = (actor: Actor) => actor.role === 'super_admin' || (actor.role === 'admin' && accounts.allowed('admin', 'accounts'));
+
+  app.get('/api/accounts', (_req, res) => {
+    const actor = actorOf(res);
+    if (!mayManageAny(actor)) { deny(res, '没有管理账号的权限'); return; }
+    const all = accounts.list();
+    res.json({
+      me: { username: actor.username, role: actor.role, local: Boolean(actor.local) },
+      accounts: actor.role === 'super_admin' ? all : all.filter(a => a.role === 'member'),
+      rolePermissions: accounts.rolePermissions(), permissionKeys, permissionLabels, roleLabels,
+      assignable: roles.filter(r => accounts.canAssign(actor, r)),
+      loginLog: actor.role === 'super_admin' ? accounts.loginLog(100) : [],
+      recentFailures: actor.role === 'super_admin' ? accounts.recentFailures(60) : 0,
+    });
+  });
+  app.post('/api/accounts', async (req, res) => {
+    const actor = actorOf(res); const role = roleOf(req.body?.role);
+    if (!accounts.canAssign(actor, role)) { deny(res, `不能创建${roleLabels[role]}账号`); return; }
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+    await accounts.add(username, typeof req.body?.password === 'string' ? req.body.password : '', role);
+    res.json({ ok: true, username });
+  });
+  app.patch('/api/accounts/:username', (req, res) => {
+    const actor = actorOf(res); const username = String(req.params.username);
+    if (!accounts.canManage(actor, username)) { deny(res, '不能管理这个账号'); return; }
+    if (req.body?.role !== undefined) {
+      const role = roleOf(req.body.role);
+      if (!accounts.canAssign(actor, role)) { deny(res, `不能设为${roleLabels[role]}`); return; }
+      accounts.setRole(username, role);
+    }
+    if (req.body?.disabled !== undefined) {
+      if (username === actor.username) { deny(res, '不能停用自己的账号'); return; }
+      accounts.setDisabled(username, Boolean(req.body.disabled));
+    }
+    res.json({ ok: true });
+  });
+  // Reset someone's password (the manager types the new one and passes it on).
+  app.post('/api/accounts/:username/password', async (req, res) => {
+    const actor = actorOf(res); const username = String(req.params.username);
+    if (!accounts.canManage(actor, username)) { deny(res, '不能管理这个账号'); return; }
+    await accounts.setPassword(username, typeof req.body?.password === 'string' ? req.body.password : '');
+    res.json({ ok: true });
+  });
+  app.delete('/api/accounts/:username', (req, res) => {
+    const actor = actorOf(res); const username = String(req.params.username);
+    if (username === actor.username) { deny(res, '不能删除自己的账号'); return; }
+    if (!accounts.canManage(actor, username)) { deny(res, '不能管理这个账号'); return; }
+    res.json({ ok: accounts.remove(username) });
+  });
+  app.put('/api/roles/:role', (req, res) => {
+    if (actorOf(res).role !== 'super_admin') { deny(res, '只有超级管理员可以修改角色权限'); return; }
+    const permissions = req.body?.permissions as Partial<Permissions> | undefined;
+    if (!permissions || typeof permissions !== 'object') throw new Error('权限格式错误');
+    accounts.setRolePermissions(roleOf(req.params.role), permissions);
+    res.json({ ok: true, rolePermissions: accounts.rolePermissions() });
+  });
+  // Change one's own password; other sessions end, this one is renewed.
+  app.post('/api/account/password', async (req, res) => {
+    const actor = actorOf(res);
+    if (actor.local) throw new Error('本机访问不使用账号密码；请用账号登录后修改，或在“账号管理”里重置');
+    if (!await accounts.checkPassword(actor.username, typeof req.body?.current === 'string' ? req.body.current : '')) { res.status(400).json({ error: '当前密码不正确' }); return; }
+    await accounts.setPassword(actor.username, typeof req.body?.password === 'string' ? req.body.password : '');
+    res.setHeader('Set-Cookie', cookieFor(req, accounts.createSession(actor.username)));
+    res.json({ ok: true });
+  });
+}

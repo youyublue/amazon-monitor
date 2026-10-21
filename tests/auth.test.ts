@@ -1,60 +1,120 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../server/store.ts';
-import { Accounts, LoginLimiter, canWrite } from '../server/auth.ts';
+import { Accounts, permissionFor, permissionKeys } from '../server/auth.ts';
 
 test('accounts store a salted password hash and log in only with the right password', async () => {
   const store = new Store(':memory:'); const accounts = new Accounts(store.db);
   try {
-    await accounts.add('boss', 'correct horse 42', 'admin');
-    await accounts.add('team', 'viewer-pass-123', 'viewer');
+    await accounts.add('boss', 'Correct-horse-42', 'super_admin');
+    await accounts.add('team', 'viewer123', 'member');
     const row = store.db.prepare("SELECT passwordHash FROM accounts WHERE username='boss'").get();
-    assert.ok(!String(row?.passwordHash).includes('correct horse'));
-    assert.equal((await accounts.login('boss', 'correct horse 42'))?.role, 'admin');
+    assert.ok(!String(row?.passwordHash).includes('Correct-horse'));
+    assert.equal((await accounts.login('boss', 'Correct-horse-42'))?.role, 'super_admin');
     assert.equal(await accounts.login('boss', 'wrong password!!'), null);
-    assert.equal(await accounts.login('nobody', 'correct horse 42'), null);
-    await assert.rejects(() => accounts.add('short', 'Ab1', 'viewer'), /至少 8 位/);
-    await assert.rejects(() => accounts.add('plain', 'abcdefgh', 'viewer'), /至少两种/);
-    await assert.rejects(() => accounts.add('digits', '12345678', 'viewer'), /至少两种/);
-    await accounts.add('mixed', 'abcd1234', 'viewer');
-    await accounts.add('cases', 'abcdEFGH', 'viewer');
-    await accounts.add('symbol', 'abcdefg!', 'viewer');
-    await assert.rejects(() => accounts.add('Bad Name!', 'long enough pw', 'viewer'), /用户名/);
-    await assert.rejects(() => accounts.add('boss', 'another password', 'admin'), /已存在/);
-    assert.deepEqual(accounts.list().map(a => `${a.username}:${a.role}`), ['boss:admin', 'cases:viewer', 'mixed:viewer', 'symbol:viewer', 'team:viewer']);
+    assert.equal(await accounts.login('nobody', 'Correct-horse-42'), null);
+    await assert.rejects(() => accounts.add('Bad Name!', 'long enough pw1', 'member'), /用户名/);
+    await assert.rejects(() => accounts.add('boss', 'another password1', 'admin'), /已存在/);
+    assert.deepEqual(accounts.list().map(a => `${a.username}:${a.role}`), ['boss:super_admin', 'team:member']);
   } finally { store.close(); }
 });
 
-test('sessions last seven days, survive a restart, and end at logout or when the account is removed', async () => {
+test('passwords: members need 8+ characters of two kinds, admins and super admins 12+', async () => {
   const store = new Store(':memory:'); const accounts = new Accounts(store.db);
   try {
-    await accounts.add('team', 'viewer-pass-123', 'viewer');
+    await assert.rejects(() => accounts.add('a1', 'Ab1', 'member'), /至少 8 位/);
+    await assert.rejects(() => accounts.add('a2', 'abcdefgh', 'member'), /至少两种/);
+    await accounts.add('a3', 'abcd1234', 'member');
+    await assert.rejects(() => accounts.add('a4', 'abcd1234', 'admin'), /至少 12 位/);
+    await accounts.add('a5', 'abcd1234efgh', 'admin');
+  } finally { store.close(); }
+});
+
+test('older admin / viewer accounts become super admin / member once', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE accounts (username TEXT PRIMARY KEY, role TEXT NOT NULL, passwordHash TEXT NOT NULL, createdAt TEXT NOT NULL); INSERT INTO accounts VALUES ('old-admin','admin','x','2026'),('old-viewer','viewer','x','2026')");
+  const accounts = new Accounts(db);
+  assert.deepEqual(accounts.list().map(a => `${a.username}:${a.role}`), ['old-admin:super_admin', 'old-viewer:member']);
+  new Accounts(db);   // second start: no change
+  assert.deepEqual(accounts.list().map(a => a.role), ['super_admin', 'member']);
+});
+
+test('sessions last seven days, and end at logout, password reset, disabling or deletion', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    await accounts.add('team', 'viewer123', 'member');
     const now = Date.parse('2026-10-20T00:00:00Z');
     const token = accounts.createSession('team', now);
-    assert.equal(accounts.session(token, now + 3600000)?.role, 'viewer');
-    assert.equal(new Accounts(store.db).session(token, now + 3600000)?.username, 'team');
+    assert.equal(accounts.session(token, now + 3600000)?.role, 'member');
     assert.equal(accounts.session(token, now + 8 * 86400000), null);
-    const other = accounts.createSession('team', now);
-    accounts.endSession(other); assert.equal(accounts.session(other, now), null);
-    const third = accounts.createSession('team', now);
-    accounts.remove('team'); assert.equal(accounts.session(third, now), null);
+    const t2 = accounts.createSession('team', now); accounts.endSession(t2); assert.equal(accounts.session(t2, now), null);
+    const t3 = accounts.createSession('team', now); await accounts.setPassword('team', 'newpass456'); assert.equal(accounts.session(t3, now), null);
+    assert.ok(await accounts.login('team', 'newpass456'));
+    const t4 = accounts.createSession('team', now); accounts.setDisabled('team', true);
+    assert.equal(accounts.session(t4, now), null); assert.equal(await accounts.login('team', 'newpass456'), null);
+    accounts.setDisabled('team', false); assert.ok(await accounts.login('team', 'newpass456'));
+    const t5 = accounts.createSession('team', now); accounts.remove('team'); assert.equal(accounts.session(t5, now), null);
     assert.equal(accounts.session('forged-token', now), null);
   } finally { store.close(); }
 });
 
-test('five failed logins lock that address and that username for fifteen minutes', () => {
-  const limiter = new LoginLimiter(); const now = Date.parse('2026-10-20T00:00:00Z');
-  for (let i = 0; i < 5; i++) { assert.equal(limiter.blocked('1.2.3.4', 'boss', now), false); limiter.fail('1.2.3.4', 'boss', now); }
-  assert.equal(limiter.blocked('1.2.3.4', 'someone', now), true);
-  assert.equal(limiter.blocked('5.6.7.8', 'boss', now), true);
-  assert.equal(limiter.blocked('5.6.7.8', 'someone', now), false);
-  assert.equal(limiter.blocked('1.2.3.4', 'boss', now + 15 * 60000 + 1), false);
+test('five failed logins in 15 minutes lock that address and that username; the record survives a restart', () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db); const now = Date.parse('2026-10-20T00:00:00Z');
+  try {
+    for (let i = 0; i < 5; i++) { assert.equal(accounts.blocked('1.2.3.4', 'boss', now), false); accounts.logLogin('boss', '1.2.3.4', false, now); }
+    const restarted = new Accounts(store.db);
+    assert.equal(restarted.blocked('1.2.3.4', 'someone', now), true);
+    assert.equal(restarted.blocked('5.6.7.8', 'boss', now), true);
+    assert.equal(restarted.blocked('5.6.7.8', 'someone', now), false);
+    assert.equal(restarted.blocked('1.2.3.4', 'boss', now + 15 * 60000 + 1), false);
+    assert.deepEqual(restarted.loginLog(2).map(l => [l.username, l.success]), [['boss', false], ['boss', false]]);
+  } finally { store.close(); }
 });
 
-test('a read-only account can look and export but not change anything', () => {
-  assert.equal(canWrite('viewer', 'GET', '/api/dashboard'), true);
-  assert.equal(canWrite('viewer', 'GET', '/api/export'), true);
-  assert.equal(canWrite('viewer', 'POST', '/api/logout'), true);
-  for (const [method, url] of [['POST', '/api/runs'], ['POST', '/api/products'], ['PATCH', '/api/products/B0B5STCX1L'], ['PUT', '/api/settings'], ['POST', '/api/review-events/read'], ['DELETE', '/api/products/x']]) assert.equal(canWrite('viewer', method, url), false);
-  assert.equal(canWrite('admin', 'POST', '/api/runs'), true);
+test('each request needs one permission; super admins have all, the others what is switched on', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    assert.equal(permissionFor('GET', '/api/dashboard', {}), null);
+    assert.equal(permissionFor('GET', '/api/export', {}), 'export');
+    assert.equal(permissionFor('POST', '/api/products', {}), 'add');
+    assert.equal(permissionFor('POST', '/api/reviews/targets/import-own', {}), 'add');
+    assert.equal(permissionFor('PATCH', '/api/products/B0F4DKGRDN', { brand: 'ILIFE' }), 'edit');
+    assert.equal(permissionFor('PATCH', '/api/products/B0F4DKGRDN', { removed: true }), 'remove');
+    assert.equal(permissionFor('POST', '/api/runs', {}), 'collect');
+    assert.equal(permissionFor('POST', '/api/reviews/browser/open', {}), 'collect');
+    assert.equal(permissionFor('PUT', '/api/settings', {}), 'settings');
+    assert.equal(permissionFor('POST', '/api/review-events/read', {}), 'notifications');
+    assert.equal(permissionFor('POST', '/api/account/password', {}), null);
+    assert.equal(permissionFor('POST', '/api/accounts', {}), 'accounts');
+    assert.equal(permissionFor('DELETE', '/api/something-new', {}), 'unknown');   // unknown writes: super admin only
+    const roles = accounts.rolePermissions();
+    assert.deepEqual(Object.keys(roles.super_admin).sort(), [...permissionKeys].sort());
+    assert.equal(accounts.allowed('super_admin', 'unknown'), true);
+    assert.equal(accounts.allowed('member', 'export'), true);
+    assert.equal(accounts.allowed('member', 'collect'), false);
+    assert.equal(accounts.allowed('admin', 'collect'), true);
+    accounts.setRolePermissions('member', { ...roles.member, collect: true });
+    assert.equal(accounts.allowed('member', 'collect'), true);
+    assert.equal(accounts.allowed('member', 'unknown'), false);
+    assert.throws(() => accounts.setRolePermissions('super_admin', { ...roles.super_admin, collect: false }), /超级管理员/);
+  } finally { store.close(); }
+});
+
+test('admins with account rights manage members only; the last super admin cannot be removed or demoted', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    await accounts.add('boss', 'Correct-horse-42', 'super_admin');
+    await accounts.add('lead', 'Admin-pass-123', 'admin');
+    await accounts.add('team', 'viewer123', 'member');
+    const lead = { username: 'lead', role: 'admin' as const };
+    assert.equal(accounts.canManage(lead, 'team'), true);
+    assert.equal(accounts.canManage(lead, 'boss'), false);
+    assert.equal(accounts.canManage(lead, 'lead'), false);
+    assert.equal(accounts.canAssign(lead, 'admin'), false);
+    assert.equal(accounts.canAssign({ role: 'super_admin' }, 'admin'), true);
+    assert.throws(() => accounts.remove('boss'), /最后一个超级管理员/);
+    assert.throws(() => accounts.setRole('boss', 'admin'), /最后一个超级管理员/);
+    assert.throws(() => accounts.setDisabled('boss', true), /最后一个超级管理员/);
+  } finally { store.close(); }
 });

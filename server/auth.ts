@@ -3,41 +3,98 @@ import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
-export type Role = 'admin' | 'viewer';
-export interface Account { username: string; role: Role; createdAt: string }
+import { permissionKeys, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
+export { permissionKeys, permissionLabels, roleLabels, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
+const defaults: Record<Role, Permissions> = {
+  super_admin: Object.fromEntries(permissionKeys.map(k => [k, true])) as Permissions,
+  admin: { export: true, add: true, edit: true, remove: true, collect: true, settings: true, notifications: true, accounts: true },
+  member: { export: true, add: false, edit: false, remove: false, collect: false, settings: false, notifications: false, accounts: false },
+};
+export interface Account { username: string; role: Role; createdAt: string; disabled?: boolean; lastLoginAt?: string | null }
+export interface LoginRecord { at: string; username: string; ip: string; success: boolean }
 const sessionDays = 7;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+const isRole = (value: unknown): value is Role => roles.includes(value as Role);
 
-// Login accounts for the public address. Passwords are stored as salted scrypt hashes and
-// sessions as hashes of random tokens, so neither can be read back from the database.
+// The permission a request needs (null: any signed-in account). Unknown writes need 'unknown',
+// which only a super admin has, so a new endpoint is never open by accident.
+export function permissionFor(method: string, urlPath: string, body: Record<string, unknown> | undefined): Permission | 'unknown' | null {
+  const p = urlPath.split('?')[0];
+  if (method === 'GET' || method === 'HEAD') return p === '/api/export' ? 'export' : null;
+  if (p === '/api/login' || p === '/api/logout' || p === '/api/account/password') return null;
+  if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
+  if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
+  if (/^\/api\/reviews\/targets\/[A-Z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
+  if (p === '/api/settings') return 'settings';
+  if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
+  if (p === '/api/review-events/read') return 'notifications';
+  if (p === '/api/accounts' || p.startsWith('/api/accounts/') || p === '/api/roles') return 'accounts';
+  return 'unknown';
+}
+
+// Login accounts. Passwords are salted scrypt hashes and sessions hashes of random tokens,
+// so neither can be read back from the database.
 export class Accounts {
   db: DatabaseSync;
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec(`CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, role TEXT NOT NULL, passwordHash TEXT NOT NULL, createdAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS sessions (tokenHash TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, expiresAt TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS sessions (tokenHash TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, expiresAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS login_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, username TEXT NOT NULL, ip TEXT NOT NULL, success INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS login_log_at ON login_log(at);
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+    const columns = new Set(db.prepare('PRAGMA table_info(accounts)').all().map(r => String(r.name)));
+    if (!columns.has('disabled')) db.exec('ALTER TABLE accounts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
+    if (!columns.has('lastLoginAt')) db.exec('ALTER TABLE accounts ADD COLUMN lastLoginAt TEXT');
+    // Before three levels existed: admin -> super admin, read-only viewer -> member.
+    if (!db.prepare("SELECT 1 FROM meta WHERE key='roles-v2'").get()) {
+      db.exec("UPDATE accounts SET role='super_admin' WHERE role='admin'; UPDATE accounts SET role='member' WHERE role='viewer'; INSERT INTO meta VALUES ('roles-v2','true')");
+    }
+  }
+  private row(username: string) { return this.db.prepare('SELECT * FROM accounts WHERE username=?').get(username); }
+  private superAdmins() { return Number(this.db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='super_admin' AND disabled=0").get()?.n || 0); }
+  private keepLastSuperAdmin(username: string) {
+    if (this.row(username)?.role === 'super_admin' && !this.row(username)?.disabled && this.superAdmins() <= 1) throw new Error('不能移除、停用或降级最后一个超级管理员');
   }
   async add(username: string, password: string, role: Role) {
     if (!/^[a-z0-9][a-z0-9_.-]{1,31}$/.test(username)) throw new Error('用户名只能用 2–32 位小写字母、数字、点、横线或下划线');
-    if (role !== 'admin' && role !== 'viewer') throw new Error('角色只能是 admin 或 viewer');
-    if (this.db.prepare('SELECT 1 FROM accounts WHERE username=?').get(username)) throw new Error(`账号 ${username} 已存在`);
-    this.db.prepare('INSERT INTO accounts VALUES (?,?,?,?)').run(username, role, await hash(password), new Date().toISOString());
+    if (!isRole(role)) throw new Error('角色只能是超级管理员、管理员或普通成员');
+    if (this.row(username)) throw new Error(`账号 ${username} 已存在`);
+    this.db.prepare('INSERT INTO accounts(username,role,passwordHash,createdAt) VALUES (?,?,?,?)').run(username, role, await hash(password, role), new Date().toISOString());
   }
   async setPassword(username: string, password: string) {
-    if (!this.db.prepare('SELECT 1 FROM accounts WHERE username=?').get(username)) throw new Error(`账号 ${username} 不存在`);
-    this.db.prepare('UPDATE accounts SET passwordHash=? WHERE username=?').run(await hash(password), username);
+    const row = this.row(username); if (!row) throw new Error(`账号 ${username} 不存在`);
+    this.db.prepare('UPDATE accounts SET passwordHash=? WHERE username=?').run(await hash(password, row.role as Role), username);
     this.db.prepare('DELETE FROM sessions WHERE username=?').run(username);
   }
+  async checkPassword(username: string, password: string) { const row = this.row(username); return Boolean(row && await check(password, String(row.passwordHash))); }
+  setRole(username: string, role: Role) {
+    if (!isRole(role)) throw new Error('角色只能是超级管理员、管理员或普通成员');
+    if (!this.row(username)) throw new Error(`账号 ${username} 不存在`);
+    if (role !== 'super_admin') this.keepLastSuperAdmin(username);
+    this.db.prepare('UPDATE accounts SET role=? WHERE username=?').run(role, username);
+  }
+  setDisabled(username: string, disabled: boolean) {
+    if (!this.row(username)) throw new Error(`账号 ${username} 不存在`);
+    if (disabled) { this.keepLastSuperAdmin(username); this.db.prepare('DELETE FROM sessions WHERE username=?').run(username); }
+    this.db.prepare('UPDATE accounts SET disabled=? WHERE username=?').run(Number(disabled), username);
+  }
   remove(username: string) {
+    this.keepLastSuperAdmin(username);
     this.db.prepare('DELETE FROM sessions WHERE username=?').run(username);
     return this.db.prepare('DELETE FROM accounts WHERE username=?').run(username).changes > 0;
   }
-  list(): Account[] { return this.db.prepare('SELECT username, role, createdAt FROM accounts ORDER BY username').all() as unknown as Account[]; }
+  list(): Account[] {
+    return this.db.prepare('SELECT username, role, createdAt, disabled, lastLoginAt FROM accounts ORDER BY username').all()
+      .map(r => ({ username: String(r.username), role: r.role as Role, createdAt: String(r.createdAt), disabled: Boolean(r.disabled), lastLoginAt: r.lastLoginAt == null ? null : String(r.lastLoginAt) }));
+  }
   async login(username: string, password: string): Promise<Account | null> {
-    const row = this.db.prepare('SELECT * FROM accounts WHERE username=?').get(username);
+    const row = this.row(username);
     // Hash even for unknown names so response time does not reveal which accounts exist.
     const ok = await check(password, row ? String(row.passwordHash) : `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`);
-    return row && ok ? { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt) } : null;
+    if (!row || !ok || row.disabled) return null;
+    const at = new Date().toISOString(); this.db.prepare('UPDATE accounts SET lastLoginAt=? WHERE username=?').run(at, username);
+    return { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt), lastLoginAt: at };
   }
   createSession(username: string, now = Date.now()) {
     const token = randomBytes(32).toString('base64url');
@@ -47,18 +104,60 @@ export class Accounts {
   }
   session(token: string | undefined, now = Date.now()): Account | null {
     if (!token) return null;
-    const row = this.db.prepare('SELECT a.username, a.role, a.createdAt, s.expiresAt FROM sessions s JOIN accounts a USING(username) WHERE s.tokenHash=?').get(digest(token));
-    return row && String(row.expiresAt) > new Date(now).toISOString() ? { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt) } : null;
+    const row = this.db.prepare('SELECT a.username, a.role, a.createdAt, a.disabled, s.expiresAt FROM sessions s JOIN accounts a USING(username) WHERE s.tokenHash=?').get(digest(token));
+    return row && !row.disabled && String(row.expiresAt) > new Date(now).toISOString() ? { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt) } : null;
   }
   endSession(token: string | undefined) { if (token) this.db.prepare('DELETE FROM sessions WHERE tokenHash=?').run(digest(token)); }
+
+  // Failed and successful logins are kept, so lockouts survive a restart and can be reviewed.
+  logLogin(username: string, ip: string, success: boolean, now = Date.now()) {
+    this.db.prepare('INSERT INTO login_log(at,username,ip,success) VALUES (?,?,?,?)').run(new Date(now).toISOString(), username.slice(0, 64), ip.slice(0, 64), Number(success));
+    this.db.prepare('DELETE FROM login_log WHERE at<?').run(new Date(now - 90 * 86400000).toISOString());
+  }
+  // Five failures within 15 minutes lock both the address and the username for 15 minutes.
+  blocked(ip: string, username: string, now = Date.now()) {
+    const since = new Date(now - 15 * 60000).toISOString();
+    const count = (column: 'ip' | 'username', value: string) => Number(this.db.prepare(`SELECT COUNT(*) AS n FROM login_log WHERE success=0 AND ${column}=? AND at>?`).get(value, since)?.n || 0);
+    return count('ip', ip) >= 5 || count('username', username) >= 5;
+  }
+  loginLog(limit = 100): LoginRecord[] {
+    return this.db.prepare('SELECT at, username, ip, success FROM login_log ORDER BY id DESC LIMIT ?').all(limit).map(r => ({ at: String(r.at), username: String(r.username), ip: String(r.ip), success: Boolean(r.success) }));
+  }
+  recentFailures(minutes = 60, now = Date.now()) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM login_log WHERE success=0 AND at>?').get(new Date(now - minutes * 60000).toISOString())?.n || 0); }
+
+  // Permissions per role; the super admin always has all of them.
+  rolePermissions(): Record<Role, Permissions> {
+    const saved = this.db.prepare("SELECT value FROM meta WHERE key='role-permissions'").get();
+    const stored = saved ? JSON.parse(String(saved.value)) as Partial<Record<Role, Partial<Permissions>>> : {};
+    return { super_admin: defaults.super_admin, admin: { ...defaults.admin, ...stored.admin }, member: { ...defaults.member, ...stored.member } };
+  }
+  setRolePermissions(role: Role, permissions: Partial<Permissions>) {
+    if (role === 'super_admin') throw new Error('超级管理员始终拥有全部权限');
+    if (!isRole(role)) throw new Error('角色错误');
+    const clean = Object.fromEntries(permissionKeys.map(k => [k, Boolean(permissions[k])])) as Permissions;
+    const all = this.rolePermissions(); all[role] = clean;
+    this.db.prepare("INSERT INTO meta VALUES ('role-permissions', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ admin: all.admin, member: all.member }));
+  }
+  allowed(role: Role, permission: Permission | 'unknown') {
+    if (role === 'super_admin') return true;
+    return permission !== 'unknown' && Boolean(this.rolePermissions()[role]?.[permission]);
+  }
+  // Super admins manage everyone; admins with 'accounts' manage ordinary members only.
+  canManage(actor: { username: string; role: Role }, username: string) {
+    if (actor.role === 'super_admin') return true;
+    const target = this.row(username);
+    return actor.role === 'admin' && this.allowed('admin', 'accounts') && Boolean(target) && target!.role === 'member' && username !== actor.username;
+  }
+  canAssign(actor: { role: Role }, role: Role) { return actor.role === 'super_admin' || (actor.role === 'admin' && role === 'member' && this.allowed('admin', 'accounts')); }
 }
 
-async function hash(password: string) {
+async function hash(password: string, role: Role) {
   if (typeof password !== 'string' || password.length < 8) throw new Error('密码至少 8 位');
+  if (role !== 'member' && password.length < 12) throw new Error('管理员和超级管理员的密码至少 12 位');
+  if (password.length > 200) throw new Error('密码最多 200 位');
   // At least two kinds of: upper-case letters, lower-case letters, digits, symbols.
   const kinds = [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(kind => kind.test(password)).length;
   if (kinds < 2) throw new Error('密码需包含大写字母、小写字母、数字、符号中的至少两种');
-  if (password.length > 200) throw new Error('密码最多 200 位');
   const salt = randomBytes(16);
   return `scrypt$${salt.toString('hex')}$${(await scrypt(password, salt, 64)).toString('hex')}`;
 }
@@ -68,20 +167,4 @@ async function check(password: string, stored: string) {
   const actual = await scrypt(password, Buffer.from(salt, 'hex'), 64);
   const wanted = Buffer.from(expected, 'hex');
   return actual.length === wanted.length && timingSafeEqual(actual, wanted);
-}
-
-// Five failures within 15 minutes lock both the address and the username for 15 minutes.
-export class LoginLimiter {
-  failures = new Map<string, number[]>();
-  private recent(key: string, now: number) { const list = (this.failures.get(key) || []).filter(t => now - t < 15 * 60000); this.failures.set(key, list); return list; }
-  blocked(ip: string, username: string, now = Date.now()) { return this.recent(`ip:${ip}`, now).length >= 5 || this.recent(`user:${username}`, now).length >= 5; }
-  fail(ip: string, username: string, now = Date.now()) { for (const key of [`ip:${ip}`, `user:${username}`]) this.recent(key, now).push(now); }
-  clear(username: string) { this.failures.delete(`user:${username}`); }
-}
-
-// A read-only account may only read (and log out); every other request is refused on the server.
-export function canWrite(role: Role, method: string, url: string) {
-  if (role === 'admin') return true;
-  if (['GET', 'HEAD'].includes(method)) return true;
-  return method === 'POST' && url.split('?')[0] === '/api/logout';
 }
