@@ -7,7 +7,7 @@ import { displayPrice } from '../shared/pricing.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
 const labels = { active: '有活动', none: '未发现活动', unknown: '未知' };
 export async function exportWorkbook(products: Product[], days: string[], cells: DailyCell[]) {
-  const workbook = new ExcelJS.Workbook(); workbook.creator = 'ASIN 日记';
+  const workbook = new ExcelJS.Workbook(); workbook.creator = '星图';
   const prices = workbook.addWorksheet('竞品活动', { views: [{ state: 'frozen', xSplit: 2, ySplit: 2 }] });
   const ratings = workbook.addWorksheet('竞品评分', { views: [{ state: 'frozen', xSplit: 3, ySplit: 1 }] });
   prices.mergeCells('A1:A2'); prices.getCell('A1').value = 'ASIN'; prices.mergeCells('B1:B2'); prices.getCell('B1').value = '商品';

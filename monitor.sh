@@ -1,5 +1,5 @@
 #!/bin/zsh
-# ASIN 日记后台服务控制
+# 星图后台服务控制
 #   ./monitor.sh start [--local]   在后台启动（默认局域网模式；--local 只允许本机访问）；已在运行时不会重复启动
 #   ./monitor.sh stop              正常关闭（等同 Ctrl+C，会保存采集进度）
 #   ./monitor.sh restart [--local] 关闭后重新启动（代码更新后用）
@@ -34,7 +34,7 @@ urls() {
 start() {
   local pid other mode=lan
   [[ "$1" == --local ]] && mode=local
-  if pid=$(service_pid); then print "ASIN 日记已在运行（进程 $pid），不会重复启动。"; urls; return 0; fi
+  if pid=$(service_pid); then print "星图已在运行（进程 $pid），不会重复启动。"; urls; return 0; fi
   if other=$(port_owner) && [[ -n "$other" ]]; then print "端口 $PORT 被其他程序占用（进程 $other：$(ps -p $other -o comm=)），未启动。"; return 1; fi
   if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != 24 ]]; then print '需要 Node.js 24。'; return 1; fi
   [[ -d node_modules ]] || npm ci --no-audit --no-fund || { print '依赖安装失败'; return 1; }
@@ -54,7 +54,7 @@ start() {
   nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' node server/index.ts >> "$LOG" 2>&1 < /dev/null &!
   local i
   for i in {1..40}; do
-    if pid=$(service_pid); then print $pid > "$PIDFILE"; print "ASIN 日记已在后台启动（进程 $pid，$([[ $mode == lan ]] && print 局域网模式 || print 仅本机访问)）。"; urls $mode; return 0; fi
+    if pid=$(service_pid); then print $pid > "$PIDFILE"; print "星图已在后台启动（进程 $pid，$([[ $mode == lan ]] && print 局域网模式 || print 仅本机访问)）。"; urls $mode; return 0; fi
     sleep 0.5
   done
   print "启动失败，最近日志："; tail -n 20 "$LOG"; return 1
@@ -71,7 +71,7 @@ close_chromes() {
 }
 stop() {
   local pid i
-  if ! pid=$(service_pid); then print 'ASIN 日记没有在运行。'; rm -f "$PIDFILE"; close_chromes; return 0; fi
+  if ! pid=$(service_pid); then print '星图没有在运行。'; rm -f "$PIDFILE"; close_chromes; return 0; fi
   kill -INT $pid
   for i in {1..60}; do kill -0 $pid 2>/dev/null || { rm -f "$PIDFILE"; print "已关闭（进程 $pid）。"; close_chromes; return 0; }; sleep 0.5; done
   print '30 秒内没有退出，强制结束…'; kill -TERM $pid; sleep 3

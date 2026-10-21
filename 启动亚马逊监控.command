@@ -25,6 +25,6 @@ fi
 if [[ ! -f dist/index.html ]]; then
   npm run build || { read 'reply?构建失败。按回车关闭…'; exit 1; }
 fi
-print 'ASIN 日记即将启动。请保留此窗口；按 Control+C 可停止程序。'
+print '星图即将启动。请保留此窗口；按 Control+C 可停止程序。'
 print '浏览器请手动打开：http://127.0.0.1:4317'
 exec node server/index.ts
