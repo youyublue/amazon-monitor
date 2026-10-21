@@ -7,8 +7,8 @@ import { permissionKeys, roles, type Permission, type Permissions, type Role } f
 export { permissionKeys, permissionLabels, roleLabels, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
 const defaults: Record<Role, Permissions> = {
   super_admin: Object.fromEntries(permissionKeys.map(k => [k, true])) as Permissions,
-  admin: { export: true, add: true, edit: true, remove: true, collect: true, settings: true, notifications: true, accounts: true },
-  member: { export: true, add: false, edit: false, remove: false, collect: false, settings: false, notifications: false, accounts: false },
+  admin: { export: true, add: true, edit: true, remove: true, collect: true, notifications: true, accounts: true },
+  member: { export: true, add: false, edit: false, remove: false, collect: false, notifications: false, accounts: false },
 };
 export interface Account { username: string; role: Role; createdAt: string; disabled?: boolean; lastLoginAt?: string | null }
 export interface LoginRecord { at: string; username: string; ip: string; success: boolean }
@@ -20,12 +20,13 @@ const isRole = (value: unknown): value is Role => roles.includes(value as Role);
 // which only a super admin has, so a new endpoint is never open by accident.
 export function permissionFor(method: string, urlPath: string, body: Record<string, unknown> | undefined): Permission | 'unknown' | null {
   const p = urlPath.split('?')[0];
+  // Collection settings and the LingXing config (even reading it) are for the super admin only.
+  if (p === '/api/settings' && method !== 'GET' || p === '/api/sales/rules' && method !== 'GET' || p === '/api/sales/lingxing') return 'unknown';
   if (method === 'GET' || method === 'HEAD') return p === '/api/export' ? 'export' : null;
   if (p === '/api/login' || p === '/api/logout' || p === '/api/account/password') return null;
   if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
   if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
   if (/^\/api\/reviews\/targets\/[A-Z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
-  if (p === '/api/settings' || p === '/api/sales/rules' || p === '/api/sales/lingxing') return 'settings';
   if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';
@@ -130,7 +131,8 @@ export class Accounts {
   rolePermissions(): Record<Role, Permissions> {
     const saved = this.db.prepare("SELECT value FROM meta WHERE key='role-permissions'").get();
     const stored = saved ? JSON.parse(String(saved.value)) as Partial<Record<Role, Partial<Permissions>>> : {};
-    return { super_admin: defaults.super_admin, admin: { ...defaults.admin, ...stored.admin }, member: { ...defaults.member, ...stored.member } };
+    const pick = (role: 'admin' | 'member') => Object.fromEntries(permissionKeys.map(k => [k, stored[role]?.[k] ?? defaults[role][k]])) as Permissions;
+    return { super_admin: defaults.super_admin, admin: pick('admin'), member: pick('member') };
   }
   setRolePermissions(role: Role, permissions: Partial<Permissions>) {
     if (role === 'super_admin') throw new Error('超级管理员始终拥有全部权限');

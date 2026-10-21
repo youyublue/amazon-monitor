@@ -435,3 +435,11 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .product-meta{width:100%}.product-meta>a{font-size:10px;letter-spacing:0;gap:3px}.product-meta p{max-width:100%;margin:4px 0;font-size:9px}
 .product-update{padding:4px 6px;font-size:9px}
 }
+/* 设置菜单：关注清单、采集设置（仅超级管理员）、账号管理、修改密码、退出 */
+.settings-nav{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.menu-backdrop{position:fixed;inset:0;z-index:60}
+.settings-menu{position:fixed;z-index:61;width:220px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 40px #16352226;display:flex;flex-direction:column}
+.settings-menu button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;font-size:13px;color:#43554c}
+.settings-menu button:hover,.settings-menu button:focus-visible{background:#f2f6f1}.settings-menu button.selected{color:#214c3b;font-weight:600}
+.settings-menu .nav-count{display:inline;margin-left:auto}.settings-menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+@media(max-width:760px){.settings-nav{margin-top:0;padding-top:0;border-top:0}.sidebar .brand>div{display:none}.sidebar .brand{margin-right:2px}}

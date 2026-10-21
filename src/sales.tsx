@@ -102,7 +102,7 @@ export function SalesSettings() {
   useEffect(() => { request<{ configured: boolean; host: string | null }>('/api/sales/lingxing').then(setStatus).catch(e => setError(e.message)); request<SalesRules>('/api/sales/rules').then(setRules).catch(e => setError(`读取提醒规则失败：${e.message}`)); }, []);
   const run = async (fn: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); setMessage(''); try { await fn(); setMessage(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const num = (key: keyof SalesRules, scale = 1) => <input type="number" min="0" step="any" value={Number(rules?.[key]) * scale} onChange={e => setRules({ ...rules!, [key]: Number(e.target.value) / scale })}/>;
-  return <section className="sales-settings perm-settings">
+  return <section className="sales-settings">
     <h3>领星与销量提醒</h3>
     <p className="muted small">领星接口：{status == null ? '读取中…' : status.configured ? `已配置（${status.host}）` : '未配置'}。更换密钥时粘贴新的配置或密钥，验证通过才保存。</p>
     <textarea rows={3} value={text} placeholder='{"mcpServers": {"LingXing-MCP": {"url": "https://openmcp.lingxing.com/…", "headers": {"X-Mcp-Key": "…"}}}}' onChange={e => setText(e.target.value)} aria-label="领星配置"/>

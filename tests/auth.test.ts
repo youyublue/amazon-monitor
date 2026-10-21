@@ -83,14 +83,16 @@ test('each request needs one permission; super admins have all, the others what 
     assert.equal(permissionFor('PATCH', '/api/products/B0F4DKGRDN', { removed: true }), 'remove');
     assert.equal(permissionFor('POST', '/api/runs', {}), 'collect');
     assert.equal(permissionFor('POST', '/api/reviews/browser/open', {}), 'collect');
-    assert.equal(permissionFor('PUT', '/api/settings', {}), 'settings');
+    assert.equal(permissionFor('PUT', '/api/settings', {}), 'unknown');   // collection settings: super admin only
     assert.equal(permissionFor('POST', '/api/review-events/read', {}), 'notifications');
     assert.equal(permissionFor('POST', '/api/account/password', {}), null);
     assert.equal(permissionFor('POST', '/api/accounts', {}), 'accounts');
     assert.equal(permissionFor('GET', '/api/sales', {}), null);
     assert.equal(permissionFor('POST', '/api/sales/refresh', {}), 'collect');
-    assert.equal(permissionFor('PUT', '/api/sales/rules', {}), 'settings');
-    assert.equal(permissionFor('PUT', '/api/sales/lingxing', {}), 'settings');
+    assert.equal(permissionFor('PUT', '/api/sales/rules', {}), 'unknown');
+    assert.equal(permissionFor('PUT', '/api/sales/lingxing', {}), 'unknown');
+    assert.equal(permissionFor('GET', '/api/sales/lingxing', {}), 'unknown');   // LingXing config is never shown to others
+    assert.ok(!(permissionKeys as readonly string[]).includes('settings'));
     assert.equal(permissionFor('DELETE', '/api/something-new', {}), 'unknown');   // unknown writes: super admin only
     const roles = accounts.rolePermissions();
     assert.deepEqual(Object.keys(roles.super_admin).sort(), [...permissionKeys].sort());
@@ -102,6 +104,8 @@ test('each request needs one permission; super admins have all, the others what 
     assert.equal(accounts.allowed('member', 'collect'), true);
     assert.equal(accounts.allowed('member', 'unknown'), false);
     assert.throws(() => accounts.setRolePermissions('super_admin', { ...roles.super_admin, collect: false }), /超级管理员/);
+    store.db.prepare("UPDATE meta SET value=? WHERE key='role-permissions'").run(JSON.stringify({ admin: { ...accounts.rolePermissions().admin, settings: true }, member: accounts.rolePermissions().member }));
+    assert.ok(!('settings' in accounts.rolePermissions().admin));
   } finally { store.close(); }
 });
 
