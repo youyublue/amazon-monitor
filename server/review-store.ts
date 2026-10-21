@@ -60,11 +60,12 @@ export class ReviewStore {
   // Model and colour: set by hand, else recognised from the review page / watch-list title and the reviews' variant label.
   targets(): ReviewTarget[] {
     const products = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'").get();
-    const rows = this.db.prepare(`SELECT t.*${products ? ', p.title AS listTitle' : ''} FROM review_targets t${products ? ' LEFT JOIN products p ON p.asin=t.asin' : ''} ORDER BY t.createdAt, t.asin`).all();
+    const rows = this.db.prepare(`SELECT t.*${products ? ', p.title AS listTitle, p.image AS listImage' : ''} FROM review_targets t${products ? ' LEFT JOIN products p ON p.asin=t.asin' : ''} ORDER BY t.createdAt, t.asin`).all();
     const variant = this.db.prepare("SELECT json_extract(payload,'$.variant') AS v, COUNT(*) AS n FROM review_entries WHERE asin=? AND status<>'removed' AND json_extract(payload,'$.variant')<>'' GROUP BY v ORDER BY n DESC LIMIT 1");
-    return rows.map(({ listTitle, model, color, ...r }) => {
+    return rows.map(({ listTitle, listImage, model, color, ...r }) => {
       const title = String(r.title || listTitle || '');
-      return { ...r, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
+      // Until its own main image is fetched, a target shows the watch list's image of the same ASIN.
+      return { ...r, image: r.image || listImage || null, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
         model: String(model || '') || modelFromTitle(title), color: String(color || '') || colorFromVariant(String(variant.get(r.asin)?.v || '')) || colorFromTitle(title) };
     }) as unknown as ReviewTarget[];
   }
