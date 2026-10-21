@@ -147,11 +147,13 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
   const [search, setSearch] = useState(''); const [snapshotId, setSnapshotId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspected' | 'removed'>('all'); const [starFilter, setStarFilter] = useState<'all' | 'negative' | 'positive'>('all');
   const pendingReview = useRef<string | null>(null);
+  // The product whose detail should be scrolled to once its data has loaded (before that the detail is
+  // still short, so the page cannot scroll far enough and the first click stopped half way).
+  const pendingDetail = useRef<string | null>(null);
   useEffect(() => {
     if (!focus) return;
     setAsin(focus.asin); setSnapshotId(null); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
-    pendingReview.current = focus.reviewId;
-    requestAnimationFrame(() => document.getElementById(`review-detail-${focus.asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    pendingReview.current = focus.reviewId; pendingDetail.current = focus.asin;
   }, [focus?.nonce]);
   useEffect(() => {
     let disposed = false; let timer: ReturnType<typeof setTimeout>;
@@ -200,6 +202,10 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
   const allEntries = selectedData?.entries || [];
   const removedCount = allEntries.filter(e => e.status === 'removed').length;
   const removedVine = allEntries.filter(e => e.status === 'removed' && e.kind === 'VINE').length;
+  useEffect(() => {
+    const next = pendingDetail.current; if (!next || next !== asin || !selectedData) return;
+    pendingDetail.current = null; document.getElementById(`review-detail-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [selectedData, asin]);
   const jumpTo = (reviewId: string) => { setStatusFilter('all'); setStarFilter('all'); setFilter('ALL'); setSearch(''); pendingReview.current = reviewId; setRevision(v => v + 1); };
   useEffect(() => {
     const reviewId = pendingReview.current; if (!reviewId || !selectedData) return;
@@ -211,7 +217,9 @@ export function ReviewPanel({ focus }: { focus?: { asin: string; reviewId: strin
   const lastDay = selectedData?.days[0];
   const selectTarget = (next: string, scroll = false) => {
     setAsin(next); setSnapshotId(null); setEditingSku(false); setFilter('ALL'); setSearch(''); setStatusFilter('all'); setStarFilter('all');
-    if (scroll) requestAnimationFrame(() => document.getElementById(`review-detail-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    // Already shown: nothing will load, so scroll now; otherwise once its data is in.
+    if (scroll && next === asin && selectedData) document.getElementById(`review-detail-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else if (scroll) pendingDetail.current = next;
   };
   const detailBody = <div className="review-detail-body">
     <div className="review-detail-actions">{target && <a href={productUrl(target)} target="_blank" rel="noreferrer">打开商品页 ↗</a>}{target && reviewServerReady && <button className="button small-button perm-edit" disabled={busy} onClick={() => { setSkuDraft(target.sku); setModelDraft(target.modelSet || ''); setColorDraft(target.colorSet || ''); setEditingSku(v => !v); }}>编辑名称</button>}{target && reviewServerReady && !target.image && <button className="button small-button perm-collect" disabled={busy} onClick={() => action(`/api/reviews/targets/${asin}/image`, {})}>重试主图</button>}<button className="button small-button perm-edit" disabled={busy || !target} onClick={() => action(`/api/reviews/targets/${asin}`, { active: !target?.active }, 'PATCH')}>{target?.active ? '暂停自动记录' : '启用自动记录'}</button><button className="button primary small-button perm-collect" disabled={busy || Boolean(run) || Boolean(data?.mainBusy) || !selectedData || !target?.active} onClick={() => action('/api/reviews/runs', { asin })}>{run ? '评论任务进行中' : '采集此 ASIN'}</button></div>
