@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SalesClient } from './sales.ts';
 
@@ -10,6 +10,26 @@ export function lingxingConfig(dataDir: string): { url: string; key: string } | 
   if (!existsSync(file)) return null;
   const { url, key } = JSON.parse(readFileSync(file, 'utf8'));
   return typeof url === 'string' && /^https:\/\//.test(url) && typeof key === 'string' && key ? { url, key } : null;
+}
+
+const lingxingHost = 'https://openmcp.lingxing.com/';
+// What a user pastes in the settings: LingXing's whole MCP config JSON, or just a new key (keeping the url).
+export function parseLingxingInput(text: string, current: { url: string; key: string } | null): { url: string; key: string } {
+  const value = text.trim(); let config: { url: string; key: string } | null = null;
+  if (value.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(value);
+      const server: any = parsed?.mcpServers ? Object.values(parsed.mcpServers)[0] : parsed;
+      const key = server?.headers?.['X-Mcp-Key'] ?? server?.key;
+      if (typeof server?.url === 'string' && typeof key === 'string') config = { url: server.url.trim(), key: key.trim() };
+    } catch { config = null; }
+  } else if (current && /^[\w.-]{6,200}$/.test(value)) config = { url: current.url, key: value };
+  if (!config || !config.key || !config.url.startsWith(lingxingHost)) throw new Error('领星配置格式不正确：请粘贴领星提供的完整 MCP 配置，或只粘贴新密钥');
+  return config;
+}
+export function saveLingxingConfig(dataDir: string, config: { url: string; key: string }) {
+  const file = path.join(dataDir, 'lingxing.json'); const temp = `${file}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 }); renameSync(temp, file);
 }
 
 // Only reading tools are ever called from here.

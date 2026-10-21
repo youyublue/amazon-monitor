@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Market } from '../shared/types.ts';
 import { marketConfig } from '../shared/markets.ts';
-import type { SalesMetrics } from '../shared/sales.ts';
+import { normalizeSalesRules, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
 export type { SalesMetrics } from '../shared/sales.ts';
 
 // Progress of the scheduled LingXing refresh (meta key sales-sync).
@@ -40,6 +40,15 @@ export class SalesStore {
     return row ? JSON.parse(String(row.value)) : { markets: {}, notified: {} };
   }
   setState(state: SalesSyncState) { this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state)); }
+  rules(): SalesRules {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='sales-rules'").get();
+    return normalizeSalesRules(row ? JSON.parse(String(row.value)) : {});
+  }
+  setRules(value: unknown): SalesRules {
+    const rules = normalizeSalesRules(value);
+    this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-rules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(rules));
+    return rules;
+  }
   days(market: Market, from: string, to: string): SalesDay[] {
     return this.db.prepare('SELECT * FROM sales_days WHERE market=? AND day BETWEEN ? AND ? ORDER BY asin,day').all(market, from, to)
       .map(r => ({ market: r.market as Market, asin: String(r.asin), day: String(r.day), fetchedAt: String(r.fetchedAt), metrics: JSON.parse(String(r.payload)) as SalesMetrics }));

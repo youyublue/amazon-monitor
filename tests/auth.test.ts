@@ -87,6 +87,10 @@ test('each request needs one permission; super admins have all, the others what 
     assert.equal(permissionFor('POST', '/api/review-events/read', {}), 'notifications');
     assert.equal(permissionFor('POST', '/api/account/password', {}), null);
     assert.equal(permissionFor('POST', '/api/accounts', {}), 'accounts');
+    assert.equal(permissionFor('GET', '/api/sales', {}), null);
+    assert.equal(permissionFor('POST', '/api/sales/refresh', {}), 'collect');
+    assert.equal(permissionFor('PUT', '/api/sales/rules', {}), 'settings');
+    assert.equal(permissionFor('PUT', '/api/sales/lingxing', {}), 'settings');
     assert.equal(permissionFor('DELETE', '/api/something-new', {}), 'unknown');   // unknown writes: super admin only
     const roles = accounts.rolePermissions();
     assert.deepEqual(Object.keys(roles.super_admin).sort(), [...permissionKeys].sort());

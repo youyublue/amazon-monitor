@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import { Store } from '../server/store.ts';
+import { ReviewStore } from '../server/review-store.ts';
+import { ReviewEvents } from '../server/review-events.ts';
+import { SalesStore, salesMetrics } from '../server/sales.ts';
+import { salesApi } from '../server/sales-api.ts';
+import { parseLingxingInput } from '../server/lingxing.ts';
+import { localDay, shiftDay, type SalesView } from '../shared/sales.ts';
+
+const url = 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp';
+async function setup(verify: (config: { url: string; key: string }) => Promise<void> = async () => {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sales-api-'));
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const sales = new SalesStore(store.db); new ReviewEvents(store.db, reviews);
+  const now = new Date('2026-10-21T03:00:00Z');
+  const app = express(); app.use(express.json());
+  salesApi(app, { store, reviews, sales, sync: { busy: false, refresh: async () => {} }, dataDir: dir, now: () => now, verify });
+  app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(400).json({ error: error.message }); });
+  const server = app.listen(0); const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (method: string, p: string, body?: unknown) => { const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() as any }; };
+  return { dir, store, sales, now, call, close: () => { server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('view only lists in-scope products', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN', 'B0GHWNW6D1', 'B0DSJF7ZDJ', 'B0B5STCX1L']);
+    t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' }); t.store.updateProduct('B0GHWNW6D1', { brand: 'ILIFE', removed: true });
+    t.store.updateProduct('B0DSJF7ZDJ', { brand: 'Lefant' }); t.store.updateProduct('B0B5STCX1L', { brand: 'ILIFE', productGroup: '乐谱灯' });
+    const today = localDay('US', t.now);
+    for (const asin of ['B0F4DKGRDN', 'B0GHWNW6D1', 'B0DSJF7ZDJ', 'B0B5STCX1L']) t.sales.save('US', asin, today, salesMetrics({ volume: 3 }));
+    const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
+    assert.deepEqual(json.rows.map(r => r.asin), ['B0F4DKGRDN']);
+    assert.equal(json.rows[0].days[today].units, 3);
+  } finally { t.close(); }
+});
+
+test('today is marked and excluded from alerts', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN']); t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' });
+    const today = localDay('US', t.now);
+    for (let i = 1; i < 30; i++) t.sales.save('US', 'B0F4DKGRDN', shiftDay(today, -i), salesMetrics({ volume: 10, amount: '100', spend: '1' }));
+    t.sales.save('US', 'B0F4DKGRDN', today, salesMetrics({ volume: 0, spend: '500' }));
+    const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
+    assert.equal(json.today, today); assert.equal(json.days.at(-1), today); assert.equal(json.days.length, 30);
+    assert.deepEqual(json.alerts, []); assert.deepEqual(json.alertCounts, { US: 0, DE: 0, JP: 0, MX: 0 });
+    assert.equal(json.configured, false);
+    assert.equal((await t.call('GET', '/api/sales?market=FR')).status, 400);
+  } finally { t.close(); }
+});
+
+test('alerts carry what else changed in the period', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN']); t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' });
+    const yesterday = shiftDay(localDay('US', t.now), -1);
+    for (let i = 0; i < 29; i++) { const d = shiftDay(yesterday, -i); t.sales.save('US', 'B0F4DKGRDN', d, salesMetrics({ volume: i < 3 ? 1 : 10 })); }
+    t.store.db.prepare("INSERT INTO review_events(asin,reviewId,runId,day,type,severity,createdAt,readAt,payload) VALUES('B0F4DKGRDN','R1',NULL,?,'new_negative','high',?,NULL,'{}')").run(yesterday, new Date().toISOString());
+    const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
+    assert.deepEqual(json.alerts.map(a => [a.type, a.context]), [['drop', ['新增差评 1 条']]]);
+    assert.equal(json.alertCounts.US, 1);
+  } finally { t.close(); }
+});
+
+test('rules are saved normalized and returned with the view', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.call('PUT', '/api/sales/rules', { rules: { stockDays: 30 } })).json.stockDays, 30);
+    assert.equal((await t.call('GET', '/api/sales?market=US')).json.rules.stockDays, 30);
+    assert.match((await t.call('PUT', '/api/sales/rules', { rules: { dropRatio: 2 } })).json.error, /销量提醒规则/);
+  } finally { t.close(); }
+});
+
+test('parseLingxingInput accepts the pasted MCP JSON or a bare key', () => {
+  const pasted = JSON.stringify({ mcpServers: { 'LingXing-MCP': { type: 'streamableHttp', url, headers: { 'X-Mcp-Key': 'abc123' } } } });
+  assert.deepEqual(parseLingxingInput(pasted, null), { url, key: 'abc123' });
+  assert.deepEqual(parseLingxingInput('  def456  ', { url, key: 'old' }), { url, key: 'def456' });
+  assert.throws(() => parseLingxingInput('def456', null), /领星配置格式不正确/);
+  assert.throws(() => parseLingxingInput(JSON.stringify({ mcpServers: { x: { url: 'http://evil.example/mcp', headers: { 'X-Mcp-Key': 'k' } } } }), null), /领星配置格式不正确/);
+});
+
+test('the LingXing key is verified before saving and never sent back', async () => {
+  let accept = true;
+  const t = await setup(async () => { if (!accept) throw new Error('领星密钥无效或已过期'); });
+  try {
+    const file = path.join(t.dir, 'lingxing.json');
+    writeFileSync(file, JSON.stringify({ url, key: 'secret-key-123' }));
+    const status = await t.call('GET', '/api/sales/lingxing');
+    assert.equal(status.json.configured, true); assert.equal(status.json.host, 'openmcp.lingxing.com');
+    assert.ok(!JSON.stringify(status.json).includes('secret-key-123'));
+    assert.equal((await t.call('PUT', '/api/sales/lingxing', { text: 'new-key-456' })).status, 200);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).key, 'new-key-456');
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    accept = false;
+    const refused = await t.call('PUT', '/api/sales/lingxing', { text: 'bad-key' });
+    assert.match(refused.json.error, /领星接口验证失败/);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).key, 'new-key-456');
+  } finally { t.close(); }
+});

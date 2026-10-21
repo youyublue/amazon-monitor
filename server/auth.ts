@@ -25,7 +25,8 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
   if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
   if (/^\/api\/reviews\/targets\/[A-Z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
-  if (p === '/api/settings') return 'settings';
+  if (p === '/api/settings' || p === '/api/sales/rules' || p === '/api/sales/lingxing') return 'settings';
+  if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';
   if (p === '/api/accounts' || p.startsWith('/api/accounts/') || p === '/api/roles') return 'accounts';
