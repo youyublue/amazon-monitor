@@ -13,6 +13,7 @@ import { AccountsPanel, PasswordDialog } from './accounts';
 import { SalesPanel, SalesSettings } from './sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
+import { latestPriceChange, priceChangesOn, type PriceChange } from '../shared/price-changes';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, productGroups, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
 import './style.css';
@@ -22,6 +23,10 @@ const productUrl = (p: Product) => `https://${marketConfig[p.market].host}/dp/${
 const time = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+const clockTime = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
+const legendTypes = ['PRIME_DISCOUNT', 'COUPON', 'LD', 'BD', 'CODE', 'CHECKOUT', 'UNCLASSIFIED'] as const;
+const legendLabels: Record<typeof legendTypes[number], string> = { PRIME_DISCOUNT: 'Prime', COUPON: 'Coupon', LD: 'LD', BD: 'BD', CODE: '折扣码', CHECKOUT: '结账优惠', UNCLASSIFIED: '待核实' };
 const activity = { active: '有活动', none: '未发现活动', unknown: '活动未知' };
 const status = { complete: '完整记录', partial: '部分字段缺失', failed: '采集失败', blocked: '待人工验证', mismatch: '口径核验失败' };
 type BrowserStatus = { runId: number; asin: string; market: Market; open: boolean; visible: boolean; pages: { index: number; selected: boolean; state: 'product' | 'verification' | 'other' | 'loading'; url: string; asin: string | null; location: string; price: string }[] };
@@ -36,7 +41,6 @@ const detectedMarkets = (text: string, fallback: Market = 'US') => {
   }
   return [...counts];
 };
-const lanMode = !['127.0.0.1', 'localhost'].includes(window.location.hostname);
 async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await response.json();
@@ -73,7 +77,7 @@ function History({ product, day, close }: { product: Product; day: string; close
   const [shownCount, setShownCount] = useState(3);
   useEffect(() => { api<Observation[]>(`/api/history/${product.asin}?day=${day}`).then(setItems).catch(e => setError(e.message)); }, [product.asin, day]);
   return <Modal title={`${day} · 采集记录`} close={close} wide>
-    <div className="history-product">{product.image ? <img src={thumbUrl(product.image)!} alt=""/> : <span className="image-placeholder">待获取</span>}<div><strong>{product.asin}</strong><p>{product.title || product.note || '尚未取得商品名称'}</p><a href={productUrl(product)} target="_blank" rel="noreferrer">在 Amazon.{product.market === 'DE' ? 'de' : 'com'} 查看 <Icon name="arrow" size={13}/></a></div></div>
+    <div className="history-product">{product.image ? <img src={thumbUrl(product.image)!} alt=""/> : <span className="image-placeholder">待获取</span>}<div><strong>{product.asin}</strong><p>{product.title || product.note || '尚未取得商品名称'}</p><a href={productUrl(product)} target="_blank" rel="noreferrer">在 {marketConfig[product.market].host.replace('www.', '')} 查看</a></div></div>
     <p className="muted small">北京时间</p>
     {error && <p className="error">{error}</p>}{!items && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取记录"><i/></div>}{items?.length === 0 && <p className="empty-message">这一天还没有采集记录。</p>}
     <div className="history-list">{items?.slice(0, shownCount).map(o => {
@@ -179,7 +183,7 @@ function App() {
   const openMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (menu) { setMenu(null); return; }
     const r = e.currentTarget.getBoundingClientRect();
-    setMenu(innerWidth > 760 ? { top: Math.min(r.top, innerHeight - 260), left: r.right + 8 } : { top: r.bottom + 6, left: Math.max(8, Math.min(r.left, innerWidth - 228)) });
+    setMenu({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - 220, innerWidth - 228)) });
   };
   const fromMenu = (fn: () => void) => () => { setMenu(null); fn(); };
   const collectorNeedsRestart = run?.pauseReason === 'verification' && data?.collectorVerificationVersion !== 3;
@@ -189,7 +193,8 @@ function App() {
   const pausedProduct = data?.products.find(p => p.asin === pausedAsin);
   const verificationReady = Boolean(currentBrowserStatus?.open && currentBrowserStatus.visible && currentBrowserStatus.pages.some(page => page.state === 'product' && page.asin === pausedAsin));
   const retryAsins = data?.retryAsins || [];
-  const showRunPanel = Boolean(run) || (last?.failures ?? 0) > 0;
+  // On phones each product shows the two newest days of the range.
+  const recentDays = (data?.days || []).filter(d => d <= to).slice(-2);
   const previous = (asin: string, day: string): DailyCell | null => {
     const cells = (data?.cells || []).filter(c => c.asin === asin && c.day < day && c.selected).sort((a, b) => b.day.localeCompare(a.day));
     return cells[0] || null;
@@ -201,16 +206,28 @@ function App() {
   function cellFooter(cell?: DailyCell) {
     if (!cell) return null;
     const issue = !['complete', 'partial'].includes(cell.latest.status);
-    if (!issue && cell.selected?.status === 'complete' && cell.attempts === 1) return null;
+    if (compact || (!issue && cell.selected?.status === 'complete' && cell.attempts === 1)) return null;
     return <span className={`cell-foot ${issue ? 'warning-text' : ''}`}>{issue ? '最新尝试异常 · ' : cell.selected?.status === 'partial' ? '部分缺失 · ' : ''}{cell.attempts} 次记录</span>;
   }
+  // The newest reading up to the end of the range, for the product's one-line summary.
+  function latestReading(p: Product) {
+    const days = data?.days || [];
+    for (let i = days.length - 1; i >= 0; i--) { const o = days[i] <= to ? cellMap.get(`${p.asin}:${days[i]}`)?.selected : null; if (o) return o; }
+    return null;
+  }
   function productCell(p: Product) {
-    return <th scope="row" className="product-cell"><div className="product-wrap">{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div className="product-meta"><a href={productUrl(p)} target="_blank" rel="noreferrer">{p.asin}<Icon name="arrow" size={12}/></a>{editingBrand === p.asin
+    const o = latestReading(p); const rank = roboticRank(o?.bsrRanks);
+    return <th scope="row" className="product-cell"><div className="product-wrap">{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div className="product-meta"><div className="product-line"><a className="asin-link" href={productUrl(p)} target="_blank" rel="noreferrer">{p.asin}</a>{editingBrand === p.asin
   ? <input className="brand-inline" autoFocus defaultValue={p.brand} maxLength={40} placeholder="品牌，留空则自动识别" aria-label={`${p.asin} 品牌`}
       onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.dataset.cancel = '1'; e.currentTarget.blur(); } }}
       onBlur={e => { const cancelled = e.currentTarget.dataset.cancel === '1'; const value = e.currentTarget.value.trim(); setEditingBrand(null); if (!cancelled && value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除 ${p.asin} 的手动品牌，下次采集自动识别`); }}/>
-  : <button type="button" className={`brand-chip ${p.brand ? isOwnBrand(p.brand) ? 'own' : '' : 'pending'}`} title={`${p.brandSource === 'manual' ? '手动设置' : p.brandSource === 'auto' ? '自动识别' : '尚未识别'} · 点击修改品牌`} disabled={busy || p.removed} onClick={() => setEditingBrand(p.asin)}>{p.brand || '品牌待识别'}</button>}<p title={p.title}>{p.title || p.note || '等待首次采集商品名'}</p><span className={`tiny-status ${p.active && !p.removed ? '' : 'paused'}`}>{p.removed ? '已移除 · 历史保留' : p.active ? `${p.market} · 监控中` : p.note || '已暂停'}</span><button className="product-update perm-collect" type="button" aria-label={`只更新 ${p.asin}`} title={p.removed ? '已移除商品不能采集' : !p.active ? '已暂停商品不能采集' : run || data?.reviewBusy ? '当前采集任务结束后可单独更新' : `只采集 ${p.asin}`} disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !p.active || p.removed} onClick={() => action(() => api('/api/runs', 'POST', { asins: [p.asin] }), `已开始单独更新 ${p.asin}`)}><Icon name="refresh" size={12}/>单独更新</button></div></div></th>;
+  : <button type="button" className={`brand-chip ${p.brand ? isOwnBrand(p.brand) ? 'own' : '' : 'pending'}`} title={`${p.brandSource === 'manual' ? '手动设置' : p.brandSource === 'auto' ? '自动识别' : '尚未识别'} · 点击修改品牌`} disabled={busy || p.removed} onClick={() => setEditingBrand(p.asin)}>{p.brand || '品牌待识别'}</button>}</div>
+      <p className="product-title" title={p.title}>{p.title || p.note || '等待首次采集商品名'}</p>
+      {o && <div className="product-stats">★ <b>{o.rating?.toFixed(1) ?? '—'}</b> · <b>{o.ratingsCount == null ? '—' : `${o.ratingsApproximate ? '约' : ''}${o.ratingsCount.toLocaleString()}`}</b> 评{rank ? <> · BSR <b>#{rank.rank.toLocaleString()}</b></> : null}</div>}
+      {(p.removed || !p.active) && <span className="tiny-status">{p.removed ? '已移除 · 历史保留' : p.note || '已暂停'}</span>}
+      <button className="product-update perm-collect" type="button" aria-label={`只更新 ${p.asin}`} title={p.removed ? '已移除商品不能采集' : !p.active ? '已暂停商品不能采集' : run || data?.reviewBusy ? '当前采集任务结束后可单独更新' : `只采集 ${p.asin}`} disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !p.active || p.removed} onClick={() => action(() => api('/api/runs', 'POST', { asins: [p.asin] }), `已开始单独更新 ${p.asin}`)}>单独更新</button></div></div></th>;
   }
+  // Compact cells only spell out what changed since the previous day; the detailed view shows every field.
   function dailyCell(product: Product, day: string) {
     const cell = cellMap.get(`${product.asin}:${day}`);
     const o = cell?.selected;
@@ -222,8 +239,8 @@ function App() {
     const availability = cell?.availability === undefined && fallback ? { outOfStock: availabilitySignal(fallback) === true, capturedAt: fallback.capturedAt, rawText: fallback.availability } : cell?.availability;
     const outOfStock = availability?.outOfStock === true;
     const earlierPrice = outOfStock && priced && availability.capturedAt > priced.capturedAt;
-    const currentTypes = priced ? observedPromotionTypes(priced) : [];
-    const otherPromotions = (cell?.observedPromotions || []).filter(p => !currentTypes.includes(p.type));
+    const types = priced ? observedPromotionTypes(priced) : [];
+    const otherPromotions = (cell?.observedPromotions || []).filter(p => !types.includes(p.type));
     const prevCell = previous(product.asin, day);
     const prev = prevCell?.selected;
     const prevPriced = prevCell?.lowestPrice || prev;
@@ -234,22 +251,29 @@ function App() {
     const priceDelta = priced && prevPriced && priced.zip === prevPriced.zip && shown?.cents != null && previousShown?.cents != null && priced.currency === prevPriced.currency ? shown.cents - previousShown.cents : null;
     const ratingDelta = sameZip && o.rating != null && prev.rating != null ? Math.round((o.rating - prev.rating) * 10) / 10 : null;
     const countDelta = sameZip && o.ratingsCount != null && prev.ratingsCount != null && !o.ratingsApproximate && !prev.ratingsApproximate ? o.ratingsCount - prev.ratingsCount : null;
-    const changed = Boolean(priceDelta || ratingDelta || countDelta);
     const rank = roboticRank(o?.bsrRanks); const prevRank = roboticRank(prev?.bsrRanks);
     const rankDelta = rank && prevRank && o?.market === prev?.market ? prevRank.rank - rank.rank : null;
-    return <td key={day} className={`${priced?.activity === 'active' ? 'promotion-cell' : ''} ${tone ? `promotion-tone-${tone.toLowerCase()}` : ''} ${changed ? 'changed-cell' : ''} ${outOfStock ? 'out-of-stock-cell' : ''}`}>
-      <button className="daily-button unified-day" onClick={() => inspect(product, day)} aria-label={`${product.asin} ${day} 查看价格、活动、评分和评价记录`}>
-        {outOfStock && <div className="stockout-banner" title={availability.rawText}><strong>无库存</strong><span>最近确认 {new Date(availability.capturedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })}</span></div>}
+    const notes: React.ReactNode[] = [];
+    if (o) {
+      if (rank && (!compact || rankDelta)) notes.push(<span key="bsr" title={o.bsrText}>BSR #{rank.rank.toLocaleString()}{rankDelta ? <b className={rankDelta > 0 ? 'pos' : 'neg'}> {rankDelta > 0 ? '▲' : '▼'}{Math.abs(rankDelta).toLocaleString()}</b> : null}</span>);
+      else if (!rank && !compact && o.bsrRanks?.length) notes.push(<span key="bsr" title={`不在扫地机小类榜单，不参与排序。${o.bsrText}`}>其他榜单 #{o.bsrRanks[o.bsrRanks.length - 1].rank.toLocaleString()}</span>);
+      if (o.pointsText) notes.push(<span key="points" title={o.pointsText}>积分 {o.pointsRate != null ? `${o.pointsRate}%` : o.pointsText}</span>);
+      if (!compact) notes.push(<span key="rating">★ {o.rating?.toFixed(1) ?? '—'} · {o.ratingsCount == null ? '—' : `${o.ratingsApproximate ? '约' : ''}${o.ratingsCount.toLocaleString()}`} 评</span>);
+      if (ratingDelta) notes.push(<span key="rating-change">评分 {prev!.rating!.toFixed(1)} → <b className={ratingDelta > 0 ? 'pos' : 'neg'}>{o.rating!.toFixed(1)}</b></span>);
+      if (countDelta) notes.push(<span key="count-change">评论 {countDelta > 0 ? '+' : '−'}{Math.abs(countDelta).toLocaleString()}</span>);
+    }
+    return <td key={day} data-day={`${md(day)}${day === data?.today ? ' 今天' : ''}`} className={[day === data?.today && 'today', recentDays.includes(day) && 'recent', day === recentDays.at(-1) && 'latest', tone && `promotion-tone-${tone.toLowerCase()}`, outOfStock && 'out-of-stock-cell'].filter(Boolean).join(' ')}>
+      <button className="daily-button" onClick={() => inspect(product, day)} aria-label={`${product.asin} ${day} 查看价格、活动、评分和评价记录`}>
+        {outOfStock && <span className="stockout" title={availability.rawText}>无库存 · {clockTime(availability.capturedAt)}</span>}
         {o && priced && shown ? <>
-          <div className="day-price"><span>当天最低 · {shown.label.replace(/^当前价 · /, '')}{earlierPrice ? ' · 较早采集' : ''}</span><strong className={shown.promoted ? 'promotional-price' : ''}>{money(shown.cents, priced.currency)}</strong>{priced.strikethroughPresent === true && priced.referencePriceCents != null && <small className="reference-price day-reference-price" title={priced.referencePriceLabel || '划线价'}><s>{money(priced.referencePriceCents, priced.currency)}</s></small>}{priced.strikethroughPresent === true && priced.referencePriceCents == null && <small className="reference-price">有划线价 · 金额未取得</small>}{priced.strikethroughPresent === false && <small className="no-strike-badge">无划线价</small>}</div>
-          {priced.id !== o.id && <div className="price-details"><span>最低价采集于 {new Date(priced.capturedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })}</span></div>}
-          <div className="day-offers"><span className={`tag ${priced.activity}`}>{activity[priced.activity]}</span>{observedPromotionTypes(priced).map(type => <span className={`offer-chip type-${type.toLowerCase()}`} key={type}>{promotionLabels[type]}</span>)}</div>
-          {otherPromotions.length > 0 && <div className="day-earlier-offers"><span>当日还观察到</span>{otherPromotions.map(p => <span className={`day-earlier-offer type-${p.type.toLowerCase()}`} key={p.type}><b>{promotionLabels[p.type]}</b> · {new Date(p.observedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })}</span>)}</div>}
-          {rank ? <div className="day-bsr" title={o.bsrText}><b>BSR #{rank.rank.toLocaleString()}</b>{rankDelta ? <span className={rankDelta > 0 ? 'better' : 'worse'}>{rankDelta > 0 ? '↑' : '↓'}{Math.abs(rankDelta).toLocaleString()}</span> : null}</div> : o.bsrRanks?.length ? <div className="day-bsr outside-bsr" title={`不在扫地机小类榜单，不参与排序。${o.bsrText}`}>其他榜单 #{o.bsrRanks[o.bsrRanks.length - 1].rank.toLocaleString()} · {o.bsrRanks[o.bsrRanks.length - 1].category}</div> : null}
-          {o.pointsText ? <div className="day-points" title={o.pointsText}>积分 {o.pointsRate != null ? `${o.pointsRate}%` : o.pointsText}</div> : null}
-          <div className="day-rating"><span><b>{o.rating?.toFixed(1) ?? '—'}</b><i>★</i>{o.ratingsCount != null && <small className="compact-count">({o.ratingsApproximate ? '约' : ''}{o.ratingsCount.toLocaleString()})</small>}{ratingDelta ? <em className={ratingDelta > 0 ? 'rating-up' : 'rating-down'}>{ratingDelta > 0 ? '+' : ''}{ratingDelta.toFixed(1)}</em> : null}</span><span>评价 {o.ratingsCount == null ? '—' : `${o.ratingsApproximate ? '约 ' : ''}${o.ratingsCount.toLocaleString()}`}</span></div>
-          {changed && <div className="day-changes">{priceDelta != null && priceDelta !== 0 && <span className={priceDelta < 0 ? 'down' : 'up'}>价格 {priceDelta < 0 ? '↓' : '↑'}{money(Math.abs(priceDelta), priced.currency)}</span>}{countDelta != null && countDelta !== 0 && <span>评价 {countDelta > 0 ? '+' : ''}{countDelta}</span>}</div>}
-        </> : <span className={cell ? 'no-value warning-text' : 'no-value'}>{cell ? '采集异常' : '—'}<small>{cell ? '点击查看原因' : '未采集'}</small></span>}
+          {!compact && <span className="price-label">当天最低 · {shown.label.replace(/^当前价 · /, '')}{priced.id !== o.id ? ` · ${clockTime(priced.capturedAt)} 采集` : ''}{earlierPrice ? ' · 较早采集' : ''}</span>}
+          <span className={`cell-price${shown.promoted ? ' promoted' : ''}${priceDelta ? ' changed' : ''}`}>{money(shown.cents, priced.currency)}{priceDelta ? <span className="delta">{priceDelta < 0 ? '−' : '+'}{money(Math.abs(priceDelta), priced.currency).replace(/[^\d.,]/g, '')}</span> : null}</span>
+          <span className="cell-sub">{priced.strikethroughPresent === true && priced.referencePriceCents != null && <s title={priced.referencePriceLabel || '划线价'}>{money(priced.referencePriceCents, priced.currency)}</s>}
+            {types.length ? <span className="offer-tags">{types.map(type => <span className={`offer-tag type-${type.toLowerCase()}`} key={type}>{promotionLabels[type]}</span>)}</span> : <span className={`no-offer${priced.activity === 'unknown' ? ' warn' : ''}`}>{priced.activity === 'unknown' ? '活动未知' : '无活动'}</span>}
+            {!compact && priced.strikethroughPresent === false && <span>无划线价</span>}{!compact && priced.strikethroughPresent === true && priced.referencePriceCents == null && <span>有划线价 · 金额未取得</span>}</span>
+          {otherPromotions.length > 0 && <span className="cell-notes earlier-offers"><span>另见 <span className="offer-tags">{otherPromotions.map(p => <span className={`offer-tag type-${p.type.toLowerCase()}`} key={p.type}>{promotionLabels[p.type]} {clockTime(p.observedAt)}</span>)}</span></span></span>}
+          {notes.length > 0 && <span className="cell-notes">{notes}</span>}
+        </> : <span className={cell ? 'no-value warning-text' : 'no-value'}>{cell ? '采集异常' : '—'}{cell && <small>点击查看原因</small>}</span>}
         {cellFooter(cell)}
       </button>
     </td>;
@@ -259,70 +283,98 @@ function App() {
   const denied = account ? (Object.entries(account.permissions) as [string, boolean][]).filter(([, on]) => !on).map(([key]) => ` no-${key}`).join('') : '';
   const isSuperAdmin = !account || account.local || account.role === 'super_admin';
   const canManageAccounts = Boolean(account && (account.role === 'super_admin' || (account.role === 'admin' && account.permissions.accounts)));
+  const nextRun = (() => {
+    if (!data) return null;
+    const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
+    if (!data.settings.enabled) return { text: '自动采集已关闭', title: '可在“采集设置”中开启' };
+    if (run?.status === 'running') return { text: '正在采集', title: `价格巡检${every}` };
+    if (run?.status === 'paused') return { text: '采集已暂停', title: `价格巡检${every}` };
+    const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
+    const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
+    return { text: `下次巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
+  })();
+  const failed = !run && last ? last.failures : 0;
+  const tableAsins = products.map(p => p.asin);
+  const changedToday = data ? priceChangesOn(data.cells, tableAsins, to) : [];
+  const lastChange = data && !changedToday.length ? latestPriceChange(data.cells, tableAsins, to) : null;
+  const move = (c: PriceChange) => <>{c.asin} {money(c.from, c.currency)} → <b>{money(c.to, c.currency)}</b></>;
+  const dayWord = to === data?.today ? '今天' : md(to);
+  // One line under the title: what moved, else the most recent move, plus failures if any.
+  const finding = !data ? '正在读取…' : !products.length ? '没有匹配的商品' : <>
+    {changedToday.length ? <>{dayWord} <b>{changedToday.length} 个商品价格有变化</b>：{changedToday.slice(0, 3).map((c, i) => <React.Fragment key={c.asin}>{i ? '，' : ''}{move(c)}</React.Fragment>)}{changedToday.length > 3 ? ' 等' : ''}</>
+      : <>{dayWord}价格都没变{lastChange && <>；最近一次：{lastChange.asin} {md(lastChange.day)} {money(lastChange.from, lastChange.currency)} → <b>{money(lastChange.to, lastChange.currency)}</b></>}</>}
+    {failed > 0 && <> · <span className="neg">{failed} 个采集失败</span></>}</>;
+  const pages = [['overview', '每日总览'], ['reviews', '评论监控'], ['sales', '销量']] as const;
   return <div className={`app-shell${denied}`}>
-    <aside className="sidebar"><div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/><div>ASIN 日记<small>Amazon Monitor</small></div></div>
-      <div className="workspace"><span className="status-dot"/> {lanMode ? '局域网访问' : '本地工作区'} <span className="local-label">{lanMode ? 'LAN' : 'LOCAL'}</span></div>
-      <p className="nav-label">每日观察</p><nav><button className={view === 'overview' ? 'selected' : ''} aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><Icon name="grid"/>每日总览</button><button className={view === 'reviews' ? 'selected' : ''} aria-current={view === 'reviews' ? 'page' : undefined} onClick={() => { setView('reviews'); setTableFocused(false); }}><Icon name="list"/>评论监控</button><button className={view === 'sales' ? 'selected' : ''} aria-current={view === 'sales' ? 'page' : undefined} onClick={() => { setView('sales'); setTableFocused(false); }}><Icon name="refresh"/>销量</button></nav>
-      <nav className="settings-nav"><button className={menu || view === 'accounts' ? 'selected' : ''} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}><Icon name="settings"/>设置</button></nav>
-      <div className="sidebar-bottom"><div className="schedule-label"><Icon name="clock" size={17}/>下次价格巡检</div>{(() => {
-        if (!data) return <strong>—</strong>;
-        const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
-        if (!data.settings.enabled) return <><strong className="schedule-off">已关闭</strong><p>自动采集已关闭，可在“采集设置”中开启</p></>;
-        if (run?.status === 'running') return <><strong>采集中<span>本轮进行中</span></strong><p>{every}整点巡检 · 北京时间</p></>;
-        const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
-        const label = next.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
-        const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
-        return <><strong>{tomorrow ? <small className="schedule-day">明天</small> : null}{label}<span>{countdownText(next.getTime() - clock)}</span></strong><p>{every} · 北京时间{run?.status === 'paused' ? ' · 当前任务暂停中' : ''}<br/>电脑与程序保持运行时执行</p></>;
-      })()}<div className="market-label">US / DE / JP / MX <span>四个站点</span></div></div>
-    </aside>
+    <header className="topbar">
+      <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>
+      <nav className="main-nav" aria-label="页面">{pages.map(([key, label]) => <button key={key} type="button" className={view === key ? 'selected' : ''} aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); if (key !== 'overview') setTableFocused(false); }}>{label}</button>)}</nav>
+      <div className="top-right">
+        {nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}
+        <button type="button" className={`top-link${menu || view === 'accounts' ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}>设置</button>
+        {account && <span className="account-chip" title={account.local ? '本机 · 超级管理员' : roleNames[account.role]}>{account.local ? '本机' : account.username}</span>}
+        <NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isMarket(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/>
+      </div>
+    </header>
     {menu && <><div className="menu-backdrop" onClick={() => setMenu(null)}/><div className="settings-menu" role="menu" style={{ top: menu.top, left: menu.left }}>
-      <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}><Icon name="list" size={17}/>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button>
-      {isSuperAdmin && <button role="menuitem" onClick={fromMenu(openSettings)}><Icon name="settings" size={17}/>采集设置</button>}
-      {canManageAccounts && <button role="menuitem" className={view === 'accounts' ? 'selected' : ''} onClick={fromMenu(() => setView('accounts'))}><Icon name="list" size={17}/>账号管理</button>}
+      {account && <div className="menu-who">{account.local ? '本机 · 超级管理员' : `${account.username} · ${roleNames[account.role]}`}</div>}
+      <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button>
+      {isSuperAdmin && <button role="menuitem" onClick={fromMenu(openSettings)}>采集设置</button>}
+      {canManageAccounts && <button role="menuitem" className={view === 'accounts' ? 'selected' : ''} onClick={fromMenu(() => setView('accounts'))}>账号管理</button>}
       {account && !account.local && <><hr/><button role="menuitem" onClick={fromMenu(() => setPasswordOpen(true))}>修改密码</button><button role="menuitem" onClick={fromMenu(async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; })}>退出登录</button></>}
     </div></>}
-    <main><header className="topbar"><div><span className="breadcrumb">每日观察</span><span className="slash">/</span>{view === 'overview' ? '每日总览' : view === 'accounts' ? '账号管理' : view === 'sales' ? '销量' : '评论监控'}</div><div className="top-right"><span className="top-meta"><span className="status-dot"/>数据保存在运行服务的 Mac</span>{account && <span className="account-chip">{account.local ? '本机 · 超级管理员' : `${account.username} · ${roleNames[account.role]}`}</span>}<NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isMarket(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/></div></header>
-      {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
-      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content"><div className="page-heading"><div><div className="eyebrow">AMAZON US / DE / JP / MX · DAILY TRACKER</div><h1>每日总览</h1></div><div className="heading-actions"><button className="button perm-add" onClick={() => openAdd(false)}><Icon name="plus" size={17}/>添加 ASIN</button><button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}><Icon name="play" size={16}/>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button></div></div>
-        
-        
-        
-        
-        
-        
-        
-        
-        {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="关闭错误提示">×</button></div>}
+    {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
+    <main>
+      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
+        <div className="page-heading"><div><h1>每日总览</h1><p className="finding">{finding}</p></div>
+          <div className="heading-actions">
+            {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
+            <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>
+            <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !activeProducts.length} onClick={() => action(() => api('/api/runs', 'POST', {}))}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : '立即采集'}</button>
+          </div></div>
+        {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')} aria-label="关闭错误提示">×</button></div>}
         <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={market === m ? 'selected' : ''} aria-current={market === m ? 'page' : undefined} onClick={() => { setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{marketCount(m)}</span></button>)}</nav>
-        <section className="status-strip"><span><b>{marketProducts.length}</b>/ 50 启用</span><span><b>{marketProducts.filter(p => cellMap.get(`${p.asin}:${to}`)?.selected?.status === 'complete').length}</b>{to === data?.today ? '今日' : '末日'}完整记录</span><span><b>{marketProducts.filter(p => { const cell = cellMap.get(`${p.asin}:${to}`); return cell?.observedPromotions ? cell.observedPromotions.length > 0 : cell?.selected?.activity === 'active'; }).length}</b>观察到活动</span><span><b>{marketProducts.filter(p => cellMap.get(`${p.asin}:${to}`)?.selected?.rating != null).length}</b>已取得评分</span>{last && !showRunPanel && <span className="strip-run"><Icon name="clock" size={14}/>{last.status === 'cancelled' ? '上次采集已结束' : '最近一轮采集已完成'} · 完整 {last.successes} · 部分 {last.partials} · 失败 {last.failures}</span>}</section>
-        {last && showRunPanel && <section className={`run-panel ${run?.status === 'paused' ? 'paused-run' : ''}`}>
-          <div className="run-icon"><Icon name="clock"/></div>
+        {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}>
           <div className="run-info">
-            <strong>{last.status === 'running' ? '正在更新观察记录' : last.status === 'paused' ? last.pauseReason === 'verification' ? '等待站点访问验证' : '采集已暂停' : last.status === 'cancelled' ? '上次采集已结束' : '最近一轮采集已完成'}</strong>
-            <p>{last.message} <span>完整 {last.successes} · 部分 {last.partials} · 失败 {last.failures}</span></p>
+            <strong>{run.status === 'running' ? '正在更新观察记录' : run.pauseReason === 'verification' ? '等待站点访问验证' : '采集已暂停'}</strong>
+            <p>{run.message} <span>完整 {run.successes} · 部分 {run.partials} · 失败 {run.failures}</span></p>
             {pendingDeferredAsins.length > 0 && <p className="deferred-context">排在本轮末尾再试：{pendingDeferredAsins.join('、')}。每个商品最多延后一次；德国站若再次出现访问验证，会暂停等待一次人工处理。</p>}
             {pausedAsin && <p className="verification-context">当前商品：{pausedProduct ? marketConfig[pausedProduct.market].label : '美国站'} <b>{pausedAsin}</b>。验证窗口只会在运行服务的 Mac 上打开；从其他电脑访问时，请先解锁那台 Mac。若看到“继续购物”或验证码，请在该窗口手动处理；随后点“检查采集窗口”，确认采集器看到目标商品页，再继续采集。{pausedProduct?.market === 'DE' && '本轮后续德国商品会沿用这个可见浏览器。'}</p>}
             {currentBrowserStatus && <div className="browser-status"><strong>采集器实际看到：{!currentBrowserStatus.open ? '浏览器未打开' : !currentBrowserStatus.visible ? '当前仍是静默窗口' : verificationReady ? '已找到目标商品页，可以继续' : currentBrowserStatus.pages.some(page => page.state === 'verification') ? '仍有访问验证页，请检查下方标签' : '尚未找到目标商品页'}</strong>{currentBrowserStatus.pages.map(page => <p key={page.index}>标签 {page.index}{page.selected ? '（当前采集标签）' : ''}：{page.state === 'product' ? '目标商品页' : page.state === 'verification' ? '访问验证页' : page.state === 'loading' ? '加载中' : '其他页面'}{page.asin && ` · ${page.asin}`}{page.price && ` · ${page.price}`}{page.location && ` · ${page.location}`}{page.url && <small>{page.url}</small>}</p>)}</div>}
-            {run && <div className="progress"><i style={{ width: `${run.nextIndex / run.asins.length * 100}%` }}/></div>}
+            <div className="progress"><i style={{ width: `${run.nextIndex / run.asins.length * 100}%` }}/></div>
           </div>
           <div className="run-actions perm-collect">
-            {last.failures > 0 && <button className="button small-button" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !retryAsins.length} title={run ? '本轮结束后可重采失败项' : !retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last.id }), '已开始重采失败 ASIN')}>重采失败 ASIN（{retryAsins.length}）</button>}
-            {run?.status === 'paused' && <>
+            {run.status === 'paused' && <>
               {pausedProduct && <button className="button small-button" onClick={() => inspect(pausedProduct, run.day)}>查看受阻截图</button>}
               <button className="button small-button" disabled={busy || collectorNeedsRestart} onClick={() => action(async () => { await api('/api/browser/open', 'POST'); setBrowserStatus(await api<BrowserStatus>('/api/browser/status')); }, `已请求在服务 Mac 打开 ${pausedAsin || '采集'} 验证页`)}>在服务 Mac 打开验证页</button>
               <button className="button small-button" disabled={busy || collectorNeedsRestart} onClick={() => action(async () => setBrowserStatus(await api<BrowserStatus>('/api/browser/status')))}>检查采集窗口</button>
               <button className="button primary small-button" disabled={busy || collectorNeedsRestart || run.pauseReason === 'verification' && !verificationReady} title={run.pauseReason === 'verification' && !verificationReady ? '先打开采集浏览器，手动处理验证并点“检查采集窗口”' : ''} onClick={() => action(async () => { setBrowserStatus(null); await api('/api/runs/resume', 'POST'); })}>处理后继续采集</button>
             </>}
-            {run && <button className="text-button" disabled={busy} onClick={() => action(() => api('/api/runs/cancel', 'POST'))}>取消本轮</button>}
+            <button className="text-button" disabled={busy} onClick={() => action(() => api('/api/runs/cancel', 'POST'))}>取消本轮</button>
           </div>
         </section>}
-        <section className={`table-section ${tableFocused ? 'table-focused' : ''} ${compact ? 'compact-table' : ''} ${optionsOpen ? 'options-open' : ''}`}><div className="table-toolbar"><div className="table-title"><h2>{marketConfig[market].label} · {sideLabel(side)}</h2><span>{products.length} 个商品</span><button type="button" className="button options-toggle" aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)}>筛选{optionsOpen ? ' ▴' : ' ▾'}</button></div><div className="table-controls"><label className="search-field"><span>⌕</span><input placeholder="搜索 ASIN / 商品" value={search} onChange={e => setSearch(e.target.value)} aria-label="搜索商品"/></label><div className="date-range"><input aria-label="开始日期" type="date" value={from} max={to} onChange={e => { if(e.target.value) setFrom(e.target.value); }}/><span>—</span><input aria-label="结束日期" type="date" value={to} min={from} max={today()} onChange={e => { if(e.target.value) setTo(e.target.value); }}/></div><a className="button export-button perm-export" href={`/api/export?${query}&market=${market}&side=${encodeURIComponent(side)}&brand=${encodeURIComponent(brand)}`}><Icon name="download" size={17}/>导出 Excel</a><button className="button focus-button" type="button" aria-pressed={tableFocused} onClick={() => setTableFocused(value => !value)}><Icon name={tableFocused ? 'close' : 'expand'} size={16}/>{tableFocused ? '退出放大' : '放大表格'}</button></div></div>
-          <div className="table-filters"><div className="segmented side-toggle" role="group" aria-label="我方、竞品或分组">{(['own', 'competitor', ...groups.map(g => `group:${g}` as const)] as TableSide[]).map(value => <button key={value} type="button" className={side === value ? 'selected' : ''} aria-pressed={side === value} onClick={() => { setSide(value); setBrand(''); }}>{sideLabel(value)}<span>{sideCount(value)}</span></button>)}</div><label className="filter-select"><span>品牌</span><select value={brand} onChange={e => setBrand(e.target.value)} aria-label="按品牌筛选"><option value="">全部品牌</option>{brandOptions.map(name => <option key={name} value={name}>{name}</option>)}</select></label><label className="filter-select"><span>排序</span><select value={sort} onChange={e => setSort(e.target.value as 'default' | 'bsr')} aria-label="排序方式"><option value="default">默认顺序</option><option value="bsr">BSR 排名（{to.slice(5).replace('-', '/')}）</option></select></label><div className="filter-spacer"/><button type="button" className="text-button caption-toggle" aria-expanded={captionOpen} onClick={() => setCaptionOpen(v => !v)}>口径说明</button><div className="segmented view-toggle" role="group" aria-label="表格密度"><button type="button" className={compact ? 'selected' : ''} aria-pressed={compact} onClick={() => setCompact(true)}>紧凑</button><button type="button" className={!compact ? 'selected' : ''} aria-pressed={!compact} onClick={() => setCompact(false)}>详细</button></div><div className="segmented view-toggle" role="group" aria-label="日期顺序"><button type="button" className={newestFirst ? 'selected' : ''} aria-pressed={newestFirst} onClick={() => setNewestFirst(true)}>最新在左</button><button type="button" className={!newestFirst ? 'selected' : ''} aria-pressed={!newestFirst} onClick={() => setNewestFirst(false)}>最早在左</button></div></div>
-          {captionOpen && <div className="table-caption"><span>BSR 取 Robotic Vacuums（德国站 Staubsaugroboter）小类排名，箭头对比前一天；美德两站分开排序，没有该榜单排名的商品排在最后。每个日期格只显示当天有效采集中的最低观察价，评分取当天最近完整记录。Coupon、CODE、结账优惠分别估算，选择最低一项，不叠加；估算不是已验证结算价。LD 等短时活动仍保留类型和时间，页面报价及优惠原文可点日期查看；Excel 保留明细。配送邮编：US {data?.settings.zip || '10001'} / DE {data?.settings.deZip || '10115'}。</span><span className="legend"><i/>颜色区分活动 <b/>数值有变化</span><span className="swipe-hint">表格可左右滑动查看日期 →</span></div>}
-          <div className="table-scroll" ref={scrollRef}><table className="data-table unified-table"><thead><tr><th scope="col" className="product-cell">关注商品 <span>ASIN / 商品名称</span></th>{shownDays.map(day => <th scope="col" className={day === data?.today ? 'today-column' : ''} key={day}><strong>{day.slice(5).replace('-', ' / ')}</strong><span>{day === data?.today ? '今天' : new Date(`${day}T12:00:00`).toLocaleDateString('zh-CN', { weekday: 'short' })}</span></th>)}</tr></thead><tbody>
+        <section className={`table-section${tableFocused ? ' table-focused' : ''}`}>
+          <div className="table-toolbar">
+            <strong className="focus-title">{marketConfig[market].label}</strong>
+            <div className="segmented side-toggle" role="group" aria-label="我方、竞品或分组">{(['own', 'competitor', ...groups.map(g => `group:${g}` as const)] as TableSide[]).map(value => <button key={value} type="button" className={side === value ? 'selected' : ''} aria-pressed={side === value} onClick={() => { setSide(value); setBrand(''); }}>{sideLabel(value)}<span>{sideCount(value)}</span></button>)}</div>
+            <div className="legend" aria-label="活动类型颜色">{legendTypes.map(type => <span key={type} className={`type-${type.toLowerCase()}`}><i/>{legendLabels[type]}</span>)}</div>
+            <label className="search-field"><input type="search" placeholder="搜索 ASIN / 商品" value={search} onChange={e => setSearch(e.target.value)} aria-label="搜索商品"/></label>
+            <button type="button" className={`button options-toggle${optionsOpen ? ' selected' : ''}`} aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)}>选项</button>
+            <button type="button" className="button focus-button" aria-pressed={tableFocused} aria-label={tableFocused ? '退出放大' : '放大表格'} title={tableFocused ? '退出放大（Esc）' : '放大表格'} onClick={() => setTableFocused(value => !value)}><Icon name={tableFocused ? 'close' : 'expand'} size={16}/></button>
+          </div>
+          {optionsOpen && <div className="table-options">
+            <div className="filter-select"><span>日期</span><span className="date-range"><input aria-label="开始日期" type="date" value={from} max={to} onChange={e => { if (e.target.value) setFrom(e.target.value); }}/>—<input aria-label="结束日期" type="date" value={to} min={from} max={today()} onChange={e => { if (e.target.value) setTo(e.target.value); }}/></span></div>
+            <label className="filter-select"><span>品牌</span><select value={brand} onChange={e => setBrand(e.target.value)} aria-label="按品牌筛选"><option value="">全部品牌</option>{brandOptions.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
+            <label className="filter-select"><span>排序</span><select value={sort} onChange={e => setSort(e.target.value as 'default' | 'bsr')} aria-label="排序方式"><option value="default">默认顺序</option><option value="bsr">BSR 排名（{md(to)}）</option></select></label>
+            <div className="filter-select"><span>格子</span><div className="segmented" role="group" aria-label="表格密度"><button type="button" className={compact ? 'selected' : ''} aria-pressed={compact} onClick={() => setCompact(true)}>只看变化</button><button type="button" className={!compact ? 'selected' : ''} aria-pressed={!compact} onClick={() => setCompact(false)}>全部字段</button></div></div>
+            <div className="filter-select"><span>日期顺序</span><div className="segmented" role="group" aria-label="日期顺序"><button type="button" className={newestFirst ? 'selected' : ''} aria-pressed={newestFirst} onClick={() => setNewestFirst(true)}>最新在左</button><button type="button" className={!newestFirst ? 'selected' : ''} aria-pressed={!newestFirst} onClick={() => setNewestFirst(false)}>最早在左</button></div></div>
+            <a className="button small-button export-button perm-export" href={`/api/export?${query}&market=${market}&side=${encodeURIComponent(side)}&brand=${encodeURIComponent(brand)}`}>导出 Excel</a>
+            <button type="button" className="text-button" aria-expanded={captionOpen} onClick={() => setCaptionOpen(v => !v)}>口径说明</button>
+          </div>}
+          {optionsOpen && captionOpen && <p className="table-caption">BSR 取 Robotic Vacuums（德国站 Staubsaugroboter）小类排名，箭头对比前一天。每格显示当天最低观察价，评分取当天最近完整记录。Coupon、CODE、结账优惠分别估算后取最低一项，不叠加，不是已验证的结算价。</p>}
+          <div className="table-scroll" ref={scrollRef}><table className="data-table"><thead><tr><th scope="col" className="product-cell">商品</th>{shownDays.map(day => <th scope="col" className={day === data?.today ? 'today' : ''} key={day}>{md(day)}{day === data?.today ? ' 今天' : ''}</th>)}</tr></thead><tbody>
             {products.map(product => <tr key={product.asin}>{productCell(product)}{shownDays.map(day => dailyCell(product, day))}</tr>)}
-          </tbody></table>{!data && <div className="empty-message">正在读取本地记录…</div>}{data && !products.length && <div className="empty-message">没有匹配的商品。可以添加 ASIN 或调整搜索。</div>}</div>
-          
+          </tbody></table>{!data && <div className="empty-message">正在读取…</div>}{data && !products.length && <div className="empty-message">没有匹配的商品</div>}</div>
         </section>
       </div>}
     </main>{notice && <div className="toast" role="status">{notice}</div>}
@@ -345,8 +397,8 @@ function App() {
       </form>
     </Modal>}
     {dialog === 'manage' && <Modal title="关注清单" close={() => setDialog(null)} wide>
-      <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {data?.products.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {data?.products.filter(p => !p.removed && !p.active && p.market === market).length ?? 0} · 切换页面上的站点标签可查看其他站点</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}><Icon name="plus" size={16}/>新增关注</button></div>
-      <div className="row-between manage-options"><p className="muted">暂停停止采集；移除后历史记录仍会保留。</p><label className="check-label"><input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)}/>显示已移除</label></div>
+      <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {data?.products.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {data?.products.filter(p => !p.removed && !p.active && p.market === market).length ?? 0}</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
+      <div className="row-between manage-options"><span/><label className="check-label"><input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)}/>显示已移除</label></div>
       <div className="manage-list">{data?.products.filter(p => p.market === market).map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
       {error && <p className="error">{error}</p>}
     </Modal>}
