@@ -40,6 +40,7 @@ export class ReviewStore {
     if (!columns.has('market')) db.exec("ALTER TABLE review_targets ADD COLUMN market TEXT NOT NULL DEFAULT 'US'");
     if (!columns.has('sku')) db.exec("ALTER TABLE review_targets ADD COLUMN sku TEXT NOT NULL DEFAULT ''");
     if (!columns.has('image')) db.exec('ALTER TABLE review_targets ADD COLUMN image TEXT');
+    if (!columns.has('brand')) db.exec("ALTER TABLE review_targets ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
     if (!columns.has('model')) db.exec("ALTER TABLE review_targets ADD COLUMN model TEXT NOT NULL DEFAULT ''");
     if (!columns.has('color')) db.exec("ALTER TABLE review_targets ADD COLUMN color TEXT NOT NULL DEFAULT ''");
     const entryColumns = new Set(db.prepare('PRAGMA table_info(review_entries)').all().map(row => String(row.name)));
@@ -105,6 +106,8 @@ export class ReviewStore {
     for (const { asin, market } of list) if (!tracked.has(asin) && (market === 'US' || market === 'DE')) { this.addTarget(asin, market); tracked.add(asin); added.push(asin); }
     return added;
   }
+  // Brand read from the product page's store link when the main image is fetched.
+  setTargetBrand(asin: string, brand: string) { this.db.prepare('UPDATE review_targets SET brand=? WHERE asin=?').run(brand.trim().slice(0, 40), asin); }
   updateTarget(asin: string, active: boolean) { if (!this.db.prepare('UPDATE review_targets SET active=? WHERE asin=?').run(Number(active), asin).changes) throw new Error('评论关注商品不存在'); }
   updateTargetDetails(asin: string, patch: { market?: ReviewMarket; sku?: string; model?: string; color?: string }) {
     const current = this.targets().find(t => t.asin === asin);

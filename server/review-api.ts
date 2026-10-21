@@ -9,7 +9,7 @@ import { dayInShanghai } from './domain.ts';
 import { safeReviewImage } from './review-domain.ts';
 import type { ReviewEvents } from './review-events.ts';
 
-export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string, events: ReviewEvents) {
+export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string, events: ReviewEvents, syncCatalog: () => void = () => {}) {
   app.get('/api/reviews/dashboard', (req, res) => {
     const asin = typeof req.query.asin === 'string' ? req.query.asin : reviews.targets()[0]?.asin || '';
     if (!reviews.targets().some(t => t.asin === asin)) throw new Error('请选择已关注的评论 ASIN');
@@ -31,7 +31,7 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     const market = req.body?.market;
     const sku = req.body?.sku === undefined ? '' : req.body.sku;
     if (market !== undefined && typeof market !== 'string' || typeof sku !== 'string') throw new Error('站点或 SKU 格式错误');
-    reviews.addTarget(asin, market as 'US' | 'DE' | undefined, sku); images.enqueue([asin]); res.json({ asin });
+    reviews.addTarget(asin, market as 'US' | 'DE' | undefined, sku); images.enqueue([asin]); syncCatalog(); res.json({ asin });
   });
   // Every own-brand (ILIFE / EASINE) product of the main watch list, US and Germany.
   app.post('/api/reviews/targets/import-own', (_req, res) => {

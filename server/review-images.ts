@@ -1,3 +1,4 @@
+import { brandFromByline, ownBrandFromTitle } from '../shared/catalog.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
@@ -40,13 +41,17 @@ export class ReviewImageWorker {
         try {
           const existing = this.store.products(true).find(p => p.asin === asin && p.market === target.market && p.image);
           if (existing?.image) {
-            try { this.reviews.updateTargetImage(asin, target.market, existing.image, existing.title); continue; }
+            try { this.reviews.updateTargetImage(asin, target.market, existing.image, existing.title); if (existing.brand) this.reviews.setTargetBrand(asin, existing.brand); continue; }
             catch { console.warn(`${target.market} ${asin} 已有主图路径无法复用，尝试重新获取`); }
           }
           const result = await this.visitGate.run(() => this.stopping ? Promise.resolve(null) : this.collector.lookupImage(asin, target.market));
           if (!result || this.stopping) continue;
           const image = await this.saveImage(asin, target.market, result.image);
-          if (!this.stopping) this.reviews.updateTargetImage(asin, target.market, image, result.title);
+          if (!this.stopping) {
+            this.reviews.updateTargetImage(asin, target.market, image, result.title);
+            const brand = brandFromByline(result.bylineText || '') || ownBrandFromTitle(result.title || '');
+            if (brand) this.reviews.setTargetBrand(asin, brand);
+          }
         } catch (error) {
           console.warn(`${target.market} ${asin} 评论商品主图获取失败：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }

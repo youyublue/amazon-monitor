@@ -14,6 +14,7 @@ import { evidenceImagePattern } from './screenshot-store.ts';
 import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
 import { Accounts, LoginLimiter, canWrite, type Account } from './auth.ts';
 import { loginPage } from './login-page.ts';
+import { syncOwnCatalog } from './catalog-sync.ts';
 import { cacheProductImage, cacheReviewProductImage, ProductImageWorker } from './product-images.ts';
 import { VisitGate } from './visit-gate.ts';
 import { ReviewStore } from './review-store.ts';
@@ -45,6 +46,15 @@ const accounts = new Accounts(store.db); const loginLimiter = new LoginLimiter()
 const sessionCookie = 'asin_session';
 const cookie = (req: express.Request, name: string) => req.headers.cookie?.split(';').map(c => c.trim().split('=')).find(([k]) => k === name)?.[1];
 const isPublic = (req: express.Request) => Boolean(publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost);
+// Own-brand products added on either list also go onto the other one (see catalog-sync.ts).
+function syncCatalog() {
+  try {
+    const { toReviews, toPrices } = syncOwnCatalog(store, reviews);
+    if (toReviews.length) { reviewImageWorker.enqueue(toReviews); console.log(`已同步到评论监控：${toReviews.join(' ')}`); }
+    if (toPrices.length) { imageWorker.enqueue(toPrices); queue.collectNew(toPrices); console.log(`已同步到关注清单：${toPrices.join(' ')}`); }
+  } catch (error) { console.error('我方产品同步失败', error instanceof Error ? error.message : error); }
+}
+setInterval(syncCatalog, 60000).unref();
 const app = express(); app.disable('x-powered-by'); app.use(express.json({ limit: '64kb' }));
 app.use(async (req, res, next) => {
   if (!allowedRequestOrigin(access, req.headers.host, req.headers.origin, req.method, port)) { res.status(403).json({ error: '访问地址或请求来源不符' }); return; }
@@ -123,7 +133,8 @@ app.post('/api/products', (req, res) => {
   const asins = entries.map(e => e.asin);
   if (req.body?.group !== undefined && typeof req.body.group !== 'string') throw new Error('分组名称格式错误');
   store.addProducts(asins, Object.fromEntries(entries.map(e => [e.asin, e.market])), req.body?.brand ?? '', req.body?.group ?? ''); imageWorker.enqueue(asins);
-  res.json({ added: asins.length, markets: entries, capture: queue.collectNew(asins) });
+  const capture = queue.collectNew(asins); syncCatalog();
+  res.json({ added: asins.length, markets: entries, capture });
 });
 app.patch('/api/products/:asin', (req, res) => {
   const patch: { active?: boolean; removed?: boolean; brand?: string; productGroup?: string } = {};
@@ -132,7 +143,7 @@ app.patch('/api/products/:asin', (req, res) => {
   if (req.body.brand !== undefined) { if (typeof req.body.brand !== 'string') throw new Error('品牌格式错误'); patch.brand = req.body.brand; }
   if (req.body.productGroup !== undefined) { if (typeof req.body.productGroup !== 'string') throw new Error('分组名称格式错误'); patch.productGroup = req.body.productGroup; }
   if (!Object.keys(patch).length) throw new Error('请指定暂停、启用、移除、品牌或分组');
-  store.updateProduct(String(req.params.asin), patch); res.json({ ok: true });
+  store.updateProduct(String(req.params.asin), patch); if (patch.brand !== undefined || patch.productGroup !== undefined || patch.active || patch.removed === false) syncCatalog(); res.json({ ok: true });
 });
 app.put('/api/settings', (req, res) => { if (store.activeRun() || reviews.activeRun()) throw new Error('请先结束当前采集任务，再修改采集设置'); res.json(store.setSettings(req.body)); });
 app.post('/api/runs', (req, res) => { const asins: unknown = req.body?.asins; if (asins !== undefined && (!Array.isArray(asins) || asins.some(a => typeof a !== 'string'))) throw new Error('ASIN 清单格式错误'); res.json(queue.start('manual', asins ? [...new Set(asins as string[])] : undefined)); });
@@ -184,7 +195,7 @@ app.get('/api/export', async (req, res) => {
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
 });
-reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents);
+reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
 app.use('/product-images', express.static(path.join(dataDir, 'product-images')));
 app.use('/review-product-images', express.static(path.join(dataDir, 'review-product-images')));
 app.use(express.static(path.join(root, 'public')));
@@ -206,6 +217,7 @@ const onListening = () => {
     const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible).map(p => p.market))];
     if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
   }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') syncCatalog();
   if (process.env.MONITOR_NO_SCHEDULE !== '1') {
     // Every newly added product is checked once right away, however it was added.
     try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
