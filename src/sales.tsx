@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Market } from '../shared/types';
 import { marketConfig, markets } from '../shared/markets';
 import { salesAlertLabels, salesMoney, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
@@ -19,7 +19,7 @@ const pct = (n: number | null) => n == null ? '—' : `${(n * 100).toFixed(1)}%`
 function Spark({ values }: { values: number[] }) {
   const w = 120, h = 30, max = Math.max(...values, 1);
   const points = values.map((v, i) => `${(i / Math.max(values.length - 1, 1) * w).toFixed(1)},${(h - 3 - v / max * (h - 6)).toFixed(1)}`).join(' ');
-  return <svg className="sales-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline fill="none" stroke="currentColor" strokeWidth="1.6" points={points}/></svg>;
+  return <svg className="sales-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" strokeWidth="1.6" points={points}/></svg>;
 }
 
 // Sums over complete days (today is still in progress and left out).
@@ -35,7 +35,9 @@ function Change({ now, before }: { now: number; before: number }) {
 
 export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m: Market) => void }) {
   const [view, setView] = useState<SalesView | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
-  const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table')); const [metric, setMetric] = useState<'units' | 'sales' | 'adSpend'>('units');
+  const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table'));
+  // The heatmap opens on the latest days (its right end) when it is wider than the screen.
+  const heatRef = useRef<HTMLDivElement>(null); const [metric, setMetric] = useState<'units' | 'sales' | 'adSpend'>('units');
   useEffect(() => { let live = true; setError(''); request<SalesView>(`/api/sales?market=${market}`).then(v => { if (live) setView(v); }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, [market, revision]);
   const shown = view?.market === market ? view : null;
   const complete = shown ? shown.days.slice(0, -1) : []; const last7 = complete.slice(-7), prev7 = complete.slice(-14, -7);
@@ -43,6 +45,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
   // Best sellers of the last 7 complete days first.
   const rows = shown ? [...shown.rows].sort((a, b) => totals(b, last7).units - totals(a, last7).units) : [];
   const money = (v: number | null) => salesMoney(v, shown?.currency || '');
+  useEffect(() => { const el = heatRef.current; if (el) el.scrollLeft = el.scrollWidth; }, [mode, metric, view]);
   const refresh = async () => { setBusy(true); setError(''); try { await request('/api/sales/refresh', 'POST', { market }); setRevision(v => v + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const jump = (asin: string) => document.getElementById(`sales-row-${asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   const heatDays = shown ? shown.days.slice(-14) : [];
@@ -75,13 +78,13 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
       {shown.rows.length > 0 && mode !== 'heat' && <div className="sales-scroll"><table className="sales-table"><thead><tr><th>产品</th><th>近 7 天销量</th><th>环比</th><th>30 天走势</th><th>销售额</th><th>ACoAS</th><th>转化率</th><th>可售天数</th></tr></thead><tbody>
         {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const has = Object.keys(r.days).length > 0;
           const stock = [...complete].reverse().map(d => r.days[d]?.stockDays).find(v => v != null) ?? null;
-          return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><span className="sales-product">{r.image ? <img src={thumbUrl(r.image)!} alt="" loading="lazy"/> : <i/>}<span><strong>{r.label}</strong><small>{r.asin}</small></span></span></td>
-            {has ? <><td><b>{t.units.toLocaleString('en-US')}</b></td><td><Change now={t.units} before={p.units}/></td><td><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td>{money(t.sales)}</td><td>{t.sales ? pct(t.spend / t.sales) : '—'}</td><td>{t.sessions ? pct(t.units / t.sessions) : '—'}</td><td className={stock != null && stock < shown.rules.stockDays ? 'sales-warn' : ''}>{stock ?? '—'}</td></>
-              : <td colSpan={7} className="muted">暂无领星数据</td>}</tr>; })}
+          return <tr key={r.asin} id={`sales-row-${r.asin}`}><td className="sales-name"><span className="sales-product">{r.image ? <img src={thumbUrl(r.image)!} alt="" loading="lazy"/> : <i/>}<span><strong>{r.label}</strong><small>{r.asin}</small></span></span></td>
+            {has ? <><td data-label="近 7 天"><b>{t.units.toLocaleString('en-US')}</b></td><td data-label="环比"><Change now={t.units} before={p.units}/></td><td className="sales-trend" data-label="30 天走势"><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td data-label="销售额">{money(t.sales)}</td><td data-label="ACoAS">{t.sales ? pct(t.spend / t.sales) : '—'}</td><td data-label="转化率">{t.sessions ? pct(t.units / t.sessions) : '—'}</td><td data-label="可售天数" className={stock != null && stock < shown.rules.stockDays ? 'sales-warn' : ''}>{stock ?? '—'}</td></>
+              : <td colSpan={7} className="muted sales-empty">暂无领星数据</td>}</tr>; })}
       </tbody></table></div>}
       {shown.rows.length > 0 && mode === 'heat' && <>
         <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ['adSpend', '广告花费']] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
-        <div className="sales-scroll"><table className="sales-heat"><thead><tr><th>产品</th>{heatDays.map(d => <th key={d} className="sales-day">{md(d)}{d === shown.today && <small>进行中</small>}</th>)}<th>近 7 天</th><th>环比</th></tr></thead><tbody>
+        <div className="sales-scroll" ref={heatRef}><table className="sales-heat"><thead><tr><th>产品</th>{heatDays.map(d => <th key={d} className="sales-day">{md(d)}{d === shown.today && <small>进行中</small>}</th>)}<th>近 7 天</th><th>环比</th></tr></thead><tbody>
           {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend';
             return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><strong>{r.label}</strong></td>{heatDays.map(d => { const v = Number(r.days[d]?.[metric]) || 0; const a = v ? 0.12 + 0.78 * Math.sqrt(v / heatMax) : 0;
               return <td key={d} className="sales-cell" style={{ background: `rgba(47,107,87,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}

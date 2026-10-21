@@ -386,3 +386,22 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .sales-rule-grid label span{display:inline-flex;align-items:center;gap:6px}.sales-rule-grid input{width:84px;padding:6px 8px}
 .sales-money{display:flex;flex-wrap:wrap;gap:10px;padding-left:12px}.sales-money label{font-size:11px;gap:4px}
 @media(max-width:760px){.sales-alerts{grid-template-columns:1fr}.sales-section .row-between{align-items:flex-start}}
+/* 手机：导航一行可左右滑动，顶栏只留账号和铃铛；销量页标题和按钮同一行、站点 2×2、表格变卡片 */
+@media(max-width:760px){
+.sidebar{display:flex;flex-direction:row;align-items:center;gap:4px;padding:10px 12px;overflow-x:auto;scrollbar-width:none;position:sticky;top:0;z-index:40}.sidebar::-webkit-scrollbar{display:none}
+.sidebar .brand{flex-shrink:0;font-size:14px;gap:8px;margin-right:6px}.sidebar .brand-mark{width:30px;height:30px}
+.sidebar nav{display:flex;flex-shrink:0;margin-top:0;gap:2px}.sidebar nav button{padding:8px 10px;white-space:nowrap}
+.topbar>div:first-child{display:none}.topbar{justify-content:flex-end}
+.sales-content .page-heading{flex-direction:row;align-items:flex-start;gap:12px}.sales-content .heading-actions{width:auto;flex-shrink:0}
+.sales-content .page-heading h1{font-size:22px}.sales-content .page-heading p{font-size:11px;line-height:1.6}
+.sales-tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}.sales-tabs button{padding:9px 6px;border-bottom:1px solid #e4eae2}
+.sales-tabs button:nth-child(2n){border-right:0}.sales-tabs button:nth-last-child(-n+2){border-bottom:0}
+.sales-section .row-between h2 small{display:block;margin:4px 0 0}
+.sales-scroll:has(.sales-table){background:none;border:0;overflow:visible}
+.sales-table,.sales-table tbody{display:block}.sales-table thead{display:none}
+.sales-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.sales-table td{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:0;border:0;white-space:normal;font-size:13px;position:static}
+.sales-table td[data-label]:before{content:attr(data-label);font-size:10px;color:var(--muted);margin-bottom:2px}
+.sales-table td.sales-name,.sales-table td.sales-trend,.sales-table td.sales-empty{grid-column:1/-1}
+.sales-table td.sales-trend{order:10}.sales-table td.sales-trend:before{display:none}.sales-table td.sales-trend svg{width:100%;height:26px}
+}
