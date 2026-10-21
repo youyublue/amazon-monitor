@@ -344,3 +344,18 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.loading-bar i,.evidence-image,.rv-thumb img,.product-wrap>img,.manage-row>img,.history-product>img{animation:none}}
 /* Compact view: the ratings count right after the stars, e.g. 4.3★ (1,234). */
 .compact-count{display:none;font-size:11px;color:#738678;margin-left:2px;font-variant-numeric:tabular-nums}.compact-table .compact-count{display:inline}
+/* Permissions: an account without a permission does not see its buttons (the server refuses them anyway). */
+.no-export .perm-export,.no-add .perm-add,.no-edit .perm-edit,.no-remove .perm-remove,.no-collect .perm-collect,.no-settings .perm-settings{display:none!important}
+.no-edit .brand-chip{pointer-events:none}
+.no-notifications .bell-head .text-button,.no-notifications .bell-item>.text-button{display:none!important}
+/* Account management */
+.account-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:18px}.account-card h2{font-size:15px;font-weight:600;margin-bottom:12px}
+.account-form{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}.account-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:200px}.account-form small{font-size:10px;color:var(--muted)}
+.account-table-wrap{overflow-x:auto}.account-table{width:100%;border-collapse:collapse;font-size:12px}.account-table th{text-align:left;font-weight:500;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.account-table td{padding:10px;border-bottom:1px solid #eef1eb;vertical-align:middle}.account-table tr.disabled td{opacity:.55}.account-table .tag{margin-left:6px}
+.account-actions{white-space:nowrap}.account-state{white-space:nowrap;font-size:11px;padding:2px 8px;border-radius:999px}.account-state.on{background:#e9f3ec;color:#3f8a62}.account-state.off{background:#fde9e4;color:#a5402a}
+.permission-table td:not(:first-child),.permission-table th:not(:first-child){text-align:center;width:120px}
+.switch{position:relative;display:inline-block;width:36px;height:20px}.switch input{opacity:0;width:0;height:0}.switch span{position:absolute;inset:0;border-radius:999px;background:#d7ddd6;transition:background .15s;cursor:pointer}
+.switch span::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch input:checked+span{background:var(--green)}.switch input:checked+span::after{transform:translateX(16px)}.switch input:disabled+span{opacity:.5;cursor:not-allowed}.switch input:focus-visible+span{outline:2px solid #8cb8a8;outline-offset:2px}
+.account-chip .text-button{padding:4px}
