@@ -64,8 +64,8 @@ export class ReviewStore {
     const variant = this.db.prepare("SELECT json_extract(payload,'$.variant') AS v, COUNT(*) AS n FROM review_entries WHERE asin=? AND status<>'removed' AND json_extract(payload,'$.variant')<>'' GROUP BY v ORDER BY n DESC LIMIT 1");
     return rows.map(({ listTitle, listImage, model, color, ...r }) => {
       const title = String(r.title || listTitle || '');
-      // Until its own main image is fetched, a target shows the watch list's image of the same ASIN.
-      return { ...r, image: r.image || listImage || null, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
+      // listImage: the watch list's image of the same ASIN, shown until the target's own image is fetched.
+      return { ...r, listImage: listImage || null, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
         model: String(model || '') || modelFromTitle(title), color: String(color || '') || colorFromVariant(String(variant.get(r.asin)?.v || '')) || colorFromTitle(title) };
     }) as unknown as ReviewTarget[];
   }
