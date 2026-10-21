@@ -3,7 +3,7 @@ import type { ReviewStore } from './review-store.ts';
 import { isOwnBrand, ownBrandFromTitle } from '../shared/catalog.ts';
 
 // Own-brand (ILIFE / EASINE) products are kept on both lists: the price watch list (main catalogue,
-// not separate groups) and review monitoring (US and Germany only). Only additions are synced:
+// not separate groups) and review monitoring. Only additions are synced:
 // a product removed from the watch list is not put back.
 export function syncOwnCatalog(store: Store, reviews: ReviewStore) {
   const products = store.products(true); const targets = reviews.targets();

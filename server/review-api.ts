@@ -7,6 +7,7 @@ import { ReviewImageWorker } from './review-images.ts';
 import { Store } from './store.ts';
 import { dayInShanghai } from './domain.ts';
 import { safeReviewImage } from './review-domain.ts';
+import { isReviewMarket, type ReviewMarket } from '../shared/reviews.ts';
 import type { ReviewEvents } from './review-events.ts';
 
 export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string, events: ReviewEvents, syncCatalog: () => void = () => {}) {
@@ -31,13 +32,13 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     const market = req.body?.market;
     const sku = req.body?.sku === undefined ? '' : req.body.sku;
     if (market !== undefined && typeof market !== 'string' || typeof sku !== 'string') throw new Error('站点或 SKU 格式错误');
-    reviews.addTarget(asin, market as 'US' | 'DE' | undefined, sku); images.enqueue([asin]); syncCatalog(); res.json({ asin });
+    reviews.addTarget(asin, market as ReviewMarket | undefined, sku); images.enqueue([asin]); syncCatalog(); res.json({ asin });
   });
-  // Every own-brand (ILIFE / EASINE) product of the main watch list, US and Germany.
+  // Every own-brand (ILIFE / EASINE) product of the main watch list.
   app.post('/api/reviews/targets/import-own', (_req, res) => {
     const own = store.products().filter(p => p.active && !p.productGroup && isOwnBrand(p.brand || '')).map(p => ({ asin: p.asin, market: p.market }));
     const added = reviews.importTargets(own); images.enqueue(added);
-    res.json({ added, skipped: own.filter(p => p.market !== 'US' && p.market !== 'DE').length });
+    res.json({ added, skipped: own.filter(p => !isReviewMarket(p.market)).length });
   });
   app.patch('/api/reviews/targets/:asin', (req, res) => {
     const asin = String(req.params.asin);

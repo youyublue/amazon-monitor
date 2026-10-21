@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewCapture, ReviewDay, ReviewEntry, ReviewRun, ReviewSnapshot, ReviewSummary, ReviewTarget } from '../shared/reviews.ts';
-import type { ReviewMarket } from '../shared/reviews.ts';
+import { isReviewMarket, type ReviewMarket } from '../shared/reviews.ts';
 import { dayInShanghai } from './domain.ts';
 import { colorFromTitle, colorFromVariant, modelFromTitle } from '../shared/review-model.ts';
 
@@ -15,7 +15,7 @@ function reviewSku(value: string) {
   return sku;
 }
 function reviewMarket(value: string): ReviewMarket {
-  if (value !== 'US' && value !== 'DE') throw new Error('请选择美国站或德国站');
+  if (!isReviewMarket(value)) throw new Error('请选择美国、德国、日本或墨西哥站');
   return value;
 }
 
@@ -100,10 +100,10 @@ export class ReviewStore {
       this.db.prepare('UPDATE review_targets SET active=1,sku=CASE WHEN ?<>\'\' THEN ? ELSE sku END WHERE asin=?').run(selectedSku, selectedSku, asin);
     } else this.db.prepare('INSERT INTO review_targets(asin,market,sku,createdAt) VALUES(?,?,?,?)').run(asin, selectedMarket, selectedSku, new Date().toISOString());
   }
-  // Adds products not tracked yet (US and German only: review collection supports those); returns the added ASINs.
+  // Adds products not tracked yet (in the marketplaces review collection supports); returns the added ASINs.
   importTargets(list: { asin: string; market: string }[]) {
     const tracked = new Set(this.targets().map(t => t.asin)); const added: string[] = [];
-    for (const { asin, market } of list) if (!tracked.has(asin) && (market === 'US' || market === 'DE')) { this.addTarget(asin, market); tracked.add(asin); added.push(asin); }
+    for (const { asin, market } of list) if (!tracked.has(asin) && isReviewMarket(market)) { this.addTarget(asin, market); tracked.add(asin); added.push(asin); }
     return added;
   }
   // Brand read from the product page's store link when the main image is fetched.
@@ -119,7 +119,7 @@ export class ReviewStore {
     for (const key of ['model', 'color'] as const) if (patch[key] !== undefined) this.db.prepare(`UPDATE review_targets SET ${key}=? WHERE asin=?`).run(groupLabel(patch[key]!), asin);
   }
   updateTargetImage(asin: string, market: ReviewMarket, image: string, title: string) {
-    const valid = /^[A-Z0-9]{10}$/.test(asin) && (market === 'US' || market === 'DE') && (
+    const valid = /^[A-Z0-9]{10}$/.test(asin) && isReviewMarket(market) && (
       image === `/products/${asin}.jpeg` ||
       new RegExp(`^/product-images/${asin}\\.png\\?v=\\d+$`).test(image) ||
       new RegExp(`^/review-product-images/${market}-${asin}\\.png\\?v=\\d+$`).test(image)

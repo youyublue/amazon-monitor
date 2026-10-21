@@ -27,4 +27,9 @@ test('colours come from the end of the title or from the reviews\' variant label
   assert.equal(colorFromVariant('Farbe: Weiß'), '白色');
   assert.equal(colorFromVariant('Color: Midnight Blue'), 'Midnight Blue');
   assert.equal(colorFromVariant('Size: Large'), '');
+  assert.equal(colorFromVariant('色: ホワイト'), '白色');
+  assert.equal(colorFromVariant('色：ブラック'), '黑色');
+  assert.equal(colorFromVariant('Color: Dorado'), '金色');
+  assert.equal(colorFromVariant('Color: Gris'), '灰色');
+  assert.equal(colorFromTitle('ILIFE V5s Plus Robot Aspiradora y Trapeador, Negro'), '黑色');
 });

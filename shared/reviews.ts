@@ -22,7 +22,9 @@ export interface ReviewPage {
   entries: ReviewEntry[]; hasNext: boolean; listLoaded: boolean;
   mode?: 'full' | 'incremental';
 }
-export type ReviewMarket = 'US' | 'DE';
+export type ReviewMarket = 'US' | 'DE' | 'JP' | 'MX';
+export const reviewMarkets: readonly ReviewMarket[] = ['US', 'DE', 'JP', 'MX'];
+export const isReviewMarket = (value: unknown): value is ReviewMarket => typeof value === 'string' && (reviewMarkets as readonly string[]).includes(value);
 // model / color: what is shown (set by hand, else recognised); modelSet / colorSet: what was set by hand.
 export interface ReviewTarget { asin: string; market: ReviewMarket; sku: string; title: string; image: string | null; active: boolean; createdAt: string; model?: string; color?: string; modelSet?: string; colorSet?: string; listImage?: string | null; brand?: string }
 export interface ReviewRun {

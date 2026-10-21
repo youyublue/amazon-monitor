@@ -8,6 +8,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
+import { starShares } from '../server/review-domain.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
 import { ReviewImageWorker } from '../server/review-images.ts';
 import { reviewApi } from '../server/review-api.ts';
@@ -39,7 +40,7 @@ try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
   const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } }); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.setContent(`<select id="sort-order-dropdown"><option value="recent">Most recent</option></select><select id="reviewer-type-dropdown"><option value="all_reviews">All reviewers</option></select><select id="star-count-dropdown"><option value="all_stars">All stars</option></select><select id="media-type-dropdown"><option value="all_contents">Text, image, video</option></select><div id="cm_cr-product_info"><a href="/dp/${asin}">ILIFE V2</a><span data-hook="rating-out-of-text">3.9 out of 5</span></div><span data-hook="total-review-count">4 global ratings</span><ul id="histogramTable"><li aria-label="5 stars represent 46% of rating">5 star 46%</li><li aria-label="3 stars represent 0% of rating">3 star 0%</li></ul><table id="histogramTable" style="display:none"></table><span data-hook="cr-filter-info-review-rating-count">3 customer reviews</span><ul id="cm_cr-review_list"><li id="RTEST" data-hook="review"><span class="a-profile-name">Reviewer</span><a data-hook="review-title"><i data-hook="review-star-rating"><span class="a-icon-alt">4.0 out of 5 stars</span></i><span>Title</span></a><span data-hook="review-date">Reviewed in the United States on September 21, 2026</span><span data-hook="avp-badge">Verified Purchase</span><span data-hook="review-body"><div class="video-block" style="display:none">The media could not be loaded.</div><span>I mention Vine in the body.<br/>Second line.</span></span></li></ul>`);
-  const dom = await page.evaluate(readReviewPage); assert.equal(dom.stars['5'], 46); assert.equal(dom.stars['3'], 0); assert.equal(dom.entries[0].title, 'Title'); assert.equal(dom.entries[0].badges, 'Verified Purchase'); assert.equal(dom.entries[0].body, 'I mention Vine in the body.\nSecond line.'); assert.equal(dom.entries[0].hasMedia, true); assert.equal(dom.productAsin, asin); assert.equal(dom.filters.star, 'all_stars');
+  const dom = await page.evaluate(readReviewPage); assert.equal(starShares(dom.histogram)['5'], 46); assert.equal(starShares(dom.histogram)['3'], 0); assert.equal(dom.entries[0].title, 'Title'); assert.equal(dom.entries[0].badges, 'Verified Purchase'); assert.equal(dom.entries[0].body, 'I mention Vine in the body.\nSecond line.'); assert.equal(dom.entries[0].hasMedia, true); assert.equal(dom.productAsin, asin); assert.equal(dom.filters.star, 'all_stars');
   await page.goto(base, { waitUntil: 'networkidle' }); await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
   await page.getByRole('button', { name: '新品评论记录', exact: true }).click(); await page.getByRole('heading', { name: '新品评论记录', exact: true }).waitFor();
   await page.locator('.review-overview tbody tr').first().waitFor();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { allReviewFilters, exactReviewCount, expandAllReviews, reviewSlot, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage } from '../server/review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, reviewSlot, ratingOnlyEstimate, reviewDate, reviewKind, reviewStars, reviewUrl, safeReviewImage, starShares, verifiedPurchase } from '../server/review-domain.ts';
 import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
@@ -72,9 +72,52 @@ test('German targets keep their marketplace and SKU; German review text is parse
     assert.throws(() => reviews.updateTargetDetails(germanAsin, { market: 'US' }), /Kommentar|Historie|历史/);
     reviews.updateTargetDetails(germanAsin, { sku: 'S90-DE-2' });
     assert.equal(reviews.targets().find(t => t.asin === germanAsin)?.sku, 'S90-DE-2');
-    assert.throws(() => reviews.addTarget('B000000002', 'FR' as 'US'), /美国站或德国站/);
+    assert.throws(() => reviews.addTarget('B000000002', 'FR' as 'US'), /美国、德国、日本或墨西哥站/);
     assert.throws(() => reviews.addTarget('B000000002', 'US', 'X'.repeat(81)), /80/);
   } finally { store.close(); }
+});
+test('Japanese and Mexican targets are supported; their review text is parsed from the real page wording', () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  try {
+    reviews.addTarget('B06XCPQTBS', 'JP'); reviews.addTarget('B0CQNWC778', 'MX');
+    assert.deepEqual(reviews.targets().filter(t => t.market !== 'US').map(t => `${t.asin}:${t.market}`).sort(), ['B06XCPQTBS:JP', 'B0CQNWC778:MX']);
+    assert.equal(new URL(reviewUrl('B06XCPQTBS', 1, 'JP')).hostname, 'www.amazon.co.jp');
+    assert.equal(new URL(reviewUrl('B0CQNWC778', 1, 'MX')).hostname, 'www.amazon.com.mx');
+    assert.deepEqual(reviews.importTargets([{ asin: 'B0D66LJV5Z', market: 'JP' }, { asin: 'B0DXPXTD87', market: 'MX' }, { asin: 'B000000009', market: 'FR' }]), ['B0D66LJV5Z', 'B0DXPXTD87']);
+  } finally { store.close(); }
+  // Japan
+  assert.equal(exactReviewCount('3,604 件のグローバル評価', 'ratings'), 3604);
+  assert.equal(exactReviewCount('3,604グローバルレーティング', 'ratings'), 3604);
+  assert.equal(exactReviewCount('1,667件の一致するカスタマーレビュー', 'reviews'), 1667);
+  assert.equal(exactReviewCount('3.6万件のグローバル評価', 'ratings'), null);
+  assert.equal(reviewStars('5つ星のうち1.0'), 1);
+  assert.equal(reviewStars('星5つ中4つ'), 4);
+  assert.equal(reviewStars('4.1/5'), 4.1);
+  assert.equal(reviewStars('5つのうち4.1つ'), 4.1);
+  assert.equal(reviewDate('2026年10月14日に日本でレビュー済み'), '2026-10-14');
+  assert.equal(reviewDate('2025年5月3日にアメリカ合衆国でレビュー済み'), '2025-05-03');
+  assert.equal(reviewDate('2026年2月30日に日本でレビュー済み'), null);
+  assert.equal(reviewKind('色: ホワイトAmazonで購入', 'テキスト', ''), 'VP');
+  assert.equal(verifiedPurchase('Amazonで購入'), true);
+  assert.equal(reviewKind('Vineメンバーのカスタマーレビュー（無料商品）', 'テキスト', ''), 'VINE');
+  assert.deepEqual(starShares(['レビューの50％に星5つが付いています。', 'レビューの27%に星4つがついています', 'レビューの13％に星3つが付いています。']), { '5': 50, '4': 27, '3': 13, '2': null, '1': null });
+  // Mexico
+  assert.equal(exactReviewCount('2,023 calificaciones globales', 'ratings'), 2023);
+  assert.equal(exactReviewCount('1 calificación global', 'ratings'), 1);
+  assert.equal(exactReviewCount('453 coincidencias de opiniones de clientes', 'reviews'), 453);
+  assert.equal(exactReviewCount('12 opiniones de clientes', 'reviews'), 12);
+  assert.equal(reviewStars('3.0 de 5 estrellas'), 3);
+  assert.equal(reviewStars('4.3 de 5'), 4.3);
+  assert.equal(reviewDate('Comentado en México el 15 de octubre de 2026'), '2026-10-15');
+  assert.equal(reviewDate('Calificado en Estados Unidos el 3 de mayo de 2025'), '2025-05-03');
+  assert.equal(reviewDate('Reseñado en México el 1 de septiembre de 2026'), '2026-09-01');
+  assert.equal(reviewKind('Color: DoradoCompra verificada', 'Texto', ''), 'VP');
+  assert.equal(verifiedPurchase('Compra verificada'), true);
+  assert.equal(reviewKind('Reseña de cliente de Amazon Vine de un producto gratuito', 'Texto', ''), 'VINE');
+  assert.deepEqual(starShares(['El 67% de las reseñas tienen 5 estrellas', 'El 18% de las reseñas tienen 4 estrellas']), { '5': 67, '4': 18, '3': null, '2': null, '1': null });
+  // English and German histograms still read the same way
+  assert.deepEqual(starShares(['5 stars represent 71% of rating', '4 Sterne machen 12 % aller Bewertungen aus']), { '5': 71, '4': 12, '3': null, '2': null, '1': null });
+  assert.equal(verifiedPurchase('Verified Purchase'), true); assert.equal(verifiedPurchase('Verifizierter Kauf'), true); assert.equal(verifiedPurchase('Vine'), false);
 });
 test('existing review targets migrate to US without losing their records', () => {
   const store = new Store(':memory:');
@@ -317,12 +360,12 @@ test('targets carry a model and colour: recognised from titles and reviews, or s
   } finally { store.close(); }
 });
 
-test('own-brand US and German products from the watch list can be added in one go, skipping ones already tracked', () => {
+test('own-brand products from the watch list can be added in one go, skipping ones already tracked', () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   try {
     const before = reviews.targets().map(t => t.asin);
-    const added = reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }, { asin: 'B0F2TF7RJP', market: 'DE' }, { asin: before[0], market: 'US' }, { asin: 'B0HCY92VP5', market: 'JP' }]);
-    assert.deepEqual(added, ['B0F4DKGRDN', 'B0F2TF7RJP']);
+    const added = reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }, { asin: 'B0F2TF7RJP', market: 'DE' }, { asin: before[0], market: 'US' }, { asin: 'B0HCY92VP5', market: 'JP' }, { asin: 'B000000009', market: 'FR' }]);
+    assert.deepEqual(added, ['B0F4DKGRDN', 'B0F2TF7RJP', 'B0HCY92VP5']);
     assert.equal(reviews.targets().find(t => t.asin === 'B0F2TF7RJP')?.market, 'DE');
     assert.deepEqual(reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }]), []);
   } finally { store.close(); }

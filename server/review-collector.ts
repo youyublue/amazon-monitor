@@ -5,13 +5,17 @@ import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
-import { allReviewFilters, exactReviewCount, expandAllReviews, incrementalDone, reviewMode, reviewSignature, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl } from './review-domain.ts';
+import { allReviewFilters, exactReviewCount, expandAllReviews, incrementalDone, reviewMode, reviewSignature, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl, starShares, verifiedPurchase } from './review-domain.ts';
+import { marketConfig } from '../shared/markets.ts';
 import { dayInShanghai } from './domain.ts';
 import { chromeCacheLimit } from './collector.ts';
 import { activatePid, chromePid, frontmostPid, hidePid } from './focus.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
-interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; stars: Record<string, number | null>; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
+interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; histogram: string[]; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
+// Each marketplace's own language and time zone, as a shopper there would have.
+const browserOptions = (market: ReviewMarket, visible: boolean) => ({ channel: 'chrome', headless: !visible, locale: marketConfig[market].locale, timezoneId: marketConfig[market].timezoneId, viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
+const captchaText = /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch|表示されている文字を入力|ロボットではないこと|Introduce los caracteres|Escribe los caracteres|no eres un robot/i;
 
 // Only semantic fields are returned. Page URLs, HTML, account navigation and voting
 // attributes can contain login/CSRF tokens and are deliberately never retained.
@@ -21,14 +25,9 @@ export function readReviewPage(): RawReviewPage {
   const text = (selector: string, root: ParentNode = document) => find(selector, root)?.innerText.trim() || '';
   const select = (id: string) => (document.getElementById(id) as HTMLSelectElement | null)?.value || '';
   const firstText = document.body.innerText.slice(0, 1500);
-  const captcha = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch/i.test(firstText);
+  const captcha = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch|表示されている文字を入力|ロボットではないこと|Introduce los caracteres|Escribe los caracteres|no eres un robot/i.test(firstText);   // same as captchaText: this runs inside the page
   const login = Boolean(find('#ap_email, #ap_password, #ap_email_login')) || /\/ap\/(?:signin|sign-in)/.test(location.pathname);
-  const histogram = find('#histogramTable');
-  const stars: Record<string, number | null> = { '5': null, '4': null, '3': null, '2': null, '1': null };
-  for (const row of histogram?.querySelectorAll('[aria-label]') || []) {
-    const match = row.getAttribute('aria-label')?.match(/([1-5])\s*(?:stars?|Sterne?)\b[^%]{0,120}?(\d+(?:[.,]\d+)?)\s*%/i);
-    if (match && Number(match[2].replace(',', '.')) <= 100) stars[match[1]] = Number(match[2].replace(',', '.'));
-  }
+  const histogram = [...find('#histogramTable')?.querySelectorAll('[aria-label]') || []].map(row => row.getAttribute('aria-label') || '');
   const info = document.getElementById('cm_cr-product_info');
   const productLink = info?.querySelector<HTMLAnchorElement>('a[href*="/dp/"]');
   const entries = [...document.querySelectorAll('[data-hook="review"]')].filter(visible).map(card => {
@@ -45,8 +44,8 @@ export function readReviewPage(): RawReviewPage {
       hasMedia: Boolean(card.querySelector('.review-image-tile, .review-image-tile-section, [data-hook="review-image-tile"], video, .review-video-container, .video-block')) };
   });
   return { status: captcha ? 'captcha' : login ? 'login' : 'ready', title: productLink?.innerText.trim() || '', productAsin: productLink?.getAttribute('href')?.match(/\/dp\/([A-Z0-9]{10})/)?.[1] || null,
-    averageRaw: text('[data-hook="rating-out-of-text"], [data-hook="cr-average-stars-rating-text"]', info || document) || info?.innerText.match(/[\d.,]+\s+(?:out of\s+5|von\s+5\s+Sternen?)/i)?.[0] || '',
-    ratingsRaw: text('[data-hook="total-review-count"]'), writtenRaw: text('[data-hook="cr-filter-info-review-rating-count"]'), stars,
+    averageRaw: text('[data-hook="rating-out-of-text"], [data-hook="cr-average-stars-rating-text"]', info || document) || info?.innerText.match(/[\d.,]+\s*(?:out of\s+5|von\s+5\s+Sternen?|de\s+5\b|\/\s*5\b)|5つ星のうち\s*[\d.]+/i)?.[0] || '',
+    ratingsRaw: text('[data-hook="total-review-count"]'), writtenRaw: text('[data-hook="cr-filter-info-review-rating-count"]'), histogram,
     filters: { sort: select('sort-order-dropdown'), reviewer: select('reviewer-type-dropdown'), star: select('star-count-dropdown'), media: select('media-type-dropdown'), format: select('format-type-dropdown') || null },
     entries, hasNext: Boolean(find('.a-pagination .a-last a, li.a-last a')), listLoaded: Boolean(find('#cm_cr-review_list')) };
 }
@@ -57,7 +56,7 @@ export class ReviewCollector {
   async open(visible = true, market: ReviewMarket = 'US') {
     if (this.context && this.page && !this.page.isClosed() && this.visible === visible && this.market === market) { if (visible) await this.page.bringToFront(); return; }
     await this.close();
-    const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), { channel: 'chrome', headless: !visible, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
+    const context = await chromium.launchPersistentContext(path.join(this.directory, 'review-browser-profile'), browserOptions(market, visible));
     this.context = context; this.visible = visible; this.market = market; this.page = context.pages()[0] || await context.newPage();
     context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.visible = null; this.market = null; } });
   }
@@ -77,15 +76,15 @@ export class ReviewCollector {
     const page = this.page!;
     const response = await page.goto(`https://${reviewHost(market)}/gp/customer-reviews/${reviewId}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.locator(`[id="${reviewId}"], #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container, img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]`).first().waitFor({ timeout: 8000 }).catch(() => {});
-    const seen = await page.evaluate(id => {
+    const seen = await page.evaluate(({ id, captcha }) => {
       const firstText = document.body?.innerText.slice(0, 1500) || '';
       return {
         hasReview: Boolean(document.getElementById(id)),
         login: Boolean(document.querySelector('#ap_email, #ap_password, #ap_email_login')) || /\/ap\/(?:signin|sign-in)/.test(location.pathname),
-        captcha: Boolean(document.querySelector('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|Geben Sie die Zeichen/i.test(firstText),
-        notFound: /^(?:Page Not Found|Seite wurde nicht gefunden|Amazon\.de: Seite nicht gefunden)/i.test(document.title) || Boolean(document.querySelector('img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]')),
+        captcha: Boolean(document.querySelector('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || new RegExp(captcha, 'i').test(firstText),
+        notFound: /^(?:Page Not Found|Seite wurde nicht gefunden|Amazon\.de: Seite nicht gefunden|.*ページが見つかりません|.*P[áa]gina no encontrada)/i.test(document.title) || Boolean(document.querySelector('img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]')),
       };
-    }, reviewId);
+    }, { id: reviewId, captcha: captchaText.source });
     const status = reviewLinkStatus({ httpStatus: response?.status() ?? null, ...seen });
     let image: string | null = null;
     if (status === 'gone') {
@@ -112,7 +111,7 @@ export class ReviewCollector {
     await this.close();
     const profile = path.join(this.directory, 'review-browser-profile');
     const front = await frontmostPid();
-    const context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, locale: market === 'DE' ? 'de-DE' : 'en-US', timezoneId: market === 'DE' ? 'Europe/Berlin' : 'America/New_York', viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
+    const context = await chromium.launchPersistentContext(profile, browserOptions(market, true));
     try {
       const page = context.pages()[0] || await context.newPage();
       // Out of sight at once: off the screen edge, hidden like ⌘H, and focus back to the user's app.
@@ -172,7 +171,7 @@ export class ReviewCollector {
     const capturedAt = new Date().toISOString();
     const summary: ReviewSummary = { asin, capturedAt, average: reviewStars(raw.averageRaw),
       ratingsTotal: exactReviewCount(raw.ratingsRaw, 'ratings'), ratingsRaw: raw.ratingsRaw, writtenTotal: exactReviewCount(raw.writtenRaw, 'reviews'), writtenRaw: raw.writtenRaw,
-      stars: raw.stars, filters: raw.filters, filtersVerified: true, ratingOnlyEstimate: null, image: null, warning: null };
+      stars: starShares(raw.histogram), filters: raw.filters, filtersVerified: true, ratingOnlyEstimate: null, image: null, warning: null };
     summary.ratingOnlyEstimate = ratingOnlyEstimate(summary);
     if (summary.ratingsTotal == null || summary.writtenTotal == null) summary.warning = '未取得准确的 ratings 或文字评论总数，新增数量保持未知';
     if (pageNumber === 1) {
@@ -192,7 +191,7 @@ export class ReviewCollector {
       if (!/^R[A-Z0-9]+$/.test(r.reviewId)) throw new Error('评论缺少可靠的唯一 ID，已停止翻页');
       const kind = reviewKind(r.badges, r.body, r.title);
       const entry: ReviewEntry = { ...r, asin, capturedAt, rating: reviewStars(r.ratingRaw), date: reviewDate(r.dateRaw),
-        kind, vine: kind === 'VINE', verifiedPurchase: /\bVerified Purchase\b|Verifizierter Kauf/i.test(r.badges),
+        kind, vine: kind === 'VINE', verifiedPurchase: verifiedPurchase(r.badges),
         url: `https://${reviewHost(market)}/gp/customer-reviews/${r.reviewId}`, image: null, warning: null };
       const missing = [entry.rating == null ? '星级' : '', !entry.date ? '日期' : '', !entry.title ? '标题' : '', !entry.body && !entry.hasMedia ? '正文' : ''].filter(Boolean);
       if (missing.length) entry.warning = `未取得：${missing.join('、')}`;
