@@ -427,3 +427,11 @@ button.brand-chip:hover:not(:disabled){text-decoration:underline}
 .data-table .product-cell{width:150px;min-width:150px}.product-wrap{padding:10px 8px;gap:6px}.product-wrap>img{width:26px;height:28px}
 .product-meta p{-webkit-line-clamp:1;max-width:96px}
 }
+/* 手机：冻结的商品列再收窄——不显示商品图，文字紧凑 */
+@media(max-width:760px){
+.data-table .product-cell,.compact-table .data-table .product-cell{width:118px;min-width:118px}.data-table thead .product-cell{padding:10px 8px}
+.compact-table .unified-table th:not(.product-cell),.compact-table .unified-table td{width:142px;min-width:142px}
+.product-wrap{padding:8px 6px 8px 8px;gap:0}.product-wrap>img,.product-wrap>.image-placeholder{display:none}
+.product-meta{width:100%}.product-meta>a{font-size:10px;letter-spacing:0;gap:3px}.product-meta p{max-width:100%;margin:4px 0;font-size:9px}
+.product-update{padding:4px 6px;font-size:9px}
+}
