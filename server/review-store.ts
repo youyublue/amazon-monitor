@@ -94,7 +94,7 @@ export class ReviewStore {
     if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('请输入 10 位 ASIN');
     const existing = this.targets().find(t => t.asin === asin);
     const selectedMarket = reviewMarket(market ?? existing?.market ?? 'US'); const selectedSku = reviewSku(sku);
-    if (!existing && this.targets().length >= 50) throw new Error('新品评论最多关注 50 个 ASIN');
+    if (!existing && this.targets().length >= 50) throw new Error('评论监控最多关注 50 个 ASIN');
     if (existing && existing.market !== selectedMarket) this.updateTargetDetails(asin, { market: selectedMarket });
     if (existing) {
       this.db.prepare('UPDATE review_targets SET active=1,sku=CASE WHEN ?<>\'\' THEN ? ELSE sku END WHERE asin=?').run(selectedSku, selectedSku, asin);

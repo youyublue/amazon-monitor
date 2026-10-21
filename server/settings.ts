@@ -20,6 +20,6 @@ export function validateSettings(value: unknown): Settings {
     const zip = zips[market] ?? (s.zips ? undefined : marketConfig[market].defaultZip);
     if (typeof zip !== 'string' || !marketConfig[market].zipPattern.test(zip)) throw new Error(`${marketConfig[market].label}配送邮编格式不正确：${marketConfig[market].zipHint}`);
   }
-  if (s.reviewTimes !== undefined && (!Array.isArray(s.reviewTimes) || !s.reviewTimes.length || s.reviewTimes.length > 4 || s.reviewTimes.some(t => typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) throw new Error('新品评论采集时间须为 1 到 4 个 HH:mm（北京时间）');
+  if (s.reviewTimes !== undefined && (!Array.isArray(s.reviewTimes) || !s.reviewTimes.length || s.reviewTimes.length > 4 || s.reviewTimes.some(t => typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) throw new Error('评论采集时间须为 1 到 4 个 HH:mm（北京时间）');
   return normalizeSettings({ ...s, zips: zips as Record<Market, string> });
 }
