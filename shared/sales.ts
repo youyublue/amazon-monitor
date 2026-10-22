@@ -18,10 +18,14 @@ export const salesAlertLabels: Record<SalesAlertType, string> = { drop: '销量�
 export interface SalesRules {
   dropRatio: number; surgeRatio: number; minBaseline: number; baselineDays: number; recentDays: number;
   stockDays: number; idleDays: number; idleSpend: Record<Market, number>; acosRisePoints: number; acosMinSpend: Record<Market, number>;
+  syncHours: number;
 }
+// How often LingXing is asked for fresh figures; 2 hours is the floor (its daily numbers lag anyway, and it keeps within the API quota).
+export const salesSyncChoices = [2, 4, 6, 12, 24];
 export const defaultSalesRules: SalesRules = {
   dropRatio: 0.5, surgeRatio: 2, minBaseline: 3, baselineDays: 14, recentDays: 3, stockDays: 20, idleDays: 3,
   idleSpend: { US: 30, DE: 30, JP: 4500, MX: 600 }, acosRisePoints: 5, acosMinSpend: { US: 100, DE: 100, JP: 15000, MX: 2000 },
+  syncHours: 4,
 };
 export function normalizeSalesRules(value: unknown): SalesRules {
   const v = (value && typeof value === 'object' ? value : {}) as Partial<SalesRules>;
@@ -30,7 +34,7 @@ export function normalizeSalesRules(value: unknown): SalesRules {
   const money = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const ok = typeof r.dropRatio === 'number' && r.dropRatio > 0 && r.dropRatio < 1 && typeof r.surgeRatio === 'number' && r.surgeRatio > 1
     && [r.baselineDays, r.recentDays, r.stockDays, r.idleDays].every(dayCount) && money(r.minBaseline) && money(r.acosRisePoints)
-    && markets.every(m => money(r.idleSpend[m]) && money(r.acosMinSpend[m]));
+    && markets.every(m => money(r.idleSpend[m]) && money(r.acosMinSpend[m])) && salesSyncChoices.includes(r.syncHours as number);
   if (!ok) throw new Error('销量提醒规则格式不正确');
   return r;
 }

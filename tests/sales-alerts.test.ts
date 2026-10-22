@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultSalesRules, localDay, normalizeSalesRules, shiftDay, type SalesMetrics } from '../shared/sales.ts';
+import { defaultSalesRules, localDay, normalizeSalesRules, salesSyncChoices, shiftDay, type SalesMetrics } from '../shared/sales.ts';
 import { median, salesAlerts } from '../server/sales-alerts.ts';
 
 const blank: SalesMetrics = { units: 0, orders: 0, sales: 0, currency: 'USD', sessions: 0, cvr: null, adSpend: 0, adOrders: 0, acos: null, acoas: null, tacos: null, roas: null,
@@ -78,4 +78,11 @@ test('rules are validated', () => {
   assert.equal(normalizeSalesRules({ idleSpend: { US: 50 } }).idleSpend.JP, 4500);
   assert.throws(() => normalizeSalesRules({ dropRatio: 1.5 }), /销量提醒规则/);
   assert.throws(() => normalizeSalesRules({ stockDays: 0 }), /销量提醒规则/);
+});
+
+test('the LingXing refresh interval defaults to 4 hours and never goes below 2', () => {
+  assert.equal(normalizeSalesRules({}).syncHours, 4);
+  assert.deepEqual(salesSyncChoices, [2, 4, 6, 12, 24]);
+  for (const hours of salesSyncChoices) assert.equal(normalizeSalesRules({ syncHours: hours }).syncHours, hours);
+  for (const bad of [1, 0.5, 0, 3, 48, '4']) assert.throws(() => normalizeSalesRules({ syncHours: bad }), /销量提醒规则/);
 });

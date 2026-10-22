@@ -26,10 +26,10 @@ function fakeClient(units: (asin: string, day: string) => number = () => 10) {
     },
   };
 }
-function setup(products: { asin: string; market: Market }[], client: ReturnType<typeof fakeClient> | null, start: string) {
+function setup(products: { asin: string; market: Market }[], client: ReturnType<typeof fakeClient> | null, start: string, rules = defaultSalesRules) {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews); const sales = new SalesStore(store.db);
   const clock = { now: new Date(start) };
-  const sync = new SalesSync({ sales, events, products: () => products, client: () => client, rules: () => defaultSalesRules, now: () => clock.now });
+  const sync = new SalesSync({ sales, events, products: () => products, client: () => client, rules: () => rules, now: () => clock.now });
   const later = (hours: number) => { clock.now = new Date(clock.now.getTime() + hours * 3600000); };
   const eventsOf = (type: string) => store.db.prepare('SELECT * FROM review_events WHERE type=?').all(type).map(r => ({ ...r, payload: JSON.parse(String(r.payload)) }) as Record<string, any>);
   return { store, sales, sync, later, eventsOf, clock };
@@ -50,6 +50,16 @@ test('refreshes each market every 4 hours, not more', async () => {
     assert.equal(us.start_date, shiftDay(localDay('US', t.clock.now), -6)); assert.equal(us.end_date, localDay('US', t.clock.now));
     t.later(1); await t.sync.tick(); assert.equal(client.calls.length, 2);
     t.later(3); await t.sync.tick(); assert.equal(client.calls.length, 4);
+  } finally { t.store.close(); }
+});
+
+test('the refresh interval follows the 领星更新频率 setting', async () => {
+  const client = fakeClient(); const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }], client, '2026-10-21T03:00:00Z', { ...defaultSalesRules, syncHours: 12 });
+  try {
+    seed(t.sales, 'US', 'B0F4DKGRDN', t.clock.now);
+    await t.sync.tick(); assert.equal(client.calls.length, 1);
+    t.later(6); await t.sync.tick(); assert.equal(client.calls.length, 1);
+    t.later(6); await t.sync.tick(); assert.equal(client.calls.length, 2);
   } finally { t.store.close(); }
 });
 

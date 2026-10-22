@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Market } from '../shared/types';
 import { marketConfig, markets } from '../shared/markets';
-import { salesAlertLabels, salesMoney, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
+import { salesAlertLabels, salesMoney, salesSyncChoices, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
 import { thumbUrl } from '../shared/thumb';
 
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
@@ -54,7 +54,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
 
   return <div className="content sales-content">
     <div className="page-heading"><div><h1>销量</h1>
-      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : '每 4 小时从领星更新'}</p></div>
+      <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : shown ? `每 ${shown.rules.syncHours} 小时从领星更新` : ''}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
     {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
@@ -108,6 +108,7 @@ export function SalesSettings() {
     <textarea rows={3} value={text} placeholder='{"mcpServers": {"LingXing-MCP": {"url": "https://openmcp.lingxing.com/…", "headers": {"X-Mcp-Key": "…"}}}}' onChange={e => setText(e.target.value)} aria-label="领星配置"/>
     <div className="modal-actions"><span/><button type="button" className="button" disabled={busy || !text.trim()} onClick={() => run(async () => { await request('/api/sales/lingxing', 'PUT', { text }); setText(''); setStatus(await request('/api/sales/lingxing')); }, '领星配置已验证并保存')}>验证并保存</button></div>
     {rules && <div className="sales-rule-grid">
+      <label>领星更新频率<select value={rules.syncHours} onChange={e => setRules({ ...rules, syncHours: Number(e.target.value) })} aria-label="领星更新频率">{salesSyncChoices.map(h => <option key={h} value={h}>{h === 24 ? '每天一次' : `每 ${h} 小时`}</option>)}</select></label>
       <label>销量下跌提醒：低于平时的<span>{num('dropRatio', 100)}%</span></label>
       <label>销量上涨提醒：达到平时的<span>{num('surgeRatio')}倍</span></label>
       <label>平时每天少于<span>{num('minBaseline')}件</span>不提醒涨跌</label>

@@ -14,7 +14,7 @@ interface Options {
   client: () => SalesClient | null; rules: () => SalesRules; now?: () => Date;
 }
 
-// Keeps each marketplace's last 7 local days fresh from LingXing (every 4 hours, retrying a failure after
+// Keeps each marketplace's last 7 local days fresh from LingXing (every `syncHours`, 4 by default, retrying a failure after
 // 30 minutes), backfills 30 days for products without data, and once per local day after 09:00 puts that
 // marketplace's anomalies into the bell.
 export class SalesSync {
@@ -64,13 +64,13 @@ export class SalesSync {
     try {
       for (const [market, products] of this.byMarket()) {
         const state = this.options.sales.state().markets[market] ?? {}; const now = this.now().getTime();
-        const due = (!state.lastSuccess || now - Date.parse(state.lastSuccess) >= 4 * hour) && (!state.lastAttempt || now - Date.parse(state.lastAttempt) >= 0.5 * hour);
+        const due = (!state.lastSuccess || now - Date.parse(state.lastSuccess) >= this.options.rules().syncHours * hour) && (!state.lastAttempt || now - Date.parse(state.lastAttempt) >= 0.5 * hour);
         if (due) await this.refreshMarket(client, market, products);
         this.notify(market, products);
       }
     } finally { this.busy = false; }
   }
-  // 「立即更新」: refresh now, regardless of the 4-hour wait.
+  // 「立即更新」: refresh now, regardless of the wait.
   async refresh(market?: Market) {
     if (this.busy) throw new Error('正在更新，请稍候');
     const client = this.options.client(); if (!client) throw new Error('尚未配置领星接口，请在“采集设置”里填写');
