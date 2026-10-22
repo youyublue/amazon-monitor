@@ -1,7 +1,7 @@
 // Login page for the public address; self-contained so it works before anything else is allowed.
 export const loginPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登录 · 星图</title><link rel="icon" type="image/svg+xml" href="/logo.svg">
+<title>登录 · 星图</title><link rel="icon" type="image/svg+xml" href="/logo.svg?v=2">
 <style>
 :root{--bg:#f2f4f7;--card:#fff;--text:#0a0a0a;--muted:#6b6b6b;--line:#e3e6eb;--control:#d4d7dc;--accent:#141414;--on-accent:#fff;--error:#c4242a}
 @media (prefers-color-scheme:dark){:root{--bg:#121315;--card:#1b1c1f;--text:#f2f2f2;--muted:#9a9a9a;--line:#2a2c30;--control:#3a3d42;--accent:#f2f2f2;--on-accent:#0a0a0a;--error:#f2a7a3}}
