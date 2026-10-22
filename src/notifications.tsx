@@ -10,18 +10,18 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
 
 // In-app notifications for review events (new negative reviews, removals, login prompts, daily summaries).
 export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = false }: { unread: number; onOpenEvent: (event: ReviewEvent) => void; onChanged: () => void; readOnly?: boolean }) {
-  const [open, setOpen] = useState(false); const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState(false); const [showRead, setShowRead] = useState(false);
   const [events, setEvents] = useState<ReviewEvent[] | null>(null); const [targets, setTargets] = useState<ReviewTarget[]>([]);
   const [error, setError] = useState(''); const wrap = useRef<HTMLDivElement>(null);
   async function load() {
-    try { const result = await request<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(`/api/review-events?unread=${showAll ? 0 : 1}`); setEvents(result.events); setTargets(result.targets); setError(''); }
+    try { const result = await request<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(`/api/review-events?${showRead ? 'read' : 'unread'}=1`); setEvents(result.events); setTargets(result.targets); setError(''); }
     catch (e) { setError((e as Error).message); }
   }
   async function markRead(ids: number[] | 'all') {
     try { await request('/api/review-events/read', 'POST', ids === 'all' ? { all: true } : { ids }); onChanged(); await load(); }
     catch (e) { setError((e as Error).message); }
   }
-  useEffect(() => { if (open) void load(); }, [open, showAll, unread]);
+  useEffect(() => { if (open) void load(); }, [open, showRead, unread]);
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent | KeyboardEvent) => {
@@ -37,7 +37,7 @@ export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = fa
       {unread > 0 && <span className="bell-count">{unread > 99 ? '99+' : unread}</span>}
     </button>
     {open && <div className="bell-panel" role="dialog" aria-label="通知">
-      <div className="bell-head"><strong>通知</strong><div className="segmented" role="group" aria-label="通知范围"><button type="button" className={!showAll ? 'selected' : ''} onClick={() => setShowAll(false)}>未读 <span>{unread}</span></button><button type="button" className={showAll ? 'selected' : ''} onClick={() => setShowAll(true)}>全部</button></div><button type="button" className="text-button" disabled={!unread} onClick={() => markRead('all')}>全部已读</button></div>
+      <div className="bell-head"><strong>通知</strong><div className="segmented" role="group" aria-label="通知范围"><button type="button" className={!showRead ? 'selected' : ''} aria-pressed={!showRead} onClick={() => setShowRead(false)}>未读 <span>{unread}</span></button><button type="button" className={showRead ? 'selected' : ''} aria-pressed={showRead} onClick={() => setShowRead(true)}>已读</button></div><button type="button" className="text-button" disabled={!unread} onClick={() => markRead('all')}>全部已读</button></div>
       {error && <p className="error small">{error}</p>}
       <div className="bell-list">{events?.map(event => {
         const text = describeEvent(event);
@@ -47,7 +47,7 @@ export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = fa
           </button>
           {!event.readAt && <button type="button" className="text-button" onClick={() => markRead([event.id])}>标为已读</button>}
         </div>;
-      })}{events && !events.length && <p className="empty-message">{showAll ? '还没有通知' : '没有未读通知'}</p>}{!events && !error && <p className="empty-message">正在读取…</p>}</div>
+      })}{events && !events.length && <p className="empty-message">{showRead ? '还没有已读通知' : '没有未读通知'}</p>}{!events && !error && <p className="empty-message">正在读取…</p>}</div>
     </div>}
   </div>;
 }

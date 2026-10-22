@@ -133,8 +133,11 @@ export class ReviewEvents {
       starsBefore: before?.stars ?? null, starsAfter: latest?.stars ?? null, average: latest?.average ?? null,
     }, null, run.id);
   }
-  list(options: { unreadOnly: boolean; limit?: number }): ReviewEvent[] {
-    return this.db.prepare(`SELECT * FROM review_events ${options.unreadOnly ? 'WHERE readAt IS NULL' : ''} ORDER BY (readAt IS NOT NULL), CASE severity WHEN 'high' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id DESC LIMIT ?`)
+  // Unread (high severity first), read (most recently read first), or both with the unread first.
+  list(options: { unreadOnly?: boolean; readOnly?: boolean; limit?: number }): ReviewEvent[] {
+    const where = options.unreadOnly ? 'WHERE readAt IS NULL' : options.readOnly ? 'WHERE readAt IS NOT NULL' : '';
+    const order = options.readOnly ? 'readAt DESC, id DESC' : "(readAt IS NOT NULL), CASE severity WHEN 'high' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id DESC";
+    return this.db.prepare(`SELECT * FROM review_events ${where} ORDER BY ${order} LIMIT ?`)
       .all(options.limit ?? 200).map(r => ({ ...r, id: Number(r.id), runId: r.runId == null ? null : Number(r.runId), payload: JSON.parse(String(r.payload)) }) as unknown as ReviewEvent);
   }
   unreadCount() { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM review_events WHERE readAt IS NULL').get()?.n || 0); }

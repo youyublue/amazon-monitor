@@ -182,6 +182,9 @@ test('notifications list high severity first and can be marked read', () => {
     assert.equal(events.unreadCount(), 2);
     events.markRead([events.list({ unreadOnly: true })[0].id]);
     assert.equal(events.unreadCount(), 1);
+    // The read list holds only what was read, so it never repeats the unread one.
+    assert.deepEqual(events.list({ readOnly: true }).map(e => e.type), ['new_negative']);
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => e.type), ['new_review']);
     events.markRead('all');
     assert.equal(events.unreadCount(), 0);
     assert.equal(events.list({ unreadOnly: false }).length, 2);

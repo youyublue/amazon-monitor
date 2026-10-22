@@ -19,7 +19,7 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
   });
   app.get('/api/review-events', (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
-    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', limit }), unread: events.unreadCount(), targets: reviews.targets() });
+    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', readOnly: req.query.read === '1', limit }), unread: events.unreadCount(), targets: reviews.targets() });
   });
   app.post('/api/review-events/read', (req, res) => {
     if (req.body?.all === true) events.markRead('all');
