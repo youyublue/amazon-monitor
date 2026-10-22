@@ -7,7 +7,7 @@
   --pos:#2e7d32;--neg:#c4242a;--warn:#92400e;
   --pos-wash:#e6f4e8;--neg-wash:#ffedea;--neg-ink:#831c1e;--warn-wash:#fff6e5;--neutral-wash:#eeeeee;
   --chart:#1d5fbf;
-  --radius:8px;--radius-control:6px;--control-h:36px;
+  --radius:8px;--radius-control:6px;--control-h:36px;--bar-h:52px;--tabs-h:40px;--tools-h:56px;
   /* Activity types: the one colour rule users rely on. */
   --type-bd:#b42346;--type-ld:#b94316;--type-prime:#1658a8;--type-coupon:#146c43;--type-code:#6840a7;--type-checkout:#147278;--type-unclassified:#596a62;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
@@ -71,7 +71,7 @@ input[type=checkbox]{height:auto;accent-color:var(--accent)}
 .more-button{align-self:center;margin:4px auto 0}
 
 /* Shell: one thin bar on top, neutral active state */
-.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:28px;height:52px;padding:0 32px;background:var(--bg);border-bottom:1px solid var(--border)}
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:28px;height:var(--bar-h);padding:0 32px;background:var(--bg);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;white-space:nowrap}
 .brand-mark{display:block;width:24px;height:24px}
 .main-nav{display:flex;align-self:stretch;gap:22px}
@@ -106,11 +106,15 @@ input[type=checkbox]{height:auto;accent-color:var(--accent)}
 
 /* Overview: market tabs, toolbar, the price sheet */
 .market-tabs{display:flex;gap:24px;margin-bottom:16px;border-bottom:1px solid var(--border)}
-.market-tabs button{margin-bottom:-1px;padding:8px 0;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:500;white-space:nowrap}
+.market-tabs button{margin-bottom:-1px;padding:0;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:500;white-space:nowrap}
 .market-tabs button:hover{color:var(--text)}
 .market-tabs button.selected{border-bottom-color:var(--text);color:var(--text)}
 .market-tabs button span{margin-left:5px;color:var(--faint);font-weight:400}
-.table-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+.table-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-height:var(--tools-h);margin-bottom:4px}
+/* While scrolling, the title scrolls away and the site tabs (plus the overview's toolbar) lock under the top bar. */
+.market-tabs,.rv-toolbar,.sales-tabs{position:sticky;top:var(--bar-h);z-index:30;height:var(--tabs-h);background:var(--bg)}
+.market-tabs button,.rv-toolbar .segmented button,.sales-tabs button{display:flex;align-items:center}
+.table-section:not(.table-focused) .table-toolbar{position:sticky;top:calc(var(--bar-h) + var(--tabs-h));z-index:29;background:var(--bg)}
 .focus-title{display:none;font-weight:600}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:12px}
 .legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
@@ -126,7 +130,7 @@ input[type=checkbox]{height:auto;accent-color:var(--accent)}
 .date-range input{width:136px;height:30px;padding:0 6px;font-size:13px}
 .table-caption{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.8}
 .table-section{min-width:0}
-.table-scroll{max-height:calc(100vh - 250px);min-height:240px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);scrollbar-width:thin;scrollbar-color:var(--control) transparent}
+.table-scroll{max-height:calc(100vh - var(--bar-h) - var(--tabs-h) - var(--tools-h) - 32px);min-height:240px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);scrollbar-width:thin;scrollbar-color:var(--control) transparent}
 .data-table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
 .data-table th,.data-table td{width:176px;min-width:176px;padding:0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
 .data-table tbody tr:last-child>*{border-bottom:0}
@@ -274,9 +278,9 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .bell-item-main p{margin-top:4px;color:var(--text-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 
 /* Reviews */
-.rv-toolbar{margin-bottom:12px}
+.rv-toolbar{margin-bottom:12px}.rv-toolbar .segmented{height:100%}
 .rv-toolbar .segmented{display:flex;gap:24px;width:100%;padding:0;border-radius:0;border-bottom:1px solid var(--border);background:none}
-.rv-toolbar .segmented button{height:auto;margin-bottom:-1px;padding:8px 0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:14px;font-weight:500}
+.rv-toolbar .segmented button{height:auto;margin-bottom:-1px;padding:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:14px;font-weight:500}
 .rv-toolbar .segmented button.selected{border-bottom-color:var(--text);background:none;color:var(--text)}
 .rv-groups{display:flex;flex-direction:column;gap:20px;margin-bottom:24px}
 .rv-group-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;margin-bottom:10px}
@@ -309,7 +313,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .rv-chip.calm{padding:0;color:var(--faint);font-weight:400}
 .rv-card-foot{display:flex;justify-content:space-between;gap:10px;color:var(--faint);font-size:12px}
 .rv-run{white-space:nowrap}.rv-run.partial{color:var(--warn)}.rv-run.failed{color:var(--neg)}
-.rv-detail{margin-bottom:24px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);scroll-margin-top:64px}
+.rv-detail{margin-bottom:24px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);scroll-margin-top:calc(var(--bar-h) + var(--tabs-h) + 12px)}
 .rv-detail-head{display:flex;align-items:center;gap:14px;margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
 .rv-detail-head h2{font-size:18px;font-weight:700}
 .rv-detail-head p{margin-top:2px;color:var(--muted);font-size:13px}
@@ -436,8 +440,8 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .review-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}
 
 /* Sales */
-.sales-tabs{display:flex;gap:24px;width:100%;margin-bottom:20px;padding:0;border-radius:0;border-bottom:1px solid var(--border);background:none}
-.sales-tabs button{height:auto;margin-bottom:-1px;padding:8px 0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:14px;font-weight:500}
+.sales-tabs{display:flex;gap:24px;width:100%;margin-bottom:20px;padding:0;border-radius:0;border-bottom:1px solid var(--border);background:var(--bg)}
+.sales-tabs button{height:auto;margin-bottom:-1px;padding:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:14px;font-weight:500}
 .sales-tabs button.selected{border-bottom-color:var(--text);background:none;color:var(--text)}
 .sales-badge{margin-left:6px;color:var(--neg);font-weight:600}
 .sales-section{margin-bottom:28px}
@@ -481,7 +485,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .sales-rule-grid{display:grid;gap:10px;margin-top:16px;font-size:13px}
 .sales-rule-grid label{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .sales-rule-grid label span{display:inline-flex;align-items:center;gap:6px}
-.sales-rule-grid input{width:84px;height:30px}
+.sales-rule-grid input{width:84px;height:30px}.sales-rule-grid select{height:30px}
 .sales-money{display:flex;flex-wrap:wrap;gap:10px;padding-left:12px}
 .sales-money label{gap:4px;font-size:12px}
 
@@ -527,6 +531,8 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 /* Phone: the nav drops to its own row, tables become two-day cards */
 @media (max-width:760px){
   .topbar{flex-wrap:wrap;height:auto;gap:0 12px;padding:0 16px}
+  .market-tabs,.rv-toolbar,.sales-tabs,.table-section:not(.table-focused) .table-toolbar{position:static}
+  .rv-detail{scroll-margin-top:96px}
   .brand{height:48px}
   .top-right{gap:6px}
   .account-chip{display:none}

@@ -304,7 +304,7 @@ function App() {
     {changedToday.length ? <>{dayWord} <b>{changedToday.length} 个商品价格有变化</b>：{changedToday.slice(0, 3).map((c, i) => <React.Fragment key={c.asin}>{i ? '，' : ''}{move(c)}</React.Fragment>)}{changedToday.length > 3 ? ' 等' : ''}</>
       : <>{dayWord}价格都没变{lastChange && <>；最近一次：{lastChange.asin} {md(lastChange.day)} {money(lastChange.from, lastChange.currency)} → <b>{money(lastChange.to, lastChange.currency)}</b></>}</>}
     {failed > 0 && <> · <span className="neg">{failed} 个采集失败</span></>}</>;
-  const pages = [['overview', '每日总览'], ['reviews', '评论监控'], ['sales', '销量']] as const;
+  const pages = [['overview', '每日总览'], ['reviews', '评论监控'], ['sales', '销量罗盘']] as const;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
       <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>

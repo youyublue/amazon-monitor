@@ -53,7 +53,7 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
   const cellValue = (v: number) => metric === 'units' ? v.toLocaleString('en-US') : money(v);
 
   return <div className="content sales-content">
-    <div className="page-heading"><div><h1>销量</h1>
+    <div className="page-heading"><div><h1>销量罗盘</h1>
       <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : shown ? `每 ${shown.rules.syncHours} 小时从领星更新` : ''}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
