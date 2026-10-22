@@ -114,7 +114,8 @@ input[type=checkbox]{height:auto;accent-color:var(--accent)}
 .market-tabs button span{margin-left:5px;color:var(--faint);font-weight:400}
 .table-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-height:var(--tools-h);margin-bottom:4px}
 /* While scrolling, the title scrolls away and the site tabs (plus the overview's toolbar) lock under the top bar. */
-.market-tabs,.rv-toolbar,.sales-nav{position:sticky;top:var(--bar-h);z-index:30;height:var(--tabs-h);background:var(--bg)}
+.market-tabs,.rv-toolbar{position:sticky;top:var(--bar-h);z-index:30;height:var(--tabs-h);background:var(--bg)}
+.sales-nav{position:sticky;top:var(--bar-h);z-index:30;background:var(--bg)}
 .market-tabs button,.rv-toolbar .segmented button,.sales-tabs button{display:flex;align-items:center}
 .table-section:not(.table-focused) .table-toolbar{position:sticky;top:calc(var(--bar-h) + var(--tabs-h));z-index:29;background:var(--bg)}
 .focus-title{display:none;font-weight:600}
@@ -443,9 +444,10 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 
 /* Sales */
 /* 平台 switch and site tabs share the locked row */
-.sales-nav{display:flex;align-items:center;gap:24px;margin-bottom:20px;border-bottom:1px solid var(--border)}
+/* Platform switch on the first row, its sites or stores on the second */
+.sales-nav{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:20px;padding-top:4px;border-bottom:1px solid var(--border)}
 .sales-nav>.segmented{flex:none}
-.sales-tabs{display:flex;flex:1;align-self:stretch;gap:24px;min-width:0;overflow-x:auto;scrollbar-width:none}.sales-tabs::-webkit-scrollbar{display:none}
+.sales-tabs{display:flex;align-self:stretch;height:var(--tabs-h);gap:24px;min-width:0;overflow-x:auto;scrollbar-width:none}.sales-tabs::-webkit-scrollbar{display:none}
 .sales-tabs button{margin-bottom:-1px;padding:0;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:500;white-space:nowrap}
 .sales-tabs button.selected{border-bottom-color:var(--text);background:none;color:var(--text)}
 .sales-badge{margin-left:6px;color:var(--neg);font-weight:600}
@@ -536,7 +538,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 @media (max-width:760px){
   .topbar{flex-wrap:wrap;height:auto;gap:0 12px;padding:0 16px}
   .market-tabs,.rv-toolbar,.sales-nav,.table-section:not(.table-focused) .table-toolbar{position:static}
-  .sales-nav{flex-direction:column;align-items:stretch;gap:10px;height:auto;padding-top:2px}
+  .sales-nav{align-items:stretch}
   .sales-nav>.segmented{display:flex}.sales-nav>.segmented button{flex:1}
   .sales-tabs{height:var(--tabs-h);overflow-x:auto;scrollbar-width:none}
   .rv-detail{scroll-margin-top:96px}
