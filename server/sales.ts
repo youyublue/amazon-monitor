@@ -165,20 +165,29 @@ export async function importWalmartSales(client: SalesClient, sales: SalesStore,
 const fulfilment: Record<string, string> = { '10029': '半托管', '10030': '全托管', '10031': '海外托管' };
 export async function discoverStores(client: SalesClient, sales: SalesStore, today: string) {
   const codes = salesPlatforms.filter(p => p.id !== 'amazon' && p.id !== 'walmart').flatMap(p => p.codes);
-  const shops = (await client.call('get_multi_platform_shop_list', { platform_code: codes })) as { store_id: string | number; platform_code: string; name?: string; site_name_cn?: string }[];
+  const shops = (await client.call('get_multi_platform_shop_list', { platform_code: codes })) as { store_id: string | number; platform_code: string; name?: string; site_name_cn?: string; currency?: string; status?: number }[];
   const byId = new Map((Array.isArray(shops) ? shops : []).filter(s => codes.includes(String(s.platform_code))).map(s => [String(s.store_id), s]));
   const answer = await client.call('platform_v2_page_list', {
     platformCodes: codes, searchType: 3, dataType: '6', dateUnit: 2, start: shiftDay(today, -29), end: today, resultType: '1', currencyCode: '', pageSize: 200, pageNum: 1,
   });
   const found: SalesStoreInfo[] = [];
-  for (const row of (answer?.statisticsList || []) as Record<string, any>[]) {
-    const id = String(row.storeId?.[0] ?? ''); const shop = byId.get(id); const volume = Number(row.volumeTotal) || 0;
-    if (!shop || volume <= 0) continue;
-    const code = String(shop.platform_code); const platform = salesPlatforms.find(p => p.codes.includes(code))!.id;
+  const keep = (shop: NonNullable<ReturnType<typeof byId.get>>, currency: string, volume: number) => {
+    const id = String(shop.store_id); const code = String(shop.platform_code); const platform = salesPlatforms.find(p => p.codes.includes(code))!.id;
     const name = String(shop.name || '').replace(/^\s*速卖通/, '').trim();
-    const siteLabel = platform === 'shopee' || platform === 'lazada' ? shop.site_name_cn || name : platform === 'aliexpress' && fulfilment[code] ? `${name}（${fulfilment[code]}）` : name;
-    const store: SalesStoreInfo = { channel: `S-${id}`, storeId: id, platform, siteLabel, currency: String(row.currencyCode || '') };
+    const siteLabel = platform === 'shopee' || platform === 'lazada' || platform === 'mercadolibre' ? shop.site_name_cn || name : platform === 'aliexpress' && fulfilment[code] ? `${name}（${fulfilment[code]}）` : name;
+    const store: SalesStoreInfo = { channel: `S-${id}`, storeId: id, platform, siteLabel, currency };
     sales.saveStore(store, volume); found.push(store);
+  };
+  for (const row of (answer?.statisticsList || []) as Record<string, any>[]) {
+    const shop = byId.get(String(row.storeId?.[0] ?? '')); const volume = Number(row.volumeTotal) || 0;
+    if (shop && volume > 0) keep(shop, String(row.currencyCode || shop.currency || ''), volume);
+  }
+  // A platform with no store on the page yet shows its active stores before they sell: LingXing may still
+  // be syncing a newly added store. Platforms that already have stores only gain ones that sell.
+  const shown = new Set([...sales.stores(), ...found].map(s => s.platform));
+  for (const shop of byId.values()) {
+    const platform = salesPlatforms.find(p => p.codes.includes(String(shop.platform_code)))!.id;
+    if (!shown.has(platform) && shop.status !== 2) keep(shop, String(shop.currency || ''), 0);
   }
   return found;
 }

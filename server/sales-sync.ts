@@ -30,10 +30,12 @@ export class SalesSync {
     return groups;
   }
   private keys(channel: SalesChannel, products: { asin: string }[]) { return channel === 'WM-US' || isStoreChannel(channel) ? this.options.sales.items(channel).map(i => ({ asin: i.key })) : products; }
-  // New stores are looked for as often as the figures are refreshed.
+  // New stores are looked for when the service starts, then as often as the figures are refreshed.
+  private looked = false;
   private async discover(client: SalesClient) {
     const state = this.options.sales.state(); const now = this.now();
-    if (state.storesAt && now.getTime() - Date.parse(state.storesAt) < this.options.rules().syncHours * hour) return;
+    if (this.looked && state.storesAt && now.getTime() - Date.parse(state.storesAt) < this.options.rules().syncHours * hour) return;
+    this.looked = true;
     await discoverStores(client, this.options.sales, localDay('S-0', now));
     this.update(s => { s.storesAt = now.toISOString(); });
   }

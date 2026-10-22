@@ -12,6 +12,8 @@ const shops = [
   { store_id: '110708745209099776', platform_code: '10006', name: 'Shopee[369727802]', site_name_cn: '马来西亚' },
   { store_id: '110708745209302528', platform_code: '10006', name: 'Shopee[391354880]', site_name_cn: '越南' },
   { store_id: '110729965656160768', platform_code: '10013', name: 'ILIFE Official Store', site_name_cn: '' },
+  { store_id: '110757479087546880', platform_code: '10012', name: '美客多', site_name_cn: '跨境', currency: 'USD', status: 1 },
+  { store_id: '110711828808727552', platform_code: '10026', name: 'ILIFE robot store', site_name_cn: '', currency: 'CNY', status: 2 },
 ];
 // "销量统计" rows: by store (dataType 6) or by MSKU (dataType 3), daily values in dateCollect.
 const storeRow = (storeId: string, volume: number, currencyCode: string) => ({ storeId: [storeId], volumeTotal: volume, currencyCode, dateCollect: {} });
@@ -58,11 +60,13 @@ test('stores that sold in the last 30 days are found and named by site, or by st
       ['S-110711826780840960', 'aliexpress', '波兰店铺2（海外托管）', 'EUR'],
       ['S-110708745209099776', 'shopee', '马来西亚', 'MYR'],
       ['S-110729965656160768', 'cdiscount', 'ILIFE Official Store', 'EUR'],
+      // A platform with no store on the page yet shows its active stores before they sell (LingXing may still be syncing).
+      ['S-110757479087546880', 'mercadolibre', '跨境', 'USD'],
     ]);
-    assert.equal(sales.stores().length, 3);
+    assert.equal(sales.stores().length, 4);
     // A store found once stays, even in a month without sales.
     await discoverStores({ async call(toolId: string) { return toolId === 'get_multi_platform_shop_list' ? shops : { count: 0, statisticsList: [] }; } }, sales, '2026-11-30');
-    assert.equal(sales.stores().length, 3);
+    assert.equal(sales.stores().length, 4);
   } finally { store.close(); }
 });
 
