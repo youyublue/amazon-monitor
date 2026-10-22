@@ -1,6 +1,4 @@
-import type { Market } from '../shared/types.ts';
-import { marketConfig } from '../shared/markets.ts';
-import { salesMoney, type SalesAlert, type SalesAlertType, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
+import { channelConfig, salesMoney, type SalesAlert, type SalesChannel, type SalesAlertType, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
 
 export function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -13,8 +11,8 @@ const round = (n: number) => Math.round(n).toLocaleString('en-US');
 
 // Anomalies of each ASIN over complete days (ascending, ending at the marketplace's yesterday).
 // A day without a row counts as no sales and no spend.
-export function salesAlerts(market: Market, days: string[], series: Map<string, Record<string, SalesMetrics>>, rules: SalesRules): SalesAlert[] {
-  const currency = marketConfig[market].currency;
+export function salesAlerts(channel: SalesChannel, days: string[], series: Map<string, Record<string, SalesMetrics>>, rules: SalesRules): SalesAlert[] {
+  const { currency, base, platform } = channelConfig[channel];
   const found: (SalesAlert & { weight: number })[] = [];
   for (const [asin, byDay] of series) {
     const units = (d: string) => byDay[d]?.units ?? 0;
@@ -30,13 +28,13 @@ export function salesAlerts(market: Market, days: string[], series: Map<string, 
       else if (recent >= baseline * rules.surgeRatio) found.push({ type: 'surge', asin, summary: `${text}（▲ ${Math.round(change * 100)}%）`, context: [], weight: change });
     }
     const stock = byDay[days.at(-1) ?? '']?.stockDays;
-    if (stock != null && stock < rules.stockDays) found.push({ type: 'low_stock', asin, summary: `FBA 可售约 ${round(stock)} 天`, context: [], weight: -stock });
+    if (stock != null && stock < rules.stockDays) found.push({ type: 'low_stock', asin, summary: `${platform === 'amazon' ? 'FBA ' : ''}${stock <= 0 ? '可售库存为 0' : `可售约 ${round(stock)} 天`}`, context: [], weight: -stock });
     const idleDays = days.slice(-rules.idleDays); const idleSpend = sum(idleDays, 'adSpend');
-    if (idleDays.length === rules.idleDays && idleDays.every(d => units(d) === 0) && idleSpend >= rules.idleSpend[market] && idleSpend > 0)
+    if (idleDays.length === rules.idleDays && idleDays.every(d => units(d) === 0) && idleSpend >= rules.idleSpend[base] && idleSpend > 0)
       found.push({ type: 'idle_ads', asin, summary: `连续 ${rules.idleDays} 天 0 单，广告花费 ${salesMoney(idleSpend, currency)}`, context: [], weight: idleSpend });
     const last7 = days.slice(-7), prev7 = days.slice(-14, -7);
     const [sales, spend, salesP, spendP] = [sum(last7, 'sales'), sum(last7, 'adSpend'), sum(prev7, 'sales'), sum(prev7, 'adSpend')];
-    if (prev7.length === 7 && sales > 0 && salesP > 0 && spend >= rules.acosMinSpend[market]) {
+    if (prev7.length === 7 && sales > 0 && salesP > 0 && spend >= rules.acosMinSpend[base]) {
       const now = spend / sales * 100, before = spendP / salesP * 100;
       if (now - before >= rules.acosRisePoints) found.push({ type: 'acos_up', asin, summary: `ACoAS ${before.toFixed(1)}% → ${now.toFixed(1)}%（近 7 天花费 ${salesMoney(spend, currency)}）`, context: [], weight: now - before });
     }

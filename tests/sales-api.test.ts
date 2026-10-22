@@ -49,7 +49,7 @@ test('today is marked and excluded from alerts', async () => {
     t.sales.save('US', 'B0F4DKGRDN', today, salesMetrics({ volume: 0, spend: '500' }));
     const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
     assert.equal(json.today, today); assert.equal(json.days.at(-1), today); assert.equal(json.days.length, 30);
-    assert.deepEqual(json.alerts, []); assert.deepEqual(json.alertCounts, { US: 0, DE: 0, JP: 0, MX: 0 });
+    assert.deepEqual(json.alerts, []); assert.deepEqual(json.alertCounts, { US: 0, DE: 0, JP: 0, MX: 0, 'WM-US': 0 });
     assert.equal(json.configured, false);
     assert.equal((await t.call('GET', '/api/sales?market=FR')).status, 400);
   } finally { t.close(); }
@@ -78,6 +78,28 @@ test('stale data ends the alert window at the last refreshed day', async () => {
     const { json } = await t.call('GET', '/api/sales?market=US') as { json: SalesView };
     assert.deepEqual(json.alerts, []); assert.equal(json.alertCounts.US, 0);
     assert.equal(json.lastError, '领星接口错误'); assert.ok(json.updatedAt);
+  } finally { t.close(); }
+});
+
+test('the Walmart view lists its published listings; it has no traffic figures', async () => {
+  const t = await setup();
+  try {
+    const today = localDay('WM-US', t.now);
+    t.sales.saveItem('WM-US', 'A30s-US', { label: 'A30s', image: 'https://i5.walmartimages.com/a.jpeg', url: 'http://www.walmart.com/ip/1' });
+    t.sales.saveItem('WM-US', 'D90-US', { label: 'D90', image: null, url: null });
+    t.sales.saveItem('WM-US', 'A10', { label: 'ILIFE A10', image: null, url: null });
+    t.sales.save('WM-US', 'A30s-US', today, salesMetrics({ volume: 2 }));
+    t.sales.save('WM-US', 'D90-US', shiftDay(today, -3), { ...salesMetrics({ volume: 0 }), fbaStock: 95 });
+    // A listing with no sales and no stock in the 30 days is left out.
+    t.sales.save('WM-US', 'A10', shiftDay(today, -3), { ...salesMetrics({ volume: 0 }), fbaStock: 0 });
+    const { json } = await t.call('GET', '/api/sales?market=WM-US') as { json: SalesView };
+    assert.equal(json.market, 'WM-US'); assert.equal(json.currency, 'USD'); assert.equal(json.traffic, false);
+    assert.deepEqual(json.rows.map(r => [r.asin, r.label]).sort(), [['A30s-US', 'A30s'], ['D90-US', 'D90']]);
+    assert.equal(json.rows.find(r => r.asin === 'A30s-US')!.days[today].units, 2);
+    assert.deepEqual(Object.keys(json.alertCounts), ['US', 'DE', 'JP', 'MX', 'WM-US']);
+    assert.equal((await t.call('GET', '/api/sales?market=US')).json.traffic, true);
+    assert.equal((await t.call('GET', '/api/sales?market=WM')).status, 400);
+    assert.equal((await t.call('POST', '/api/sales/refresh', { market: 'WM' })).status, 400);
   } finally { t.close(); }
 });
 

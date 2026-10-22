@@ -38,6 +38,11 @@ test('low stock', () => {
   const low = usual(10, [day(10), day(10), day(10, { stockDays: 12 })]);
   assert.deepEqual(salesAlerts('US', days, series('A', low), defaultSalesRules).map(a => [a.type, a.summary]), [['low_stock', 'FBA 可售约 12 天']]);
   assert.deepEqual(salesAlerts('US', days, series('A', usual(10, [day(10), day(10), day(10, { stockDays: null })])), defaultSalesRules), []);
+  // Walmart stock is not FBA stock.
+  assert.deepEqual(salesAlerts('WM-US', days, series('A30s-US', low), defaultSalesRules).map(a => a.summary), ['可售约 12 天']);
+  const soldOut = usual(10, [day(10), day(10), day(10, { stockDays: 0 })]);
+  assert.deepEqual(salesAlerts('WM-US', days, series('V2-US', soldOut), defaultSalesRules).map(a => a.summary), ['可售库存为 0']);
+  assert.deepEqual(salesAlerts('US', days, series('A', soldOut), defaultSalesRules).map(a => a.summary), ['FBA 可售库存为 0']);
 });
 
 test('idle ads in local currency', () => {

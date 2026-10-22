@@ -12,13 +12,15 @@ import type { Market } from '../shared/types.ts';
 
 const stores = { list: [{ id: 2597, country_code: 'US' }, { id: 2615, country_code: 'JP' }] };
 // A fake LingXing: one row per requested ASIN and day, units from `units(asin, day)`.
-function fakeClient(units: (asin: string, day: string) => number = () => 10) {
-  const calls: Record<string, any>[] = []; let fail: string | null = null;
+function fakeClient(units: (asin: string, day: string) => number = () => 10, walmart?: (day: string) => Record<string, unknown>[]) {
+  const calls: Record<string, any>[] = []; const walmartCalls: Record<string, any>[] = []; let fail: string | null = null;
   return {
-    calls, failWith(message: string | null) { fail = message; },
+    calls, walmartCalls, failWith(message: string | null) { fail = message; },
     async call(toolId: string, params: Record<string, any>) {
       if (fail) throw new Error(fail);
       if (toolId === 'get_my_sids') return stores;
+      if (toolId === 'get_multi_platform_shop_list') return walmart ? [{ store_id: '110745187997020672', platform_code: '10008' }] : [];
+      if (toolId === 'platform_walmart_product_analysis_list') { walmartCalls.push(params); const data = walmart?.(params.start_date) ?? []; return { count: data.length, data }; }
       calls.push(params);
       const list = [];
       for (let d = params.start_date; d <= params.end_date; d = shiftDay(d, 1)) for (const asin of params.search_value) list.push({ asin, rdate: d, volume: units(asin, d), amount: '100', spend: '1' });
@@ -60,6 +62,21 @@ test('the refresh interval follows the 领星更新频率 setting', async () => 
     await t.sync.tick(); assert.equal(client.calls.length, 1);
     t.later(6); await t.sync.tick(); assert.equal(client.calls.length, 1);
     t.later(6); await t.sync.tick(); assert.equal(client.calls.length, 2);
+  } finally { t.store.close(); }
+});
+
+test('Walmart is refreshed alongside: 30 days the first time, then the last 7, one query per day', async () => {
+  const client = fakeClient(undefined, () => [{ seller_sku: 'A30s-US', sales_qty: 2, sales_amount: '299.98', currency_code: 'USD', avg_sales30d: '1', non_wfs_available: 40 }]);
+  const t = setup([], client, '2026-10-21T03:00:00Z');
+  try {
+    await t.sync.tick();
+    const today = localDay('WM-US', t.clock.now);
+    assert.equal(client.walmartCalls.length, 30); assert.equal(client.walmartCalls[0].start_date, shiftDay(today, -29));
+    assert.equal(t.sales.days('WM-US', shiftDay(today, -29), today).length, 30);
+    assert.ok(t.sales.state().markets['WM-US']?.lastSuccess);
+    t.later(4); await t.sync.tick();
+    assert.deepEqual(client.walmartCalls.slice(30).map(c => c.start_date), Array.from({ length: 7 }, (_, i) => shiftDay(localDay('WM-US', t.clock.now), i - 6)));
+    await t.sync.refresh('WM-US'); assert.equal(client.walmartCalls.length, 44); assert.equal(client.calls.length, 0);
   } finally { t.store.close(); }
 });
 
@@ -126,7 +143,7 @@ test('the bell only reports anomalies that are new since the last summary', asyn
     t.later(24);
     // Day 3: LingXing now reports 5 days of stock left.
     const original = client.call.bind(client);
-    client.call = async (toolId: string, params: Record<string, any>) => { const r = await original(toolId, params); for (const row of (r.list || []) as any[]) if (row.rdate === '2026-10-22') row.available_days = 5; return r; };
+    client.call = async (toolId: string, params: Record<string, any>) => { const r = await original(toolId, params); for (const row of ((r as any).list || []) as any[]) if (row.rdate === '2026-10-22') row.available_days = 5; return r; };
     await t.sync.tick();
     const events = t.eventsOf('sales_alerts');
     assert.equal(events.length, 2);

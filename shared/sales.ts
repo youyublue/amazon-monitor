@@ -1,6 +1,20 @@
 import type { Market } from './types.ts';
 import { marketConfig, markets } from './markets.ts';
 
+// Where sales come from: the four Amazon sites, and Walmart US (seller SKUs instead of ASINs).
+// `base` is the Amazon site whose money thresholds a channel follows; `traffic` = LingXing has sessions and conversion.
+export type SalesChannel = Market | 'WM-US';
+export interface ChannelConfig { platform: 'amazon' | 'walmart'; label: string; siteLabel: string; currency: string; timezoneId: string; base: Market; traffic: boolean }
+export const channelConfig: Record<SalesChannel, ChannelConfig> = {
+  ...Object.fromEntries(markets.map(m => [m, { platform: 'amazon', label: marketConfig[m].label, siteLabel: marketConfig[m].label, currency: marketConfig[m].currency, timezoneId: marketConfig[m].timezoneId, base: m, traffic: true }])) as Record<Market, ChannelConfig>,
+  'WM-US': { platform: 'walmart', label: '沃尔玛美国', siteLabel: '美国', currency: 'USD', timezoneId: marketConfig.US.timezoneId, base: 'US', traffic: false },
+};
+export const salesChannels: SalesChannel[] = [...markets, 'WM-US'];
+export const salesPlatforms: { id: ChannelConfig['platform']; label: string; channels: SalesChannel[] }[] = [
+  { id: 'amazon', label: '亚马逊', channels: [...markets] }, { id: 'walmart', label: '沃尔玛', channels: ['WM-US'] },
+];
+export const isSalesChannel = (value: unknown): value is SalesChannel => salesChannels.includes(value as SalesChannel);
+
 // One day of one ASIN in one marketplace, from LingXing's "ASIN product performance" (by local order date).
 // Ratios are fractions (0.2285 = 22.85 %); money is in the marketplace's own currency.
 export interface SalesMetrics {
@@ -39,8 +53,8 @@ export function normalizeSalesRules(value: unknown): SalesRules {
   return r;
 }
 
-export function localDay(market: Market, now: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: marketConfig[market].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+export function localDay(channel: SalesChannel, now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: channelConfig[channel].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 export const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 export function salesMoney(value: number | null, currency: string): string {
@@ -52,6 +66,6 @@ export interface SalesAlert { type: SalesAlertType; asin: string; summary: strin
 export interface SalesRow { asin: string; label: string; image: string | null; days: Record<string, SalesMetrics> }
 // days: the 30 local days ending today (ascending); today is still in progress.
 export interface SalesView {
-  market: Market; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<Market, number>;
+  market: SalesChannel; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<SalesChannel, number>; traffic: boolean;
   updatedAt: string | null; lastError: string | null; configured: boolean; rules: SalesRules;
 }

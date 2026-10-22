@@ -23,3 +23,9 @@ test('removal and pending-check notices say what the review link showed', () => 
   assert.equal(pending.title, '评论从列表消失，原链接待核对 4★');
   assert.match(pending.detail, /核对时评论浏览器需要登录，下次采集后再核对$/);
 });
+
+test('sales notices name the platform and site', () => {
+  assert.equal(describeEvent(event('sales_alerts', { market: 'WM-US', count: 2, items: [{ type: 'drop' }] })).title, '沃尔玛美国 2 个产品销量异动');
+  assert.equal(describeEvent(event('sales_alerts', { market: 'DE', count: 1, items: [] })).title, '德国站 1 个产品销量异动');
+  assert.equal(describeEvent(event('sales_sync_failed', { market: 'WM-US', error: '超时' })).detail, '沃尔玛美国：超时');
+});

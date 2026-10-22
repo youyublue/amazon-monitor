@@ -33,7 +33,7 @@ export function saveLingxingConfig(dataDir: string, config: { url: string; key: 
 }
 
 // Only reading tools are ever called from here.
-const readTools = new Set(['get_my_sids', 'query_product_performance_asin_lists']);
+const readTools = new Set(['get_my_sids', 'query_product_performance_asin_lists', 'get_multi_platform_shop_list', 'platform_walmart_product_analysis_list']);
 
 export class LingXing implements SalesClient {
   private session: string | null = null; private id = 0; private searched = new Set<string>();
