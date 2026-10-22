@@ -43,8 +43,8 @@ try {
   for (const width of [1440, 375]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } }); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(base, { waitUntil: 'networkidle' });
-    await page.getByRole('button', { name: '销量', exact: true }).click();
-    await page.getByRole('heading', { name: '销量', exact: true }).waitFor();
+    await page.getByRole('button', { name: '销量罗盘', exact: true }).click();
+    await page.getByRole('heading', { name: '销量罗盘', exact: true }).waitFor();
     const cards = page.locator('.sales-alert');
     await cards.first().waitFor();
     assert.match(await page.locator('.sales-content .page-heading p').innerText(), /领星更新失败：领星接口错误.*上次成功/);
@@ -52,6 +52,7 @@ try {
     assert.ok(text.some(t => t.includes('销量突然下跌') && t.includes('近 3 天日均 2 件，平时 40 件')), text.join('\n'));
     assert.ok(text.some(t => t.includes('库存不够') && t.includes('FBA 可售约 12 天')), text.join('\n'));
     assert.match(await page.locator('.sales-tabs').innerText(), /美国站\s*⚠\s*2/);
+    assert.match(await page.locator('.sales-nav [aria-label="平台"]').innerText(), /亚马逊[\s\S]*沃尔玛/);
     assert.equal(await page.locator('.sales-table tbody tr').count(), 2);
     await page.getByRole('button', { name: '热力表', exact: true }).click();
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);

@@ -11,6 +11,7 @@ import { thumbUrl } from '../shared/thumb';
 import { roleLabels as roleNames } from '../shared/roles';
 import { AccountsPanel, PasswordDialog } from './accounts';
 import { SalesPanel, SalesSettings } from './sales';
+import { isSalesChannel, type SalesChannel } from '../shared/sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { latestPriceChange, priceChangesOn, type PriceChange } from '../shared/price-changes';
@@ -102,7 +103,7 @@ function History({ product, day, close }: { product: Product; day: string; close
 }
 function App() {
   const [view, setView] = useState<'overview' | 'reviews' | 'sales' | 'accounts'>('overview');
-  const [salesMarket, setSalesMarket] = useState<Market>(() => { try { const saved = localStorage.getItem('asin-diary:sales-site'); return isMarket(saved) ? saved : 'US'; } catch { return 'US'; } }); const [passwordOpen, setPasswordOpen] = useState(false);
+  const [salesMarket, setSalesMarket] = useState<SalesChannel>(() => { try { const saved = localStorage.getItem('asin-diary:sales-site'); return isSalesChannel(saved) ? saved : 'US'; } catch { return 'US'; } }); const [passwordOpen, setPasswordOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<{ asin: string; reviewId: string | null; nonce: number } | null>(null);
   const [data, setData] = useState<Dashboard | null>(null);
   const [from, setFrom] = useState(shift(today(), -29)); const [to, setTo] = useState(today());
@@ -313,7 +314,7 @@ function App() {
         {nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}
         <button type="button" className={`top-link${menu || view === 'accounts' ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}>设置</button>
         {account && <span className="account-chip" title={account.local ? '本机 · 超级管理员' : roleNames[account.role]}>{account.local ? '本机' : account.username}</span>}
-        <NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isMarket(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/>
+        <NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isSalesChannel(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/>
       </div>
     </header>
     {menu && <><div className="menu-backdrop" onClick={() => setMenu(null)}/><div className="settings-menu" role="menu" style={{ top: menu.top, left: menu.left }}>

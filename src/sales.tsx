@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Market } from '../shared/types';
 import { marketConfig, markets } from '../shared/markets';
-import { salesAlertLabels, salesMoney, salesSyncChoices, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
+import { channelConfig, salesAlertLabels, salesMoney, salesPlatforms, salesSyncChoices, type SalesChannel, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
 import { thumbUrl } from '../shared/thumb';
 
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
@@ -33,7 +33,7 @@ function Change({ now, before }: { now: number; before: number }) {
   return <span className={p >= 0 ? 'sales-up' : 'sales-down'}>{p >= 0 ? '▲' : '▼'} {Math.abs(p * 100).toFixed(0)}%</span>;
 }
 
-export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m: Market) => void }) {
+export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarket: (m: SalesChannel) => void }) {
   const [view, setView] = useState<SalesView | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table'));
   // The heatmap opens on the latest days (its right end) when it is wider than the screen.
@@ -51,12 +51,20 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
   const heatDays = shown ? shown.days.slice(-14) : [];
   const heatMax = shown ? Math.max(1, ...shown.rows.flatMap(r => heatDays.map(d => Number(r.days[d]?.[metric]) || 0))) : 1;
   const cellValue = (v: number) => metric === 'units' ? v.toLocaleString('en-US') : money(v);
+  const platform = salesPlatforms.find(p => p.channels.includes(market))!;
+  const choose = (m: SalesChannel) => { remember('asin-diary:sales-site', m); onMarket(m); };
+  // LingXing has no sessions for some platforms (Walmart): that column is left out there.
+  const traffic = shown?.traffic !== false;
 
   return <div className="content sales-content">
     <div className="page-heading"><div><h1>销量罗盘</h1>
       <p>{shown?.lastError ? <span className="error">领星更新失败：{shown.lastError}{shown.updatedAt ? ` · 上次成功 ${stamp(shown.updatedAt)}` : ''}</span> : shown?.updatedAt ? `领星数据更新于 ${stamp(shown.updatedAt)}` : shown ? `每 ${shown.rules.syncHours} 小时从领星更新` : ''}</p></div>
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
-    <div className="segmented sales-tabs" role="group" aria-label="站点">{markets.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => { remember('asin-diary:sales-site', m); onMarket(m); }}>{marketConfig[m].label}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
+    <div className="sales-nav">
+      <div className="segmented" role="group" aria-label="平台">{salesPlatforms.map(p => { const alerts = p.channels.reduce((n, c) => n + (shown?.alertCounts[c] || 0), 0);
+        return <button key={p.id} type="button" className={p.id === platform.id ? 'selected' : ''} aria-pressed={p.id === platform.id} onClick={() => choose(p.channels.includes(market) ? market : p.channels[0])}>{p.label}{alerts ? <b className="sales-badge">⚠ {alerts}</b> : null}</button>; })}</div>
+      <div className="sales-tabs" role="group" aria-label="站点">{platform.channels.map(m => <button key={m} type="button" className={m === market ? 'selected' : ''} aria-pressed={m === market} onClick={() => choose(m)}>{channelConfig[m].siteLabel}{shown?.alertCounts[m] ? <b className="sales-badge">⚠ {shown.alertCounts[m]}</b> : null}</button>)}</div>
+    </div>
     {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {!shown && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取销量"><i/></div>}
     {shown && !shown.configured && <div className="info-box sales-gap">尚未配置领星接口，请在“采集设置”中填写。</div>}
@@ -74,13 +82,13 @@ export function SalesPanel({ market, onMarket }: { market: Market; onMarket: (m:
     {shown && <section className="sales-section">
       <div className="row-between"><h2>全部产品 <small>近 7 天 = {last7[0] ? `${md(last7[0])}–${md(last7.at(-1)!)}` : '—'}，对比前 7 天</small></h2>
         <div className="segmented" role="group" aria-label="视图">{([['table', '表格'], ['heat', '热力表']] as const).map(([k, label]) => <button key={k} type="button" className={mode === k ? 'selected' : ''} onClick={() => { setMode(k); remember('asin-diary:sales-view', k); }}>{label}</button>)}</div></div>
-      {!shown.rows.length && <div className="empty-message">这个站点还没有监控中的我方产品</div>}
-      {shown.rows.length > 0 && mode !== 'heat' && <div className="sales-scroll"><table className="sales-table"><thead><tr><th>产品</th><th>近 7 天销量</th><th>环比</th><th>30 天走势</th><th>销售额</th><th>ACoAS</th><th>转化率</th><th>可售天数</th></tr></thead><tbody>
+      {!shown.rows.length && <div className="empty-message">{platform.id === 'amazon' ? '这个站点还没有监控中的我方产品' : '领星里还没有这个平台的已发布商品'}</div>}
+      {shown.rows.length > 0 && mode !== 'heat' && <div className="sales-scroll"><table className="sales-table"><thead><tr><th>产品</th><th>近 7 天销量</th><th>环比</th><th>30 天走势</th><th>销售额</th><th>ACoAS</th>{traffic && <th>转化率</th>}<th>可售天数</th></tr></thead><tbody>
         {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const has = Object.keys(r.days).length > 0;
           const stock = [...complete].reverse().map(d => r.days[d]?.stockDays).find(v => v != null) ?? null;
           return <tr key={r.asin} id={`sales-row-${r.asin}`}><td className="sales-name"><span className="sales-product">{r.image ? <img src={thumbUrl(r.image)!} alt="" loading="lazy"/> : <i/>}<span><strong>{r.label}</strong><small>{r.asin}</small></span></span></td>
-            {has ? <><td data-label="近 7 天"><b>{t.units.toLocaleString('en-US')}</b></td><td data-label="环比"><Change now={t.units} before={p.units}/></td><td className="sales-trend" data-label="30 天走势"><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td data-label="销售额">{money(t.sales)}</td><td data-label="ACoAS">{t.sales ? pct(t.spend / t.sales) : '—'}</td><td data-label="转化率">{t.sessions ? pct(t.units / t.sessions) : '—'}</td><td data-label="可售天数" className={stock != null && stock < shown.rules.stockDays ? 'sales-warn' : ''}>{stock ?? '—'}</td></>
-              : <td colSpan={7} className="muted sales-empty">暂无领星数据</td>}</tr>; })}
+            {has ? <><td data-label="近 7 天"><b>{t.units.toLocaleString('en-US')}</b></td><td data-label="环比"><Change now={t.units} before={p.units}/></td><td className="sales-trend" data-label="30 天走势"><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td data-label="销售额">{money(t.sales)}</td><td data-label="ACoAS">{t.sales ? pct(t.spend / t.sales) : '—'}</td>{traffic && <td data-label="转化率">{t.sessions ? pct(t.units / t.sessions) : '—'}</td>}<td data-label="可售天数" className={stock != null && stock < shown.rules.stockDays ? 'sales-warn' : ''}>{stock ?? '—'}</td></>
+              : <td colSpan={traffic ? 7 : 6} className="muted sales-empty">暂无领星数据</td>}</tr>; })}
       </tbody></table></div>}
       {shown.rows.length > 0 && mode === 'heat' && <>
         <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ['adSpend', '广告花费']] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
