@@ -57,6 +57,9 @@ try {
     await page.getByRole('button', { name: '热力表', exact: true }).click();
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);
     assert.match(await page.locator('.sales-heat thead').innerText(), /进行中/);
+    // The total row also sums the last 7 days and compares them with the 7 before.
+    const totalCells = await page.locator('.sales-total td').allInnerTexts();
+    assert.match(totalCells.at(-2) || '', /^\d[\d,]*$/); assert.match(totalCells.at(-1) || '', /[▲▼—]/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, `horizontal page scroll at ${width}px`);
     assert.deepEqual(errors, []);
     await page.close();

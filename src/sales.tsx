@@ -103,7 +103,8 @@ export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarke
             return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><strong>{r.label}</strong></td>{heatDays.map(d => { const v = Number(r.days[d]?.[metric]) || 0; const a = v ? 0.12 + 0.78 * Math.sqrt(v / heatMax) : 0;
               return <td key={d} className="sales-cell" style={{ background: `rgba(29,95,191,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}
               <td><b>{cellValue(t[k])}</b></td><td><Change now={t[k]} before={p[k]}/></td></tr>; })}
-          <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}<td colSpan={2}/></tr>
+          <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}{(() => { const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend'; const sum = (days: string[]) => rows.reduce((n, r) => n + totals(r, days)[k], 0); const now = sum(last7), before = sum(prev7);
+            return <><td><b>{cellValue(now)}</b></td><td><Change now={now} before={before}/></td></>; })()}</tr>
         </tbody></table></div></>}
     </section>}
   </div>;
