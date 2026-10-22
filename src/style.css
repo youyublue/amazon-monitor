@@ -443,7 +443,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 /* 平台 switch and site tabs share the locked row */
 .sales-nav{display:flex;align-items:center;gap:24px;margin-bottom:20px;border-bottom:1px solid var(--border)}
 .sales-nav>.segmented{flex:none}
-.sales-tabs{display:flex;align-self:stretch;gap:24px;min-width:0}
+.sales-tabs{display:flex;flex:1;align-self:stretch;gap:24px;min-width:0;overflow-x:auto;scrollbar-width:none}.sales-tabs::-webkit-scrollbar{display:none}
 .sales-tabs button{margin-bottom:-1px;padding:0;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:500;white-space:nowrap}
 .sales-tabs button.selected{border-bottom-color:var(--text);background:none;color:var(--text)}
 .sales-badge{margin-left:6px;color:var(--neg);font-weight:600}
