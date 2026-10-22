@@ -91,7 +91,7 @@ try {
   assert.equal(await singleButton.isDisabled(), true);
   const duplicate = await page.request.post(`${base}/api/runs/retry-failed`, { data: { runId: source.id } }); assert.equal(duplicate.status(), 400);
   release(); await queue.processing;
-  await page.getByRole('button', { name: '立即采集', exact: true }).waitFor();
+  await page.getByRole('button', { name: '采集美国', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: /^重采失败/ }).count(), 0);
   assert.doesNotMatch(await page.locator('.finding').innerText(), /采集失败/);
   assert.deepEqual(store.observations(asins[1], source.day).map(o => o.status), ['complete', ...sourceFailures]);
