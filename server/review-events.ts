@@ -21,10 +21,13 @@ export class ReviewEvents {
       CREATE INDEX IF NOT EXISTS review_events_unread ON review_events(readAt, id);
       CREATE INDEX IF NOT EXISTS review_events_asin_day ON review_events(asin, day);`);
     if (!db.prepare('PRAGMA table_info(review_targets)').all().some(row => row.name === 'eventsBaseline')) db.exec('ALTER TABLE review_targets ADD COLUMN eventsBaseline TEXT');
+    // Removals recorded before removedAt existed take it from their (latest) removal notice.
+    db.exec(`UPDATE review_entries SET removedAt=(SELECT MAX(createdAt) FROM review_events v WHERE v.asin=review_entries.asin AND v.reviewId=review_entries.reviewId AND v.type='removed')
+      WHERE status='removed' AND removedAt IS NULL`);
   }
-  add(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, reviewId: string | null = null, runId: number | null = null, severity = severityOf[type]) {
+  add(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, reviewId: string | null = null, runId: number | null = null, severity = severityOf[type], createdAt = new Date().toISOString()) {
     this.db.prepare('INSERT INTO review_events(asin,reviewId,runId,day,type,severity,createdAt,readAt,payload) VALUES(?,?,?,?,?,?,?,NULL,?)')
-      .run(asin, reviewId, runId, day, type, severity, new Date().toISOString(), JSON.stringify(payload));
+      .run(asin, reviewId, runId, day, type, severity, createdAt, JSON.stringify(payload));
   }
   // Browser-wide problems (login, CAPTCHA) are reported once per window, not once per product.
   addOnce(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, windowMs: number, runId: number | null = null) {
@@ -57,7 +60,7 @@ export class ReviewEvents {
     for (const row of states) {
       const reviewId = String(row.reviewId); const status = String(row.status); const entry = JSON.parse(String(row.payload)) as ReviewEntry;
       if (captured.has(reviewId)) {
-        if (status !== 'active' || row.missingSince) this.db.prepare("UPDATE review_entries SET status='active', missCount=0, missingSince=NULL, linkStatus=NULL, linkCheckedAt=NULL, linkImage=NULL WHERE asin=? AND reviewId=?").run(run.asin, reviewId);
+        if (status !== 'active' || row.missingSince) this.db.prepare("UPDATE review_entries SET status='active', removedAt=NULL, missCount=0, missingSince=NULL, linkStatus=NULL, linkCheckedAt=NULL, linkImage=NULL WHERE asin=? AND reviewId=?").run(run.asin, reviewId);
         if (status !== 'active') this.add('reappeared', run.asin, run.day, { ...brief(entry), previousStatus: status }, reviewId, run.id);
         continue;
       }
@@ -86,8 +89,8 @@ export class ReviewEvents {
     const entry = JSON.parse(String(row.payload)) as ReviewEntry; const at = new Date().toISOString();
     const missing = { ...brief(entry), lastSeen: entry.capturedAt, missingSince: row.missingSince, linkCheckedAt: at };
     if (result.status === 'gone') {
-      this.db.prepare("UPDATE review_entries SET status='removed', linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, result.image, run.asin, reviewId);
-      this.add('removed', run.asin, run.day, { ...missing, linkImage: result.image }, reviewId, run.id);
+      this.db.prepare("UPDATE review_entries SET status='removed', removedAt=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, result.image, run.asin, reviewId);
+      this.add('removed', run.asin, run.day, { ...missing, linkImage: result.image }, reviewId, run.id, undefined, at);
     } else if (result.status === 'live') {
       // Still online, just not in the list: keep missingSince so the page can say so.
       this.db.prepare("UPDATE review_entries SET status='active', missCount=0, linkStatus='live', linkCheckedAt=? WHERE asin=? AND reviewId=?").run(at, run.asin, reviewId);
@@ -110,8 +113,8 @@ export class ReviewEvents {
     if (!row || row.status !== 'active') return;
     const entry = JSON.parse(String(row.payload)) as ReviewEntry; const at = new Date().toISOString();
     if (result.status === 'gone') {
-      this.db.prepare("UPDATE review_entries SET status='removed', missingSince=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, result.image, run.asin, reviewId);
-      this.add('removed', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt, missingSince: at, linkCheckedAt: at, linkImage: result.image }, reviewId, run.id);
+      this.db.prepare("UPDATE review_entries SET status='removed', removedAt=?, missingSince=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, at, result.image, run.asin, reviewId);
+      this.add('removed', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt, missingSince: at, linkCheckedAt: at, linkImage: result.image }, reviewId, run.id, undefined, at);
     } else if (result.status === 'live') this.db.prepare('UPDATE review_entries SET linkCheckedAt=? WHERE asin=? AND reviewId=?').run(at, run.asin, reviewId);
   }
   // After the day's last review slot (and its link checks), one summary per product.

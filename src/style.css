@@ -429,7 +429,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .review-stars>span{color:var(--faint);font-size:12px;font-weight:400}
 .review-card h3{font-size:14px;font-weight:600;line-height:1.6}
 .review-body{margin:6px 0 12px;font-size:13px;line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}
-.review-missing{margin:8px 0 0;color:var(--warn);font-size:13px}
+.review-missing{margin:8px 0 0;color:var(--warn);font-size:13px}.review-missing b{font-weight:600}
 .review-missing.muted{color:var(--muted)}
 .review-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;color:var(--faint);font-size:12px;line-height:1.7}
 .review-foot>span:last-child{font-family:ui-monospace,Menlo,monospace}

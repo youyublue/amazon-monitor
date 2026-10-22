@@ -75,9 +75,16 @@ test('a review whose link shows the not-found page is removed; Vine is flagged',
     assert.equal(removed.payload.linkImage, '2026-10-16/B0HB8ZSCD2-cccccccc-cccc-cccc-cccc-cccccccccccc.png');
     const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
     assert.deepEqual([entry.status, entry.linkStatus], ['removed', 'gone']); assert.ok(entry.linkCheckedAt);
+    // The moment the removal was first confirmed, kept through later runs and link checks.
+    assert.equal(entry.removedAt, removed.createdAt);
     assert.deepEqual(events.suspects(asin), []);
     capture([review('R1', 5)], { written: 1 });
     assert.equal(types().filter(t => t.startsWith('removed')).length, 1);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')!.removedAt, removed.createdAt);
+    // Removals recorded before this field existed get it from their notice.
+    store.db.prepare('UPDATE review_entries SET removedAt=NULL').run();
+    new ReviewEvents(store.db, reviews);
+    assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R2')!.removedAt, removed.createdAt);
   } finally { store.close(); }
 });
 test('a review whose link still opens is not a removal', () => {
@@ -129,7 +136,7 @@ test('a removed review that comes back is active again with a reappeared event',
     capture([review('R1', 5), review('R2', 4)]);
     assert.ok(types().includes('reappeared:R2'));
     const entry = reviews.entries(asin).find(e => e.reviewId === 'R2')!;
-    assert.deepEqual([entry.status, entry.linkStatus ?? null], ['active', null]);
+    assert.deepEqual([entry.status, entry.linkStatus ?? null, entry.removedAt ?? null], ['active', null, null]);
   } finally { store.close(); }
 });
 test('edited reviews keep before and after; a lower rating is high severity', () => {

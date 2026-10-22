@@ -9,6 +9,8 @@ export interface ReviewEntry {
   firstSeen?: string; lastSeen?: string; captures?: number;
   status?: ReviewStatus; missingSince?: string | null; missCount?: number;
   linkStatus?: ReviewLinkStatus | null; linkCheckedAt?: string | null; linkImage?: string | null;
+  // When the removal was first confirmed (the link showed Amazon's not-found page).
+  removedAt?: string | null;
 }
 export interface ReviewSummary {
   asin: string; capturedAt: string; average: number | null;
