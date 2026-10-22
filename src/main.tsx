@@ -14,7 +14,6 @@ import { SalesPanel, SalesSettings } from './sales';
 import { isSalesChannel, type SalesChannel } from '../shared/sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
-import { latestPriceChange, priceChangesOn, type PriceChange } from '../shared/price-changes';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, productGroups, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
 import './style.css';
@@ -292,26 +291,18 @@ function App() {
     if (run?.status === 'paused') return { text: '采集已暂停', title: `价格巡检${every}` };
     const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
     const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
-    return { text: `前台巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
+    return { text: `下次巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
   })();
   const failed = !run && last ? last.failures : 0;
-  const tableAsins = products.map(p => p.asin);
-  const changedToday = data ? priceChangesOn(data.cells, tableAsins, to) : [];
-  const lastChange = data && !changedToday.length ? latestPriceChange(data.cells, tableAsins, to) : null;
-  const move = (c: PriceChange) => <>{c.asin} {money(c.from, c.currency)} → <b>{money(c.to, c.currency)}</b></>;
-  const dayWord = to === data?.today ? '今天' : md(to);
-  // One line under the title: what moved, else the most recent move, plus failures if any.
-  const finding = !data ? '正在读取…' : !products.length ? '没有匹配的商品' : <>
-    {changedToday.length ? <>{dayWord} <b>{changedToday.length} 个商品价格有变化</b>：{changedToday.slice(0, 3).map((c, i) => <React.Fragment key={c.asin}>{i ? '，' : ''}{move(c)}</React.Fragment>)}{changedToday.length > 3 ? ' 等' : ''}</>
-      : <>{dayWord}价格都没变{lastChange && <>；最近一次：{lastChange.asin} {md(lastChange.day)} {money(lastChange.from, lastChange.currency)} → <b>{money(lastChange.to, lastChange.currency)}</b></>}</>}
-    {failed > 0 && <> · <span className="neg">{failed} 个采集失败</span></>}</>;
+  // Under the title: the products the last run could not collect, by site; each opens that day's record (with the reason).
+  const failedProducts = (data?.products || []).filter(p => retryAsins.includes(p.asin));
+  const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { setMarket(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
   const pages = [['overview', '前台监控'], ['reviews', '评论监控'], ['sales', '销量罗盘']] as const;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
       <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>
       <nav className="main-nav" aria-label="页面">{pages.map(([key, label]) => <button key={key} type="button" className={view === key ? 'selected' : ''} aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); if (key !== 'overview') setTableFocused(false); }}>{label}</button>)}</nav>
       <div className="top-right">
-        {nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}
         <button type="button" className={`top-link${menu || view === 'accounts' ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}>设置</button>
         {account && <span className="account-chip" title={account.local ? '本机 · 超级管理员' : roleNames[account.role]}>{account.local ? '本机' : account.username}</span>}
         <NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isSalesChannel(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/>
@@ -327,7 +318,7 @@ function App() {
     {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
     <main>
       {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
-        <div className="page-heading"><div><h1>前台监控</h1><p className="finding">{finding}</p></div>
+        <div className="page-heading"><div><h1>前台监控</h1>{(nextRun || finding) && <p className="finding">{nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}{nextRun && finding ? ' · ' : ''}{finding}</p>}</div>
           <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
             <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>

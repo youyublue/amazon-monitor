@@ -74,9 +74,9 @@ try {
   assert.equal(await page.locator('.main-nav [aria-current="page"]').innerText(), '前台监控');
   await rowCount(own.length);
   assert.equal(await page.locator('.restart-alert').count(), 0);
-  assert.match(await page.locator('.next-run').innerText(), /^前台巡检 /);
-  // The finding line names today's price change of the shown table.
-  assert.equal(await page.locator('.finding').innerText(), `今天 1 个商品价格有变化：${own[0]} $499.99 → $449.99`);
+  assert.match(await page.locator('.page-heading .next-run').innerText(), /^下次巡检 /);
+  // Without failures the line under the title only says when the next price check runs.
+  assert.match(await page.locator('.finding').innerText(), /^下次巡检 [^·]+$/);
   assert.equal(await page.getByRole('button', { name: /^重采失败/ }).count(), 0);
   assert.match(await page.locator('.market-tabs').innerText(), /美国\s*4[\s\S]*德国\s*4/);
   assert.match(await page.locator('.side-toggle').innerText(), /我方\s*3\s*竞品\s*1/);
@@ -133,7 +133,7 @@ try {
   await page.getByRole('button', { name: '选项', exact: true }).click(); assert.equal(await page.locator('.table-options').count(), 0);
 
   await page.locator('.side-toggle').getByRole('button', { name: /^竞品/ }).click(); await rowCount(1);
-  assert.match(await page.locator('.finding').innerText(), /^今天价格都没变/);
+  assert.match(await page.locator('.finding').innerText(), /^下次巡检 [^·]+$/);
   await page.getByRole('button', { name: '放大表格' }).click(); await page.locator('.table-section.table-focused').waitFor();
   await page.keyboard.press('Escape'); await page.locator('.table-section.table-focused').waitFor({ state: 'detached' });
 

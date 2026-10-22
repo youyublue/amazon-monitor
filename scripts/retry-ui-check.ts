@@ -56,7 +56,11 @@ try {
   await page.goto(base, { waitUntil: 'networkidle' });
   const button = page.locator('.heading-actions').getByRole('button', { name: '重采失败 1', exact: true }); await button.waitFor();
   assert.equal(await button.isEnabled(), true); assert.match(await button.getAttribute('title') || '', new RegExp(`仅重采失败项：${asins[1]}$`));
-  assert.match(await page.locator('.finding').innerText(), /· 1 个采集失败$/);
+  // The failed ASIN is named by site and opens that day's record.
+  assert.match(await page.locator('.finding').innerText(), new RegExp(`· 上一轮采集失败：美国 ${asins[1]}$`));
+  await page.locator('.finding-link', { hasText: asins[1] }).click(); await page.getByRole('dialog').waitFor();
+  assert.match(await page.getByRole('dialog').innerText(), new RegExp(asins[1]));
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
   assert.equal(await page.locator('.restart-alert').count(), 0);
   // The day's lowest price keeps the earlier Lightning Deal; the other deal seen that day is listed under 另见.
   const cell = page.getByRole('button', { name: `${asins[0]} ${source.day} 查看价格、活动、评分和评价记录` });
