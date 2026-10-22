@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../server/store.ts';
 import { SalesStore, importWalmartSales, walmartMetrics } from '../server/sales.ts';
-import { channelConfig, isSalesChannel, localDay, salesChannels, salesPlatforms } from '../shared/sales.ts';
+import { channelConfig, isSalesChannel, localDay, fixedChannels } from '../shared/sales.ts';
 import { thumbUrl } from '../shared/thumb.ts';
 
 // One SKU of one day as LingXing's "Walmart 产品表现" returns it (trimmed); stock fields are today's snapshot.
@@ -30,8 +30,8 @@ function fakeClient(byDay: Record<string, Record<string, unknown>[]>, pageSize?:
 }
 
 test('Walmart is a sales channel of its own platform, next to the four Amazon sites', () => {
-  assert.deepEqual(salesChannels, ['US', 'DE', 'JP', 'MX', 'WM-US']);
-  assert.deepEqual(salesPlatforms.map(p => [p.label, p.channels]), [['亚马逊', ['US', 'DE', 'JP', 'MX']], ['沃尔玛', ['WM-US']]]);
+  assert.deepEqual(fixedChannels, ['US', 'DE', 'JP', 'MX', 'WM-US']);
+  assert.equal(channelConfig['WM-US'].platform, 'walmart'); assert.equal(channelConfig.DE.platform, 'amazon');
   assert.equal(channelConfig['WM-US'].currency, 'USD'); assert.equal(channelConfig['WM-US'].traffic, false); assert.equal(channelConfig.US.traffic, true);
   assert.equal(isSalesChannel('WM-US'), true); assert.equal(isSalesChannel('WM'), false);
   assert.equal(localDay('WM-US', new Date('2026-10-21T03:00:00Z')), localDay('US', new Date('2026-10-21T03:00:00Z')));
@@ -55,7 +55,7 @@ test('the Walmart import asks for each day on its own, only Walmart stores and p
     assert.equal(result.days, 4);
     assert.deepEqual(sales.days('WM-US', '2026-10-18', '2026-10-19').map(d => [d.asin, d.day, d.metrics.units]),
       [['A30 Pro-US', '2026-10-18', 1], ['A30 Pro-US', '2026-10-19', 1], ['A30s-US', '2026-10-18', 4], ['V5s plus-US', '2026-10-18', 0]]);
-    assert.deepEqual(sales.items('WM-US').find(i => i.key === 'A30s-US'), { key: 'A30s-US', label: 'A30s', image: 'https://i5.walmartimages.com/A30s-US.jpeg', url: 'http://www.walmart.com/ip/A30s-US' });
+    assert.deepEqual(sales.items('WM-US').find(i => i.key === 'A30s-US'), { key: 'A30s-US', label: 'A30s', image: 'https://i5.walmartimages.com/A30s-US.jpeg', url: 'http://www.walmart.com/ip/A30s-US', note: null });
     assert.deepEqual(sales.items('WM-US').map(i => i.label).sort(), ['A30 Pro', 'A30s', 'V5s plus']);
   } finally { store.close(); }
 });

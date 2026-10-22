@@ -28,4 +28,6 @@ test('sales notices name the platform and site', () => {
   assert.equal(describeEvent(event('sales_alerts', { market: 'WM-US', count: 2, items: [{ type: 'drop' }] })).title, '沃尔玛美国 2 个产品销量异动');
   assert.equal(describeEvent(event('sales_alerts', { market: 'DE', count: 1, items: [] })).title, '德国站 1 个产品销量异动');
   assert.equal(describeEvent(event('sales_sync_failed', { market: 'WM-US', error: '超时' })).detail, '沃尔玛美国：超时');
+  // Store channels carry their name in the notice.
+  assert.equal(describeEvent(event('sales_alerts', { market: 'S-110711826780840960', label: '速卖通 波兰店铺2（海外托管）', count: 1, items: [] })).title, '速卖通 波兰店铺2（海外托管） 1 个产品销量异动');
 });

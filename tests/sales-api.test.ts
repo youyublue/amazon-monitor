@@ -103,6 +103,29 @@ test('the Walmart view lists its published listings; it has no traffic figures',
   } finally { t.close(); }
 });
 
+test('a store channel lists what sold in the last 30 days, sales only; unknown stores are refused', async () => {
+  const t = await setup();
+  try {
+    t.sales.saveStore({ channel: 'S-110711826780840960', storeId: '110711826780840960', platform: 'aliexpress', siteLabel: '波兰店铺2（海外托管）', currency: 'EUR' });
+    t.sales.saveStore({ channel: 'S-110708745209099776', storeId: '110708745209099776', platform: 'shopee', siteLabel: '马来西亚', currency: 'MYR' });
+    const today = localDay('S-110711826780840960', t.now);
+    t.sales.saveItem('S-110711826780840960', 'ILIFE A30PRO/1', { label: 'ILIFE A30PRO', image: null, url: null, note: 'WHITE/EU/Poland' });
+    t.sales.saveItem('S-110711826780840960', 'OLD/2', { label: 'OLD', image: null, url: null, note: null });
+    t.sales.save('S-110711826780840960', 'ILIFE A30PRO/1', today, { ...salesMetrics({ volume: 3, amount: '899.97' }), currency: 'EUR' });
+    t.sales.save('S-110711826780840960', 'OLD/2', shiftDay(today, -40), salesMetrics({ volume: 5 }));
+    const { json } = await t.call('GET', '/api/sales?market=S-110711826780840960') as { json: SalesView };
+    assert.deepEqual(json.rows.map(r => [r.asin, r.label, r.note]), [['ILIFE A30PRO/1', 'ILIFE A30PRO', 'WHITE/EU/Poland']]);
+    assert.equal(json.currency, 'EUR');
+    const self = json.channels.find(c => c.id === json.market)!;
+    assert.deepEqual([self.platform, self.siteLabel, self.traffic, self.ads, self.stock], ['aliexpress', '波兰店铺2（海外托管）', false, false, false]);
+    // Channels come in platform order: Amazon sites, AliExpress, Walmart, Shopee.
+    assert.deepEqual(json.channels.map(c => c.id), ['US', 'DE', 'JP', 'MX', 'S-110711826780840960', 'WM-US', 'S-110708745209099776']);
+    assert.ok('S-110708745209099776' in json.alertCounts);
+    assert.equal((await t.call('GET', '/api/sales?market=S-999')).status, 400);
+    assert.equal((await t.call('POST', '/api/sales/refresh', { market: 'S-999' })).status, 400);
+  } finally { t.close(); }
+});
+
 test('rules can be read on their own', async () => {
   const t = await setup();
   try { assert.equal((await t.call('GET', '/api/sales/rules')).json.stockDays, 20); } finally { t.close(); }

@@ -1,15 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Market } from '../shared/types.ts';
 import { marketConfig } from '../shared/markets.ts';
-import { normalizeSalesRules, shiftDay, type SalesChannel, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
+import { channelConfig, isStoreChannel, normalizeSalesRules, salesPlatforms, shiftDay, storeChannelConfig, type ChannelConfig, type SalesChannel, type SalesMetrics, type SalesRules, type SalesStoreInfo, type StoreChannel } from '../shared/sales.ts';
 export type { SalesMetrics } from '../shared/sales.ts';
 
 // Progress of the scheduled LingXing refresh (meta key sales-sync).
-export interface SalesSyncState { markets: Partial<Record<SalesChannel, { lastSuccess?: string; lastAttempt?: string; lastError?: string | null }>>; notified: Partial<Record<SalesChannel, string>>; reported?: Partial<Record<SalesChannel, string[]>> }
+export interface SalesSyncState { markets: Partial<Record<SalesChannel, { lastSuccess?: string; lastAttempt?: string; lastError?: string | null }>>; notified: Partial<Record<SalesChannel, string>>; reported?: Partial<Record<SalesChannel, string[]>>; storesAt?: string }
 export interface SalesDay { market: SalesChannel; asin: string; day: string; metrics: SalesMetrics; fetchedAt: string }
 export interface SalesClient { call(toolId: string, params: Record<string, unknown>): Promise<any> }
 // A product of a channel that is not on the price watch list (a Walmart listing): its name, picture and page.
-export interface SalesItem { key: string; label: string; image: string | null; url: string | null }
+export interface SalesItem { key: string; label: string; image: string | null; url: string | null; note: string | null }
 
 const num = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '') return null;
@@ -45,6 +45,8 @@ export class SalesStore {
     this.db = db;
     db.exec('CREATE TABLE IF NOT EXISTS sales_days (market TEXT NOT NULL, asin TEXT NOT NULL, day TEXT NOT NULL, fetchedAt TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(market,asin,day))');
     db.exec('CREATE TABLE IF NOT EXISTS sales_items (channel TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, image TEXT, url TEXT, PRIMARY KEY(channel,key))');
+    if (!db.prepare('PRAGMA table_info(sales_items)').all().some(c => c.name === 'note')) db.exec('ALTER TABLE sales_items ADD COLUMN note TEXT');
+    db.exec('CREATE TABLE IF NOT EXISTS sales_stores (channel TEXT PRIMARY KEY, storeId TEXT NOT NULL, platform TEXT NOT NULL, siteLabel TEXT NOT NULL, currency TEXT NOT NULL, volume INTEGER NOT NULL DEFAULT 0)');
   }
   save(market: SalesChannel, asin: string, day: string, metrics: SalesMetrics, fetchedAt = new Date().toISOString()) {
     this.db.prepare('INSERT INTO sales_days(market,asin,day,fetchedAt,payload) VALUES(?,?,?,?,?) ON CONFLICT(market,asin,day) DO UPDATE SET fetchedAt=excluded.fetchedAt,payload=excluded.payload')
@@ -52,13 +54,29 @@ export class SalesStore {
   }
   hasRows(market: SalesChannel, asin: string, from: string) { return Boolean(this.db.prepare('SELECT 1 FROM sales_days WHERE market=? AND asin=? AND day>=? LIMIT 1').get(market, asin, from)); }
   hasAnyRows(market: SalesChannel, from: string) { return Boolean(this.db.prepare('SELECT 1 FROM sales_days WHERE market=? AND day>=? LIMIT 1').get(market, from)); }
-  saveItem(channel: SalesChannel, key: string, item: Omit<SalesItem, 'key'>) {
-    this.db.prepare('INSERT INTO sales_items(channel,key,label,image,url) VALUES(?,?,?,?,?) ON CONFLICT(channel,key) DO UPDATE SET label=excluded.label,image=excluded.image,url=excluded.url')
-      .run(channel, key, item.label, item.image, item.url);
+  saveItem(channel: SalesChannel, key: string, item: Omit<SalesItem, 'key' | 'note'> & { note?: string | null }) {
+    this.db.prepare('INSERT INTO sales_items(channel,key,label,image,url,note) VALUES(?,?,?,?,?,?) ON CONFLICT(channel,key) DO UPDATE SET label=excluded.label,image=excluded.image,url=excluded.url,note=excluded.note')
+      .run(channel, key, item.label, item.image, item.url, item.note ?? null);
   }
   items(channel: SalesChannel): SalesItem[] {
-    return this.db.prepare('SELECT key,label,image,url FROM sales_items WHERE channel=? ORDER BY key').all(channel)
-      .map(r => ({ key: String(r.key), label: String(r.label), image: r.image == null ? null : String(r.image), url: r.url == null ? null : String(r.url) }));
+    const text = (v: unknown) => v == null ? null : String(v);
+    return this.db.prepare('SELECT key,label,image,url,note FROM sales_items WHERE channel=? ORDER BY key').all(channel)
+      .map(r => ({ key: String(r.key), label: String(r.label), image: text(r.image), url: text(r.url), note: text(r.note) }));
+  }
+  // Stores of other platforms found in LingXing, busiest first (by the units of the discovery that last saw them sell).
+  saveStore(store: SalesStoreInfo, volume = 0) {
+    this.db.prepare('INSERT INTO sales_stores(channel,storeId,platform,siteLabel,currency,volume) VALUES(?,?,?,?,?,?) ON CONFLICT(channel) DO UPDATE SET platform=excluded.platform,siteLabel=excluded.siteLabel,currency=excluded.currency,volume=excluded.volume')
+      .run(store.channel, store.storeId, store.platform, store.siteLabel, store.currency, volume);
+  }
+  stores(): SalesStoreInfo[] {
+    return this.db.prepare('SELECT * FROM sales_stores ORDER BY volume DESC, channel').all()
+      .map(r => ({ channel: String(r.channel) as StoreChannel, storeId: String(r.storeId), platform: String(r.platform) as SalesStoreInfo['platform'], siteLabel: String(r.siteLabel), currency: String(r.currency) }));
+  }
+  // What a channel is: an Amazon site or Walmart US, or a stored store; null for an unknown store.
+  channel(channel: SalesChannel): ChannelConfig | null {
+    if (!isStoreChannel(channel)) return channelConfig[channel] ?? null;
+    const store = this.stores().find(s => s.channel === channel);
+    return store ? storeChannelConfig(store) : null;
   }
   state(): SalesSyncState {
     const row = this.db.prepare("SELECT value FROM meta WHERE key='sales-sync'").get();
@@ -136,6 +154,64 @@ export async function importWalmartSales(client: SalesClient, sales: SalesStore,
       }
       got += list.length;
       if (!list.length || got >= Number(answer?.count ?? 0)) break;
+    }
+  }
+  return result;
+}
+
+// Stores of the platforms other than Amazon and Walmart that sold in the 30 days to `today` (LingXing's
+// "销量统计" by store). Each becomes a channel named by its site (Shopee, Lazada) or by store and fulfilment
+// (AliExpress), and stays once found.
+const fulfilment: Record<string, string> = { '10029': '半托管', '10030': '全托管', '10031': '海外托管' };
+export async function discoverStores(client: SalesClient, sales: SalesStore, today: string) {
+  const codes = salesPlatforms.filter(p => p.id !== 'amazon' && p.id !== 'walmart').flatMap(p => p.codes);
+  const shops = (await client.call('get_multi_platform_shop_list', { platform_code: codes })) as { store_id: string | number; platform_code: string; name?: string; site_name_cn?: string }[];
+  const byId = new Map((Array.isArray(shops) ? shops : []).filter(s => codes.includes(String(s.platform_code))).map(s => [String(s.store_id), s]));
+  const answer = await client.call('platform_v2_page_list', {
+    platformCodes: codes, searchType: 3, dataType: '6', dateUnit: 2, start: shiftDay(today, -29), end: today, resultType: '1', currencyCode: '', pageSize: 200, pageNum: 1,
+  });
+  const found: SalesStoreInfo[] = [];
+  for (const row of (answer?.statisticsList || []) as Record<string, any>[]) {
+    const id = String(row.storeId?.[0] ?? ''); const shop = byId.get(id); const volume = Number(row.volumeTotal) || 0;
+    if (!shop || volume <= 0) continue;
+    const code = String(shop.platform_code); const platform = salesPlatforms.find(p => p.codes.includes(code))!.id;
+    const name = String(shop.name || '').replace(/^\s*速卖通/, '').trim();
+    const siteLabel = platform === 'shopee' || platform === 'lazada' ? shop.site_name_cn || name : platform === 'aliexpress' && fulfilment[code] ? `${name}（${fulfilment[code]}）` : name;
+    const store: SalesStoreInfo = { channel: `S-${id}`, storeId: id, platform, siteLabel, currency: String(row.currencyCode || '') };
+    sales.saveStore(store, volume); found.push(store);
+  }
+  return found;
+}
+
+// One store's daily units and sales per MSKU (two "销量统计" queries over the whole range, page by page).
+// Every product the store has sold gets a row for each day, zero when it did not sell that day.
+export async function importStoreSales(client: SalesClient, sales: SalesStore, channel: StoreChannel, storeId: string, from: string, to: string, pageSize = 100) {
+  if ((Date.parse(to) - Date.parse(from)) / dayMs + 1 > 90 || to < from) throw new Error('领星每次最多查询 90 天，请缩小日期范围');
+  const days: string[] = []; for (let d = from; d <= to; d = shiftDay(d, 1)) days.push(d);
+  const figures = new Map<string, { units: Record<string, number>; sales: Record<string, number>; currency: string }>();
+  for (const [resultType, field] of [['1', 'units'], ['3', 'sales']] as const) {
+    for (let page = 1, got = 0; ; page++) {
+      const answer = await client.call('platform_v2_page_list', { sids: [storeId], searchType: 3, dataType: '3', dateUnit: 4, start: from, end: to, resultType, currencyCode: '', pageSize, pageNum: page });
+      const list = (answer?.statisticsList || []) as Record<string, any>[];
+      for (const row of list) {
+        const key = String(row.mskuAndMskuId?.[0] || row.msku?.[0] || ''); if (!key) continue;
+        const entry = figures.get(key) ?? { units: {}, sales: {}, currency: String(row.currencyCode || '') };
+        for (const [day, value] of Object.entries((row.dateCollect || {}) as Record<string, string>)) entry[field][day] = Number(value) || 0;
+        figures.set(key, entry);
+        if (field === 'units') sales.saveItem(channel, key, { label: String(row.msku?.[0] || key), image: row.picUrl ? String(row.picUrl) : null, url: null, note: row.attribute?.length ? row.attribute.join(' · ') : null });
+      }
+      got += list.length;
+      if (!list.length || got >= Number(answer?.count ?? 0)) break;
+    }
+  }
+  const fetchedAt = new Date().toISOString(); const result = { days: 0 };
+  const keys = new Set([...sales.items(channel).map(i => i.key), ...figures.keys()]);
+  const blank: SalesMetrics = { units: 0, orders: null, sales: 0, currency: '', sessions: null, cvr: null, adSpend: null, adOrders: null, acos: null, acoas: null, tacos: null, roas: null,
+    clicks: null, impressions: null, ctr: null, cpc: null, adCvr: null, stockDays: null, fbaStock: null, rating: null, reviews: null, returnRate: null, grossProfit: null };
+  for (const key of keys) {
+    const entry = figures.get(key);
+    for (const day of days) {
+      sales.save(channel, key, day, { ...blank, units: entry?.units[day] ?? 0, sales: entry?.sales[day] ?? 0, currency: entry?.currency || '' }, fetchedAt); result.days++;
     }
   }
   return result;

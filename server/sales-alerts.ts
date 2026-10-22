@@ -1,4 +1,4 @@
-import { channelConfig, salesMoney, type SalesAlert, type SalesChannel, type SalesAlertType, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
+import { channelConfig, salesMoney, type ChannelConfig, type SalesAlert, type SalesAlertType, type SalesMetrics, type SalesRules } from '../shared/sales.ts';
 
 export function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -11,8 +11,8 @@ const round = (n: number) => Math.round(n).toLocaleString('en-US');
 
 // Anomalies of each ASIN over complete days (ascending, ending at the marketplace's yesterday).
 // A day without a row counts as no sales and no spend.
-export function salesAlerts(channel: SalesChannel, days: string[], series: Map<string, Record<string, SalesMetrics>>, rules: SalesRules): SalesAlert[] {
-  const { currency, base, platform } = channelConfig[channel];
+export function salesAlerts(channel: keyof typeof channelConfig | ChannelConfig, days: string[], series: Map<string, Record<string, SalesMetrics>>, rules: SalesRules): SalesAlert[] {
+  const { currency, base, platform } = typeof channel === 'string' ? channelConfig[channel] : channel;
   const found: (SalesAlert & { weight: number })[] = [];
   for (const [asin, byDay] of series) {
     const units = (d: string) => byDay[d]?.units ?? 0;

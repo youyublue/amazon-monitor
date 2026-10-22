@@ -12,14 +12,19 @@ import type { Market } from '../shared/types.ts';
 
 const stores = { list: [{ id: 2597, country_code: 'US' }, { id: 2615, country_code: 'JP' }] };
 // A fake LingXing: one row per requested ASIN and day, units from `units(asin, day)`.
-function fakeClient(units: (asin: string, day: string) => number = () => 10, walmart?: (day: string) => Record<string, unknown>[]) {
-  const calls: Record<string, any>[] = []; const walmartCalls: Record<string, any>[] = []; let fail: string | null = null;
+function fakeClient(units: (asin: string, day: string) => number = () => 10, walmart?: (day: string) => Record<string, unknown>[], storeSales?: Record<string, string>) {
+  const calls: Record<string, any>[] = []; const walmartCalls: Record<string, any>[] = []; const storeCalls: Record<string, any>[] = []; let fail: string | null = null;
   return {
-    calls, walmartCalls, failWith(message: string | null) { fail = message; },
+    calls, walmartCalls, storeCalls, failWith(message: string | null) { fail = message; },
     async call(toolId: string, params: Record<string, any>) {
       if (fail) throw new Error(fail);
       if (toolId === 'get_my_sids') return stores;
-      if (toolId === 'get_multi_platform_shop_list') return walmart ? [{ store_id: '110745187997020672', platform_code: '10008' }] : [];
+      if (toolId === 'get_multi_platform_shop_list') return [...(walmart ? [{ store_id: '110745187997020672', platform_code: '10008' }] : []), ...(storeSales ? [{ store_id: '110708745209099776', platform_code: '10006', name: 'Shopee[369727802]', site_name_cn: '马来西亚' }] : [])];
+      if (toolId === 'platform_v2_page_list') {
+        storeCalls.push(params);
+        if (params.dataType === '6') return storeSales ? { count: 1, statisticsList: [{ storeId: ['110708745209099776'], volumeTotal: 900, currencyCode: 'MYR' }] } : { count: 0, statisticsList: [] };
+        return { count: 1, statisticsList: [{ msku: ['V2'], mskuAndMskuId: ['V2/1'], dateCollect: storeSales || {}, currencyCode: 'MYR' }] };
+      }
       if (toolId === 'platform_walmart_product_analysis_list') { walmartCalls.push(params); const data = walmart?.(params.start_date) ?? []; return { count: data.length, data }; }
       calls.push(params);
       const list = [];
@@ -80,6 +85,22 @@ test('Walmart is refreshed alongside: 30 days the first time, then the last 7, o
   } finally { t.store.close(); }
 });
 
+test('stores are found and refreshed with the rest: 30 days the first time, then the last 7', async () => {
+  const client = fakeClient(undefined, undefined, { '2026-10-20': '4' });
+  const t = setup([], client, '2026-10-21T03:00:00Z');
+  try {
+    await t.sync.tick();
+    const today = localDay('S-110708745209099776', t.clock.now);
+    const imports = () => client.storeCalls.filter(c => c.dataType === '3');
+    assert.deepEqual(imports().map(c => [c.start, c.end, c.resultType]), [[shiftDay(today, -29), today, '1'], [shiftDay(today, -29), today, '3']]);
+    assert.equal(t.sales.days('S-110708745209099776', '2026-10-20', '2026-10-20')[0].metrics.units, 4);
+    t.later(4); await t.sync.tick();
+    assert.deepEqual(imports().slice(2).map(c => c.start), [shiftDay(localDay('S-110708745209099776', t.clock.now), -6), shiftDay(localDay('S-110708745209099776', t.clock.now), -6)]);
+    // Store discovery follows the refresh interval too.
+    assert.equal(client.storeCalls.filter(c => c.dataType === '6').length, 2);
+  } finally { t.store.close(); }
+});
+
 test('backfills 30 days for a product without rows', async () => {
   const client = fakeClient(); const t = setup([{ asin: 'B0HGG56797', market: 'US' }], client, '2026-10-21T03:00:00Z');
   try {
@@ -115,7 +136,7 @@ test('daily summary after 09:00 local, once', async () => {
     t.later(0.7); await t.sync.tick();
     const events = t.eventsOf('sales_alerts');
     assert.equal(events.length, 1);
-    assert.deepEqual(events[0].payload, { market: 'JP', count: 1, items: [{ asin: 'B06XCPQTBS', type: 'drop' }] });
+    assert.deepEqual(events[0].payload, { market: 'JP', label: '日本站', count: 1, items: [{ asin: 'B06XCPQTBS', type: 'drop' }] });
     assert.equal(events[0].day, yesterday);
     assert.deepEqual(describeEvent(events[0] as unknown as ReviewEvent), { title: '日本站 1 个产品销量异动', detail: '销量突然下跌' });
     t.later(1); await t.sync.tick(); assert.equal(t.eventsOf('sales_alerts').length, 1);

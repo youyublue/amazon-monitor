@@ -1,19 +1,34 @@
 import type { Market } from './types.ts';
 import { marketConfig, markets } from './markets.ts';
 
-// Where sales come from: the four Amazon sites, and Walmart US (seller SKUs instead of ASINs).
-// `base` is the Amazon site whose money thresholds a channel follows; `traffic` = LingXing has sessions and conversion.
-export type SalesChannel = Market | 'WM-US';
-export interface ChannelConfig { platform: 'amazon' | 'walmart'; label: string; siteLabel: string; currency: string; timezoneId: string; base: Market; traffic: boolean }
-export const channelConfig: Record<SalesChannel, ChannelConfig> = {
-  ...Object.fromEntries(markets.map(m => [m, { platform: 'amazon', label: marketConfig[m].label, siteLabel: marketConfig[m].label, currency: marketConfig[m].currency, timezoneId: marketConfig[m].timezoneId, base: m, traffic: true }])) as Record<Market, ChannelConfig>,
-  'WM-US': { platform: 'walmart', label: '沃尔玛美国', siteLabel: '美国', currency: 'USD', timezoneId: marketConfig.US.timezoneId, base: 'US', traffic: false },
-};
-export const salesChannels: SalesChannel[] = [...markets, 'WM-US'];
-export const salesPlatforms: { id: ChannelConfig['platform']; label: string; channels: SalesChannel[] }[] = [
-  { id: 'amazon', label: '亚马逊', channels: [...markets] }, { id: 'walmart', label: '沃尔玛', channels: ['WM-US'] },
+// Where sales come from. Platforms in display order (our two main ones first) with LingXing's platform codes.
+export type SalesPlatform = 'amazon' | 'aliexpress' | 'walmart' | 'shopee' | 'lazada' | 'ozon' | 'cdiscount' | 'mercadolibre';
+export const salesPlatforms: { id: SalesPlatform; label: string; codes: string[] }[] = [
+  { id: 'amazon', label: '亚马逊', codes: ['10001'] }, { id: 'aliexpress', label: '速卖通', codes: ['10005', '10029', '10030', '10031'] },
+  { id: 'walmart', label: '沃尔玛', codes: ['10008'] }, { id: 'shopee', label: 'Shopee', codes: ['10006'] }, { id: 'lazada', label: 'Lazada', codes: ['10007'] },
+  { id: 'ozon', label: 'Ozon', codes: ['10026'] }, { id: 'cdiscount', label: 'Cdiscount', codes: ['10013'] }, { id: 'mercadolibre', label: '美客多', codes: ['10012'] },
 ];
-export const isSalesChannel = (value: unknown): value is SalesChannel => salesChannels.includes(value as SalesChannel);
+// A channel is one tab of the sales page: an Amazon site, Walmart US (seller SKUs), or one store of another
+// platform found in LingXing ("S-<store id>", sales and units only). `base` is the Amazon site whose money
+// thresholds it follows; traffic / ads / stock say which figures LingXing has for it.
+export type StoreChannel = `S-${string}`;
+export type SalesChannel = Market | 'WM-US' | StoreChannel;
+export interface ChannelConfig { platform: SalesPlatform; label: string; siteLabel: string; currency: string; timezoneId: string; base: Market; traffic: boolean; ads: boolean; stock: boolean }
+export const channelConfig: Record<Market | 'WM-US', ChannelConfig> = {
+  ...Object.fromEntries(markets.map(m => [m, { platform: 'amazon', label: marketConfig[m].label, siteLabel: marketConfig[m].label, currency: marketConfig[m].currency, timezoneId: marketConfig[m].timezoneId, base: m, traffic: true, ads: true, stock: true }])) as Record<Market, ChannelConfig>,
+  'WM-US': { platform: 'walmart', label: '沃尔玛美国', siteLabel: '美国', currency: 'USD', timezoneId: marketConfig.US.timezoneId, base: 'US', traffic: false, ads: true, stock: true },
+};
+export const fixedChannels: (Market | 'WM-US')[] = [...markets, 'WM-US'];
+export interface SalesStoreInfo { channel: StoreChannel; storeId: string; platform: SalesPlatform; siteLabel: string; currency: string }
+// Store figures come from LingXing's "销量统计", counted by its own (Beijing) day.
+export const storeTimezone = 'Asia/Shanghai';
+export function storeChannelConfig(store: SalesStoreInfo): ChannelConfig {
+  const platform = salesPlatforms.find(p => p.id === store.platform)!;
+  return { platform: store.platform, label: `${platform.label} ${store.siteLabel}`, siteLabel: store.siteLabel, currency: store.currency, timezoneId: storeTimezone, base: 'US', traffic: false, ads: false, stock: false };
+}
+export const isStoreChannel = (value: unknown): value is StoreChannel => typeof value === 'string' && /^S-\d+$/.test(value);
+export const isSalesChannel = (value: unknown): value is SalesChannel => fixedChannels.includes(value as Market) || isStoreChannel(value);
+export type ChannelView = ChannelConfig & { id: SalesChannel };
 
 // One day of one ASIN in one marketplace, from LingXing's "ASIN product performance" (by local order date).
 // Ratios are fractions (0.2285 = 22.85 %); money is in the marketplace's own currency.
@@ -54,7 +69,7 @@ export function normalizeSalesRules(value: unknown): SalesRules {
 }
 
 export function localDay(channel: SalesChannel, now: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: channelConfig[channel].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: isStoreChannel(channel) ? storeTimezone : channelConfig[channel].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 export const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 export function salesMoney(value: number | null, currency: string): string {
@@ -63,9 +78,9 @@ export function salesMoney(value: number | null, currency: string): string {
 }
 
 export interface SalesAlert { type: SalesAlertType; asin: string; summary: string; context: string[] }
-export interface SalesRow { asin: string; label: string; image: string | null; days: Record<string, SalesMetrics> }
+export interface SalesRow { asin: string; label: string; image: string | null; note?: string | null; days: Record<string, SalesMetrics> }
 // days: the 30 local days ending today (ascending); today is still in progress.
 export interface SalesView {
-  market: SalesChannel; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<SalesChannel, number>; traffic: boolean;
+  market: SalesChannel; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<string, number>; traffic: boolean; channels: ChannelView[];
   updatedAt: string | null; lastError: string | null; configured: boolean; rules: SalesRules;
 }
