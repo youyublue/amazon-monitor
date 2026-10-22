@@ -1,5 +1,6 @@
 import type { ReviewLinkStatus, ReviewPage, ReviewRun } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
+import { marketConfig } from '../shared/markets.ts';
 import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
@@ -30,9 +31,10 @@ export class ReviewQueue {
     if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
     const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
   }
-  startAll() {
-    const asins = this.reviews.targets().filter(t => t.active).map(t => t.asin);
-    if (!asins.length) throw new Error('没有启用自动记录的评论商品');
+  // Every active product, or those of one site.
+  startAll(market?: ReviewMarket) {
+    const asins = this.reviews.targets().filter(t => t.active && (!market || t.market === market)).map(t => t.asin);
+    if (!asins.length) throw new Error(`${market ? marketConfig[market].label : ''}没有启用自动记录的评论商品`);
     const run = this.start(asins[0]); this.pending = asins.slice(1);
     return { run, queued: asins.length };
   }

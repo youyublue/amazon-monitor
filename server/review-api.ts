@@ -59,7 +59,11 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
     images.enqueue([asin]); res.json({ queued: true });
   });
   app.post('/api/reviews/runs', (req, res) => res.json(queue.start(String(req.body?.asin || ''))));
-  app.post('/api/reviews/runs/all', (_req, res) => res.json(queue.startAll()));
+  app.post('/api/reviews/runs/all', (req, res) => {
+    const market = req.body?.market;
+    if (market !== undefined && !isReviewMarket(market)) throw new Error('站点不正确');
+    res.json(queue.startAll(market));
+  });
   app.post('/api/reviews/runs/resume', (_req, res) => { queue.resume(); res.json({ ok: true }); });
   app.post('/api/reviews/runs/cancel', async (_req, res) => { await queue.cancel(); res.json({ ok: true }); });
   app.post('/api/reviews/browser/open', async (req, res) => { await queue.openBrowser(String(req.body?.asin || '')); res.json({ ok: true }); });

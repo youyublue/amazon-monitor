@@ -272,6 +272,23 @@ test('collect all runs every enabled product one after another', async () => {
     assert.equal(queue.pending.length, 0);
   } finally { await queue.stop(); store.close(); }
 });
+test('collecting one site queues only that site\'s active products', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s'); reviews.addTarget('B0F2TF7RJP', 'DE', 'E3'); reviews.addTarget('B0DE000002', 'DE', 'E20');
+  store.db.prepare('UPDATE review_targets SET active=0 WHERE asin=?').run('B0DE000002');
+  const visited: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(a: string) {
+    queue.gapMs = () => 0; visited.push(a);
+    return { status: 'ready' as const, title: 'ILIFE', entries: [], hasNext: false, listLoaded: true, summary: { ...summary(1, 0, new Date().toISOString()), asin: a } };
+  } });
+  try {
+    assert.equal(queue.startAll('DE').queued, 1);
+    while (queue.processing) await queue.processing;
+    assert.deepEqual(visited, ['B0F2TF7RJP']);
+    assert.throws(() => queue.startAll('MX'), /墨西哥站没有启用自动记录的评论商品/);
+  } finally { await queue.stop(); store.close(); }
+});
 test('collect all stops at a login prompt instead of failing every product', async () => {
   const { ReviewQueue } = await import('../server/review-queue.ts');
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
