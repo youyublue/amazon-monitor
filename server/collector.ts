@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { marketConfig, marketFromHost, pageRules, productUrl, type PageRules } from '../shared/markets.ts';
 import { failedObservation, pageShowsMarketCurrency, parseObservation } from './domain.ts';
+import { showWindowBanner } from './window-banner.ts';
 import { recognize, supplementFromOcr } from './ocr.ts';
 import { zipFor } from './settings.ts';
 import { evidenceName, storeJpeg } from './screenshot-store.ts';
@@ -110,6 +111,10 @@ export function readProductPage(rules: PageRules): RawPage {
 export const chromeCacheLimit = '--disk-cache-size=104857600';
 // Profile of the real Chrome shared by the marketplaces that need one (Germany, Mexico).
 export const sharedProfileDir = 'browser-profile-real';
+// Amazon's sign-in cookies (at-, sess-at-, x-, sst- for each site's acbXX or .com's main). Prices are read as a
+// buyer who is not signed in, and a bot visiting while signed in puts the account at risk, so the price
+// browsers drop them before every product; the review browser keeps its own sign-in.
+export const amazonSignInCookie = /^(?:at|sess-at|x|sst)-(?:acb[a-z]{2}|main)$/;
 export class Collector {
   context: BrowserContext | null = null;
   page: Page | null = null;
@@ -176,6 +181,8 @@ export class Collector {
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId }).catch(() => {});
     shared.pages.set(market, page); return page;
   }
+  // A failure here never stops a visit: a page still signed in is rejected by the price check anyway.
+  async signOut() { await Promise.resolve().then(() => this.context?.clearCookies({ name: amazonSignInCookie })).catch(() => {}); }
   profileDir(market: Market, visible: boolean) { return visible && marketConfig[market].requiresVisible ? sharedProfileDir : marketConfig[market].profileDir; }
   async launch(market: Market, visible: boolean): Promise<BrowserContext> {
     const config = marketConfig[market]; const dir = path.join(this.directory, this.profileDir(market, visible));
@@ -253,6 +260,7 @@ export class Collector {
       } catch { return false; }
     };
     await this.open(market, true);
+    await this.signOut();
     const page = this.page;
     if (!page || page.isClosed()) throw new Error('采集浏览器未能打开页面，请重试');
     const currentText = await page.locator('body').innerText({ timeout: 5000 }).catch(() => '');
@@ -264,6 +272,7 @@ export class Collector {
     await page.bringToFront();
     const visibleText = await page.locator('body').innerText({ timeout: 10000 }).catch(() => '');
     if (!visibleText.trim()) throw new Error(`验证窗口仍是空白页（${market} ${asin}）；请稍后重试或查看本次留存截图`);
+    await showWindowBanner(page, '星图 · 价格采集窗口：只处理验证码，不要登录亚马逊账号');
     this.verificationAsin = asin;
     return { url: page.url() };
   }
@@ -405,6 +414,7 @@ export class Collector {
     const manualVisibleContext = this.verificationAsin !== null && this.context && this.page && !this.page.isClosed() && this.market === market && this.visible === true;
     if (!manualVisibleContext && (!this.context || !this.page || this.page.isClosed() || this.market !== market || this.visible !== visible || this.background !== background)) await this.open(market, visible, background);
     const page = this.page!;
+    await this.signOut();
     const zip = zipFor(settings, market);
     const url = productUrl(market, asin);
     const rejectCookies = async () => { const label = marketConfig[market].cookieRejectLabel; if (label) await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 2500 }).catch(() => {}); };

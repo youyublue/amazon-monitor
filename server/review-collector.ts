@@ -7,6 +7,7 @@ import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewPage, ReviewSu
 import type { ReviewMarket } from '../shared/reviews.ts';
 import { allReviewFilters, exactReviewCount, expandAllReviews, incrementalDone, reviewMode, reviewSignature, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewStars, reviewUrl, starShares, verifiedPurchase } from './review-domain.ts';
 import { marketConfig } from '../shared/markets.ts';
+import { showWindowBanner } from './window-banner.ts';
 import { dayInShanghai } from './domain.ts';
 import { chromeCacheLimit } from './collector.ts';
 import { activatePid, chromePid, frontmostPid, hidePid } from './focus.ts';
@@ -61,7 +62,10 @@ export class ReviewCollector {
     context.on('close', () => { if (this.context === context) { this.context = null; this.page = null; this.visible = null; this.market = null; } });
   }
   async close() { const context = this.context; this.context = null; this.page = null; this.visible = null; this.market = null; await context?.close().catch(() => {}); }
-  async openForLogin(asin: string, page = 1, market: ReviewMarket = 'US') { await this.open(true, market); await this.page!.goto(reviewUrl(asin, page, market), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}); }
+  async openForLogin(asin: string, page = 1, market: ReviewMarket = 'US') {
+    await this.open(true, market); await this.page!.goto(reviewUrl(asin, page, market), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await showWindowBanner(this.page!, `星图 · 评论浏览器：在这里登录亚马逊（${marketConfig[market].label}）`);
+  }
   async image(asin: string, locator: import('playwright').Locator, capturedAt: string) {
     const image = `${dayInShanghai(new Date(capturedAt))}/${asin}-${randomUUID()}.png`;
     const filename = path.join(this.directory, 'review-screenshots', image);
