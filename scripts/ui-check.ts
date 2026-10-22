@@ -1,4 +1,4 @@
-// Smoke check of the 每日总览 page in a real browser, on a temporary database (no Amazon, no LingXing).
+// Smoke check of the 前台监控 page in a real browser, on a temporary database (no Amazon, no LingXing).
 //   npm run build && node scripts/ui-check.ts
 import express from 'express';
 import { chromium } from 'playwright';
@@ -69,12 +69,12 @@ try {
   const rowCount = (n: number) => page.waitForFunction(n => document.querySelectorAll('.data-table tbody tr').length === n, n);
   const cell = (asin: string, day: string) => page.getByRole('button', { name: `${asin} ${day} 查看价格、活动、评分和评价记录` });
   await page.goto(base, { waitUntil: 'networkidle' });
-  await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
-  for (const name of ['每日总览', '评论监控', '销量']) assert.equal(await page.locator('.main-nav').getByRole('button', { name, exact: true }).count(), 1);
-  assert.equal(await page.locator('.main-nav [aria-current="page"]').innerText(), '每日总览');
+  await page.getByRole('heading', { name: '前台监控', exact: true }).waitFor();
+  for (const name of ['前台监控', '评论监控', '销量罗盘']) assert.equal(await page.locator('.main-nav').getByRole('button', { name, exact: true }).count(), 1);
+  assert.equal(await page.locator('.main-nav [aria-current="page"]').innerText(), '前台监控');
   await rowCount(own.length);
   assert.equal(await page.locator('.restart-alert').count(), 0);
-  assert.match(await page.locator('.next-run').innerText(), /^下次巡检 /);
+  assert.match(await page.locator('.next-run').innerText(), /^前台巡检 /);
   // The finding line names today's price change of the shown table.
   assert.equal(await page.locator('.finding').innerText(), `今天 1 个商品价格有变化：${own[0]} $499.99 → $449.99`);
   assert.equal(await page.getByRole('button', { name: /^重采失败/ }).count(), 0);
@@ -166,5 +166,5 @@ try {
   }
   assert.deepEqual(errors, []);
   await writeFile('output/acceptance/ui-check.json', JSON.stringify({ passed: true, cases: ['visible price fallback', 'top bar pages', 'finding line', 'market and side tabs', 'change-only day cells', 'search', 'history screenshot', 'all fields, brand, BSR sort, day order, date range, export link, caption', 'table focus', 'persisted settings', 'four German ASINs paused', 'mobile overflow', 'no browser errors'] }, null, 2));
-  console.log('每日总览页面检查通过');
+  console.log('前台监控页面检查通过');
 } finally { await browser?.close(); server.close(); store.close(); await rm(temporary, { recursive: true, force: true }); }

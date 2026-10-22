@@ -1,4 +1,4 @@
-// Smoke check of the retry and single-ASIN buttons on 每日总览, on an in-memory database with a fake collector.
+// Smoke check of the retry and single-ASIN buttons on 前台监控, on an in-memory database with a fake collector.
 //   npm run build && node scripts/retry-ui-check.ts
 import express from 'express';
 import { chromium } from 'playwright';

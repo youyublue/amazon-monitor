@@ -292,7 +292,7 @@ function App() {
     if (run?.status === 'paused') return { text: '采集已暂停', title: `价格巡检${every}` };
     const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
     const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
-    return { text: `下次巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
+    return { text: `前台巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
   })();
   const failed = !run && last ? last.failures : 0;
   const tableAsins = products.map(p => p.asin);
@@ -305,7 +305,7 @@ function App() {
     {changedToday.length ? <>{dayWord} <b>{changedToday.length} 个商品价格有变化</b>：{changedToday.slice(0, 3).map((c, i) => <React.Fragment key={c.asin}>{i ? '，' : ''}{move(c)}</React.Fragment>)}{changedToday.length > 3 ? ' 等' : ''}</>
       : <>{dayWord}价格都没变{lastChange && <>；最近一次：{lastChange.asin} {md(lastChange.day)} {money(lastChange.from, lastChange.currency)} → <b>{money(lastChange.to, lastChange.currency)}</b></>}</>}
     {failed > 0 && <> · <span className="neg">{failed} 个采集失败</span></>}</>;
-  const pages = [['overview', '每日总览'], ['reviews', '评论监控'], ['sales', '销量罗盘']] as const;
+  const pages = [['overview', '前台监控'], ['reviews', '评论监控'], ['sales', '销量罗盘']] as const;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
       <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>
@@ -327,7 +327,7 @@ function App() {
     {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
     <main>
       {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
-        <div className="page-heading"><div><h1>每日总览</h1><p className="finding">{finding}</p></div>
+        <div className="page-heading"><div><h1>前台监控</h1><p className="finding">{finding}</p></div>
           <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
             <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>

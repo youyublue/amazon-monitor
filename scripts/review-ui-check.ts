@@ -63,7 +63,7 @@ try {
     await page.setViewportSize({ width, height }); await page.setContent(`<h1 style="font:32px sans-serif">${file}</h1>`); await page.screenshot({ path: path.join(temporary, 'review-screenshots', file) });
   }
   await page.setViewportSize({ width: 1512, height: 1100 });
-  await page.goto(base, { waitUntil: 'networkidle' }); await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
+  await page.goto(base, { waitUntil: 'networkidle' }); await page.getByRole('heading', { name: '前台监控', exact: true }).waitFor();
   await page.locator('.main-nav').getByRole('button', { name: '评论监控', exact: true }).click(); await page.getByRole('heading', { name: '评论监控', exact: true }).waitFor();
   assert.equal(await page.locator('.main-nav [aria-current="page"]').innerText(), '评论监控');
   const detail = page.locator(`#review-detail-${asin}`);
@@ -151,7 +151,7 @@ try {
   await detail.locator('.review-card').first().waitFor();
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: 'output/acceptance/reviews-mobile.png', fullPage: true });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'horizontal page scroll at 390px');
-  await page.locator('.main-nav').getByRole('button', { name: '每日总览', exact: true }).click(); await page.getByRole('heading', { name: '每日总览', exact: true }).waitFor();
+  await page.locator('.main-nav').getByRole('button', { name: '前台监控', exact: true }).click(); await page.getByRole('heading', { name: '前台监控', exact: true }).waitFor();
   await page.waitForFunction(n => document.querySelectorAll('.data-table tbody tr').length === n, store.products().length);
   assert.deepEqual(errors, []);
   await writeFile('output/acceptance/review-ui-check.json', JSON.stringify({ passed: true, asin, storedReviews: entries.length, cases: ['DOM filter and badge extraction', 'health line', 'product cards with changes and chips', 'stat grid and attention list', 'calendar and list view', 'kind, status and star filters', 'attention jumps to the review', 'switching products', 'review and distribution images', 'capture history', 'German target add, rename and pause', 'image path guard', 'mobile width', 'overview navigation', 'no browser errors'] }, null, 2));
