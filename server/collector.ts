@@ -79,9 +79,10 @@ export function readProductPage(rules: PageRules): RawPage {
   }
   const checkoutTexts = [...checkoutOffers.values()];
   // "Free bonus item when you buy 1 select item(s)": keep the whole offer line around the green label.
-  const giftTexts = [...new Set([...document.querySelectorAll('#centerCol span, #centerCol div')].filter(visible)
+  // The green badge is a <label> inside the promotion item; read the whole item line.
+  const giftTexts = [...new Set([...document.querySelectorAll('#centerCol label, #centerCol span')].filter(visible)
     .filter(e => /^free bonus item$/i.test((e as HTMLElement).innerText.trim()))
-    .map(e => { let row = e as HTMLElement; while (row.parentElement && row.parentElement.id !== 'centerCol' && row.parentElement.innerText.length < 200) row = row.parentElement; return row.innerText.trim().replace(/\s+/g, ' '); }))];
+    .map(e => ((e.closest('[data-csa-c-type="item"]') || e.parentElement) as HTMLElement).innerText.trim().replace(/\s+/g, ' ').slice(0, 200)))];
   const body = document.body.innerText.slice(0, 1500);
   const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|入力された文字|ロボットではありません|no soy un robot|introduce los caracteres/i.test(body);
   const title = text('#productTitle');
