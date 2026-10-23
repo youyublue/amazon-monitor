@@ -106,7 +106,8 @@ test('explicit promotion evidence distinguishes BD, LD, Prime discount, Coupon a
   assert.deepEqual(parse({ dealTexts: ['Best Deal'] }).promotionTypes, ['BD']);
   assert.deepEqual(parse({ dealTexts: ['Lightning Deal'], couponTexts: ['Apply $20 coupon'], codeTexts: ['Save 5% with promo code SAVE5'] }).promotionTypes, ['LD', 'COUPON', 'CODE']);
   assert.deepEqual(parse({ memberPriceText: '$99.99', priceBasis: 'regular', dealTexts: ['Prime Member Price'] }).promotionTypes, ['PRIME_DISCOUNT']);
-  assert.deepEqual(parse({ dealTexts: ['Limited time deal'] }).promotionTypes, ['UNCLASSIFIED']);
+  // The shared badge without a countdown or claimed share is a Best Deal (decided 2026-10-24).
+  assert.deepEqual(parse({ dealTexts: ['Limited time deal'] }).promotionTypes, ['BD']);
   assert.deepEqual(parse({ referencePriceText: '$179.99', referencePriceLabel: 'List Price' }).promotionTypes, []);
   assert.equal(parse({ codeTexts: ['Use code SAVE5 at checkout'] }).activity, 'active');
   const lightningDeal = parse({ priceText: '$108.21', priceBasis: 'display', dealTexts: ['Lightning Deal'] });
@@ -255,4 +256,11 @@ test('a search link filtered to ASINs (p_78) adds every listed ASIN on that mark
     ['B0B5STCX1L', 'B08Z7Q5LCP', 'B09NPJZ7F6', 'B0F2F6K9RG', 'B0G343WHL6'].map(asin => ({ asin, market: 'US' })));
   assert.deepEqual(parseProductInput('https://www.amazon.de/s?rh=p_78:|B0HGG56797', 'US'), [{ asin: 'B0HGG56797', market: 'DE' }]);
   assert.throws(() => parseProductInput('https://www.amazon.com/s?k=music+stand+light'));
+});
+
+test('a deal countdown read on the page makes a limited-time deal a Lightning Deal and is kept with the record', () => {
+  const lightning = parse({ dealTexts: ['Limited time deal'], dealSignals: ['-43%', 'Ends in 01:25:15', '200+ bought in past month'] });
+  assert.deepEqual(lightning.promotionTypes, ['LD']); assert.equal(lightning.dealSignalText, 'Ends in 01:25:15');
+  const best = parse({ dealTexts: ['Limited time deal'], dealSignals: ['-43%'] });
+  assert.deepEqual(best.promotionTypes, ['BD']); assert.equal(best.dealSignalText, '');
 });

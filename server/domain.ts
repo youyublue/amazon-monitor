@@ -1,6 +1,6 @@
 import type { Currency, Market, Observation, RawPage, Settings } from '../shared/types.ts';
 import { isMarket, marketConfig, marketFromHost } from '../shared/markets.ts';
-import { classifyPromotions } from '../shared/promotions.ts';
+import { classifyPromotions, lightningSignal } from '../shared/promotions.ts';
 import { bestEstimatedOffer } from '../shared/discounts.ts';
 import { parseBsr } from '../shared/catalog.ts';
 
@@ -134,7 +134,9 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   result.dealText = deals.join(' · ');
   result.codeText = codes.join(' · ');
   result.checkoutText = checkouts.join(' · ');
-  result.promotionTypes = classifyPromotions(deals, coupons, codes, result.memberPriceCents != null, checkouts);
+  const signals = [...new Set((raw.dealSignals || []).filter(t => lightningSignal.test(t)))];
+  result.dealSignalText = signals.join(' · ');
+  result.promotionTypes = classifyPromotions(deals, coupons, codes, result.memberPriceCents != null, checkouts, signals);
   result.activity = result.promotionTypes.length ? 'active' : raw.promotionRegionLoaded ? 'none' : 'unknown';
   const estimate = bestEstimatedOffer(result);
   result.estimatedPriceCents = estimate?.cents ?? null;

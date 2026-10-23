@@ -4,11 +4,17 @@ export const promotionLabels: Record<PromotionType, string> = {
   BD: 'BD', LD: 'LD', PRIME_DISCOUNT: 'Prime discount', COUPON: 'Coupon', CODE: '折扣 CODE', CHECKOUT: '结账优惠', UNCLASSIFIED: '类型待核实',
 };
 
-export function classifyPromotions(dealTexts: string[], couponTexts: string[], codeTexts: string[], memberPriceShown: boolean, checkoutTexts: string[] = []): PromotionType[] {
+// Amazon now shows Lightning Deals and Best Deals under one "Limited time deal" badge (Befristetes Angebot,
+// Oferta por tiempo limitado); a Lightning Deal also shows its countdown or the share already claimed.
+export const limitedDealBadge = /\blimited time deal\b|befristetes angebot|oferta por tiempo limitado/i;
+export const lightningSignal = /\d{1,3}\s?%\s*(?:claimed|beansprucht|reclamado|vendido|獲得済み)|\b(?:ends in|endet in|termina en)\b|終了まで|\b\d{1,2}:\d{2}:\d{2}\b/i;
+export function classifyPromotions(dealTexts: string[], couponTexts: string[], codeTexts: string[], memberPriceShown: boolean, checkoutTexts: string[] = [], dealSignals: string[] = []): PromotionType[] {
   const deal = dealTexts.join(' · ');
   const types: PromotionType[] = [];
-  if (/\b(?:best deal|7[- ]day deal)\b/i.test(deal)) types.push('BD');
-  if (/\blightning deal\b/i.test(deal)) types.push('LD');
+  const countdown = dealSignals.some(t => lightningSignal.test(t));
+  const named = /\blightning deal\b|blitzangebot|oferta rel[áa]mpago|数量限定タイムセール/i.test(deal);
+  if (/\b(?:best deal|7[- ]day deal)\b/i.test(deal) || (limitedDealBadge.test(deal) && !named && !countdown)) types.push('BD');
+  if (named || (countdown && (limitedDealBadge.test(deal) || /タイムセール/.test(deal)))) types.push('LD');
   if (memberPriceShown || /\bprime (?:member price|exclusive (?:price|discount)|(?:member )?discount|savings)\b/i.test(deal)) types.push('PRIME_DISCOUNT');
   if (couponTexts.some(Boolean)) types.push('COUPON');
   if (codeTexts.some(Boolean)) types.push('CODE');

@@ -58,6 +58,10 @@ export function readProductPage(rules: PageRules): RawPage {
     .filter(t => /^(?:Lightning Deal|Best Deal|7[- ]Day Deal|Prime Member Price)$/i.test(t)) : [];
   dealTexts.push(...buyboxDealLabels);
   if (prime && !dealTexts.some(t => /prime/i.test(t))) dealTexts.push('Prime Member Price');
+  // Short texts in the product block that may be a deal's countdown or claimed share (classified in classifyPromotions).
+  const productBlock = document.querySelector('#ppd') || document.querySelector('#centerCol');
+  const dealSignals = dealTexts.length && productBlock ? [...new Set([...productBlock.querySelectorAll('span, div')].filter(visible)
+    .map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' ')).filter(t => t.length > 0 && t.length < 60 && /%|\d:\d\d|ends|endet|termina|終了/i.test(t)))].slice(0, 12) : [];
   const couponTexts = [...document.querySelectorAll('#couponTextpctch, .couponLabelText, #vpcButton, #promoPriceBlockMessage_feature_div, #couponsInBuybox_feature_div')].filter(visible).map(e => (e as HTMLElement).innerText.trim().replace(/\s+/g, ' ')).filter(t => new RegExp(rules.couponWords, 'i').test(t) && t.length < 800);
   const uniqueCoupons = [...new Set(couponTexts)].filter((t, _, all) => !all.some(other => other !== t && other.includes(t)));
   const codeTexts = [...document.querySelectorAll('#promotions_feature_div, #promoPriceBlockMessage_feature_div, #promotionPriceBlockMessage_feature_div, #applicablePromotionList')]
@@ -100,7 +104,7 @@ export function readProductPage(rules: PageRules): RawPage {
     ...selectedPrice, memberPriceText: priceIn(prime),
     referencePriceText: reference?.text || '', referencePriceLabel: reference?.label, strikethroughPresent: priceRoot && priceIn(priceRoot) ? Boolean(reference) : null,
     ratingText: find('#acrPopover')?.getAttribute('title') || text('#averageCustomerReviews .a-icon-alt'),
-    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), pointsText, couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], codeTexts: [...new Set(codeTexts)], checkoutTexts,
+    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), pointsText, couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], dealSignals, codeTexts: [...new Set(codeTexts)], checkoutTexts,
     availabilityText: text('#availability'), productLoaded: Boolean(title),
     promotionRegionLoaded: Boolean(buybox && priceRoot), blocked,
     signedIn: Boolean(account && !/sign in|anmelden|ログイン|identif[ií]cate/i.test(account)),

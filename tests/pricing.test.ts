@@ -70,3 +70,19 @@ test('Japanese sale badges stay unclassified unless the type is explicit', () =>
   assert.deepEqual(classifyPromotions(['プライム感謝祭先行セール'], [], [], false), ['UNCLASSIFIED']);
   assert.deepEqual(classifyPromotions([], ['10%OFF クーポン'], [], false), ['COUPON']);
 });
+
+test('a limited-time deal badge is a Lightning Deal when the page shows its countdown or claimed share, otherwise a Best Deal', () => {
+  assert.deepEqual(classifyPromotions(['Limited time deal'], [], [], false, [], ['Ends in 01:25:15']), ['LD']);
+  assert.deepEqual(classifyPromotions(['Limited time deal'], [], [], false, [], ['45% claimed']), ['LD']);
+  assert.deepEqual(classifyPromotions(['Limited time deal'], [], [], false, []), ['BD']);
+  assert.deepEqual(classifyPromotions(['Befristetes Angebot'], [], [], false, [], ['Endet in 3:10:05']), ['LD']);
+  assert.deepEqual(classifyPromotions(['Befristetes Angebot'], [], [], false, [], ['62 % beansprucht']), ['LD']);
+  assert.deepEqual(classifyPromotions(['Befristetes Angebot'], [], [], false, []), ['BD']);
+  assert.deepEqual(classifyPromotions(['Oferta por tiempo limitado'], [], [], false, [], ['Termina en 05:12:40']), ['LD']);
+  // Named Lightning Deals in every marketplace, whatever else the page shows.
+  for (const name of ['Lightning Deal', 'Blitzangebot', 'Oferta relámpago', '数量限定タイムセール']) assert.deepEqual(classifyPromotions([name], [], [], false, []), ['LD'], name);
+  // A plain "promotion" says nothing about the type.
+  assert.deepEqual(classifyPromotions(['Promoción'], [], [], false, []), ['UNCLASSIFIED']);
+  // Prime member prices keep their own type next to a deal.
+  assert.deepEqual(classifyPromotions(['Limited time deal', 'Prime Member Price'], [], [], true, [], ['Ends in 2:00:00']), ['LD', 'PRIME_DISCOUNT']);
+});
