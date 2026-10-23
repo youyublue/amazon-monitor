@@ -264,3 +264,10 @@ test('a deal countdown read on the page makes a limited-time deal a Lightning De
   const best = parse({ dealTexts: ['Limited time deal'], dealSignals: ['-43%'] });
   assert.deepEqual(best.promotionTypes, ['BD']); assert.equal(best.dealSignalText, '');
 });
+
+test('a free bonus item on the page is kept as a gift promotion without changing the price', () => {
+  const gift = parse({ giftTexts: ['Free bonus item when you buy 1 select item(s) Claim free item'] });
+  assert.deepEqual(gift.promotionTypes, ['GIFT']); assert.equal(gift.activity, 'active');
+  assert.equal(gift.giftText, 'Free bonus item when you buy 1 select item(s) Claim free item');
+  assert.equal(gift.estimatedPriceCents, null);
+});

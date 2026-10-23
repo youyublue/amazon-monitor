@@ -130,13 +130,15 @@ export function parseObservation(asin: string, zip: string, raw: RawPage, captur
   const deals = [...new Set(raw.dealTexts.map(s => s.trim()).filter(Boolean))];
   const codes = [...new Set((raw.codeTexts || []).map(s => s.trim()).filter(Boolean))];
   const checkouts = [...new Set((raw.checkoutTexts || []).map(s => s.trim()).filter(Boolean))];
+  const gifts = [...new Set((raw.giftTexts || []).map(s => s.trim()).filter(Boolean))];
   result.couponText = coupons.join(' · ');
   result.dealText = deals.join(' · ');
   result.codeText = codes.join(' · ');
   result.checkoutText = checkouts.join(' · ');
+  result.giftText = gifts.join(' · ');
   const signals = [...new Set((raw.dealSignals || []).filter(t => lightningSignal.test(t)))];
   result.dealSignalText = signals.join(' · ');
-  result.promotionTypes = classifyPromotions(deals, coupons, codes, result.memberPriceCents != null, checkouts, signals);
+  result.promotionTypes = classifyPromotions(deals, coupons, codes, result.memberPriceCents != null, checkouts, signals, gifts);
   result.activity = result.promotionTypes.length ? 'active' : raw.promotionRegionLoaded ? 'none' : 'unknown';
   const estimate = bestEstimatedOffer(result);
   result.estimatedPriceCents = estimate?.cents ?? null;

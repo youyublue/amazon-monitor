@@ -1,7 +1,7 @@
 import type { Permissions, Role } from './roles.ts';
 import type { BsrRank } from './catalog.ts';
 export type Activity = 'active' | 'none' | 'unknown';
-export type PromotionType = 'BD' | 'LD' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'UNCLASSIFIED';
+export type PromotionType = 'BD' | 'LD' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'GIFT' | 'UNCLASSIFIED';
 export type Market = 'US' | 'DE' | 'JP' | 'MX';
 export type Currency = 'USD' | 'EUR' | 'JPY' | 'MXN';
 export type ObservationStatus = 'complete' | 'partial' | 'failed' | 'blocked' | 'mismatch';
@@ -10,14 +10,14 @@ export interface Evidence { image: string; ocr: OcrLine[]; warning: string | nul
 export interface RawPage {
   url: string; selectedAsin: string | null; title: string; image: string | null;
   locationText: string; priceText: string; memberPriceText?: string; priceBasis?: 'regular' | 'display'; referencePriceText?: string; referencePriceLabel?: string; strikethroughPresent?: boolean | null; ratingText: string; countText: string; bylineText?: string; bsrText?: string; pointsText?: string;
-  couponTexts: string[]; dealTexts: string[]; dealSignals?: string[]; codeTexts?: string[]; checkoutTexts?: string[]; availabilityText: string;
+  couponTexts: string[]; dealTexts: string[]; dealSignals?: string[]; codeTexts?: string[]; checkoutTexts?: string[]; giftTexts?: string[]; availabilityText: string;
   productLoaded: boolean; promotionRegionLoaded: boolean; blocked: boolean; signedIn: boolean;
 }
 export interface Observation {
   id?: number; runId?: number; asin: string; market: Market; day: string; capturedAt: string; zip: string;
   status: ObservationStatus; error: string | null; missing: string[];
   priceCents: number | null; memberPriceCents: number | null; priceBasis: 'regular' | 'display'; referencePriceCents?: number | null; referencePriceLabel?: string | null; strikethroughPresent?: boolean | null; currency: Currency | null; couponText: string;
-  estimatedPriceCents: number | null; estimatedPriceSource?: 'coupon' | 'code' | 'checkout' | null; dealText: string; dealSignalText?: string; codeText?: string; checkoutText?: string; promotionTypes?: PromotionType[]; activity: Activity;
+  estimatedPriceCents: number | null; estimatedPriceSource?: 'coupon' | 'code' | 'checkout' | null; dealText: string; dealSignalText?: string; codeText?: string; checkoutText?: string; giftText?: string; promotionTypes?: PromotionType[]; activity: Activity;
   rating: number | null; ratingsCount: number | null; ratingsApproximate: boolean; ratingsRaw: string;
   availability: string; raw: RawPage | null; evidence?: Evidence;
   bsrText?: string; bsrRanks?: BsrRank[]; pointsText?: string; pointsRate?: number | null;

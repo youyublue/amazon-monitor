@@ -78,6 +78,10 @@ export function readProductPage(rules: PageRules): RawPage {
     if (amount && offer.length > (checkoutOffers.get(amount)?.length || 0)) checkoutOffers.set(amount, offer);
   }
   const checkoutTexts = [...checkoutOffers.values()];
+  // "Free bonus item when you buy 1 select item(s)": keep the whole offer line around the green label.
+  const giftTexts = [...new Set([...document.querySelectorAll('#centerCol span, #centerCol div')].filter(visible)
+    .filter(e => /^free bonus item$/i.test((e as HTMLElement).innerText.trim()))
+    .map(e => { let row = e as HTMLElement; while (row.parentElement && row.parentElement.id !== 'centerCol' && row.parentElement.innerText.length < 200) row = row.parentElement; return row.innerText.trim().replace(/\s+/g, ' '); }))];
   const body = document.body.innerText.slice(0, 1500);
   const blocked = Boolean(find('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || /enter the characters you see|verify you are (?:a )?human|robot check|automated access|入力された文字|ロボットではありません|no soy un robot|introduce los caracteres/i.test(body);
   const title = text('#productTitle');
@@ -104,7 +108,7 @@ export function readProductPage(rules: PageRules): RawPage {
     ...selectedPrice, memberPriceText: priceIn(prime),
     referencePriceText: reference?.text || '', referencePriceLabel: reference?.label, strikethroughPresent: priceRoot && priceIn(priceRoot) ? Boolean(reference) : null,
     ratingText: find('#acrPopover')?.getAttribute('title') || text('#averageCustomerReviews .a-icon-alt'),
-    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), pointsText, couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], dealSignals, codeTexts: [...new Set(codeTexts)], checkoutTexts,
+    countText: text('#acrCustomerReviewText'), bylineText: text('#bylineInfo'), bsrText: (bsrRow?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600), pointsText, couponTexts: uniqueCoupons, dealTexts: [...new Set(dealTexts)], dealSignals, codeTexts: [...new Set(codeTexts)], checkoutTexts, giftTexts,
     availabilityText: text('#availability'), productLoaded: Boolean(title),
     promotionRegionLoaded: Boolean(buybox && priceRoot), blocked,
     signedIn: Boolean(account && !/sign in|anmelden|ログイン|identif[ií]cate/i.test(account)),

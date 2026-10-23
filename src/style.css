@@ -9,7 +9,7 @@
   --chart:#1d5fbf;
   --radius:8px;--radius-control:6px;--control-h:36px;--bar-h:52px;--tabs-h:40px;--tools-h:56px;
   /* Activity types: the one colour rule users rely on. */
-  --type-bd:#b42346;--type-ld:#b94316;--type-prime:#1658a8;--type-coupon:#146c43;--type-code:#6840a7;--type-checkout:#147278;--type-unclassified:#596a62;
+  --type-bd:#b42346;--type-ld:#b94316;--type-prime:#1658a8;--type-coupon:#146c43;--type-code:#6840a7;--type-checkout:#147278;--type-gift:#8a5a00;--type-unclassified:#596a62;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   font-size:14px;line-height:20px;color:var(--text);background:var(--bg);
   font-synthesis:none;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
@@ -191,6 +191,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .type-coupon,.promotion-tone-coupon{--type-ink:var(--type-coupon);--promotion-ink:var(--type-coupon)}
 .type-code,.promotion-tone-code{--type-ink:var(--type-code);--promotion-ink:var(--type-code)}
 .type-checkout,.promotion-tone-checkout{--type-ink:var(--type-checkout);--promotion-ink:var(--type-checkout)}
+.type-gift,.promotion-tone-gift{--type-ink:var(--type-gift);--promotion-ink:var(--type-gift)}
 .type-unclassified,.promotion-tone-unclassified{--type-ink:var(--type-unclassified);--promotion-ink:var(--type-unclassified)}
 .offer-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;background:var(--neutral-wash);color:var(--type-ink,var(--text-2));font-size:12px;font-weight:600}
 /* Table pulled out to fill the window */

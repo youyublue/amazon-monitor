@@ -86,3 +86,9 @@ test('a limited-time deal badge is a Lightning Deal when the page shows its coun
   // Prime member prices keep their own type next to a deal.
   assert.deepEqual(classifyPromotions(['Limited time deal', 'Prime Member Price'], [], [], true, [], ['Ends in 2:00:00']), ['LD', 'PRIME_DISCOUNT']);
 });
+
+test('a free bonus item is its own promotion type and does not make an unclassified deal', () => {
+  assert.deepEqual(classifyPromotions([], [], [], false, [], [], ['Free bonus item when you buy 1 select item(s)']), ['GIFT']);
+  assert.deepEqual(classifyPromotions(['Limited time deal'], [], [], false, [], [], ['Free bonus item']), ['BD', 'GIFT']);
+  assert.deepEqual(classifyPromotions([], [], [], false, [], [], []), []);
+});
