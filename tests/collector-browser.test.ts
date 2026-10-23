@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Collector } from '../server/collector.ts';
 import type { Settings } from '../shared/types.ts';
 
-test('silent German price visits use one real browser kept hidden; US stays headless', async () => {
+test('silent US and German price visits use one real browser kept hidden; Japan stays headless', async () => {
   const collector = new Collector('/tmp/collector-browser-test');
   const openings: Array<{ market: string; visible: boolean; background: boolean }> = [];
   collector.open = async (market, visible, background = false) => {
@@ -21,7 +21,8 @@ test('silent German price visits use one real browser kept hidden; US stays head
   await assert.rejects(() => collector.capture('B0HB8ZSCD2', settings, 'US'), /stop before network/);
   await assert.rejects(() => collector.capture('B0F2TF7RJP', settings, 'DE'), /stop before network/);
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', settings, 'DE'), /stop before network/);
-  assert.deepEqual(openings, [{ market: 'US', visible: false, background: false }, { market: 'DE', visible: true, background: true }]);
+  await assert.rejects(() => collector.capture('B06XCPQTBS', settings, 'JP'), /stop before network/);
+  assert.deepEqual(openings, [{ market: 'US', visible: true, background: true }, { market: 'DE', visible: true, background: true }, { market: 'JP', visible: false, background: false }]);
   // with silent mode off the German window is shown on screen
   await assert.rejects(() => collector.capture('B0H4PYWXWZ', { ...settings, silent: false }, 'DE'), /stop before network/);
   assert.deepEqual(openings.at(-1), { market: 'DE', visible: true, background: false });

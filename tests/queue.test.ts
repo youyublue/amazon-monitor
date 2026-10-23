@@ -78,7 +78,8 @@ test('an interrupted current-day run continues from its saved position after res
   } finally { await queue.stop(); store.close(); }
 });
 test('two persistent captcha items finish as failures without blocking the rest; failed retry includes them', async () => {
-  const store = new Store(':memory:'); const asins = ['B0GDXV2KJ4', 'B0GGRSMXKN', 'B0DV53XDDJ']; store.addProducts(asins);
+  // Japan: a site whose blocked pages fail without pausing for manual verification.
+  const store = new Store(':memory:'); const asins = ['B0GDXV2KJ4', 'B0GGRSMXKN', 'B0DV53XDDJ']; store.addProducts(asins, Object.fromEntries(asins.map(asin => [asin, 'JP' as const])));
   let closeCount = 0; const visits: string[] = [];
   const queue = new Queue(store, { async open() {}, async close() { closeCount++; }, async capture(asin, s) {
     visits.push(asin);
@@ -187,7 +188,7 @@ test('a deferred ASIN stays at the end after a service restart', async () => {
   const visits: string[] = [];
   let queue: Queue | null = null;
   try {
-    store.addProducts([blocked, good]);
+    store.addProducts([blocked, good], { [blocked]: 'JP', [good]: 'JP' });
     const run = store.createRun('manual', [blocked, good]);
     store.saveObservation(failedObservation(blocked, '10001', 'captcha', 'blocked'), run.id);
     store.updateRun({ ...run, asins: [good, blocked], deferredAsins: [blocked], status: 'paused', pauseReason: 'interrupted' });

@@ -11,6 +11,8 @@ test('every marketplace has one host, currency and default postal code', () => {
   assert.ok(marketConfig.JP.zipPattern.test('100-0001'));
   assert.ok(!marketConfig.JP.zipPattern.test('1000001'));
   assert.ok(marketConfig.MX.zipPattern.test('06600'));
+  // amazon.com began showing 'Continue shopping' to the headless browser too (2026-10-24).
+  assert.equal(marketConfig.US.requiresVisible, true);
   assert.equal(marketConfig.DE.requiresVisible, true);
   assert.equal(marketConfig.JP.requiresVisible, false);
   assert.equal(marketConfig.MX.requiresVisible, true); // amazon.com.mx shows a 'Continuar a Compras' interstitial to headless Chrome (live check 2026-10-13)
