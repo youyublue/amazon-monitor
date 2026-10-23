@@ -258,6 +258,18 @@ test('each target is claimed once per review slot and again in the next slot', a
     queue.tick(evening); await queue.processing; assert.equal(reviews.lastRun(asin)!.slot, '2026-10-16T20:00');
   } finally { await queue.stop(); store.close(); }
 });
+test('a target set to once a day is collected in the first slot of each day only', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  queue.gapMs = () => 0;
+  try {
+    reviews.setTargetDaily(asin, true); assert.equal(reviews.targets().find(t => t.asin === asin)!.daily, true);
+    queue.tick(new Date('2026-10-16T00:30:00Z')); await queue.processing; const first = reviews.lastRun(asin)!;
+    queue.tick(new Date('2026-10-16T12:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin)!.id, first.id);
+    queue.tick(new Date('2026-10-17T00:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin)!.slot, '2026-10-17T08:00');
+    reviews.setTargetDaily(asin, false); assert.equal(reviews.targets().find(t => t.asin === asin)!.daily, false);
+  } finally { await queue.stop(); store.close(); }
+});
 test('old once-a-day review schedules migrate to slots without blocking the new ones', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'review-slot-')); const file = path.join(dir, 'old.sqlite');
   let store = new Store(file); let reviews = new ReviewStore(store.db);

@@ -154,7 +154,7 @@ export class ReviewQueue {
     if (Date.now() - this.lastFinished < this.nextGap) return;
     const settings = this.store.settings(); const slot = reviewSlot(now, settings.reviewTimes);
     if (!settings.enabled || !slot) return;
-    const target = this.reviews.targets().find(t => t.active && !this.reviews.scheduledInSlot(t.asin, slot));
+    const target = this.reviews.targets().find(t => t.active && !(t.daily ? this.reviews.scheduledToday(t.asin, slot.slice(0, 10)) : this.reviews.scheduledInSlot(t.asin, slot)));
     if (target) this.start(target.asin, 'scheduled', slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }

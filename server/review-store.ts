@@ -43,6 +43,7 @@ export class ReviewStore {
     if (!columns.has('brand')) db.exec("ALTER TABLE review_targets ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
     if (!columns.has('model')) db.exec("ALTER TABLE review_targets ADD COLUMN model TEXT NOT NULL DEFAULT ''");
     if (!columns.has('color')) db.exec("ALTER TABLE review_targets ADD COLUMN color TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('daily')) db.exec('ALTER TABLE review_targets ADD COLUMN daily INTEGER NOT NULL DEFAULT 0');
     const entryColumns = new Set(db.prepare('PRAGMA table_info(review_entries)').all().map(row => String(row.name)));
     if (!entryColumns.has('status')) db.exec("ALTER TABLE review_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
     if (!entryColumns.has('missCount')) db.exec('ALTER TABLE review_entries ADD COLUMN missCount INTEGER NOT NULL DEFAULT 0');
@@ -66,7 +67,7 @@ export class ReviewStore {
     return rows.map(({ listTitle, listImage, model, color, ...r }) => {
       const title = String(r.title || listTitle || '');
       // listImage: the watch list's image of the same ASIN, shown until the target's own image is fetched.
-      return { ...r, listImage: listImage || null, active: Boolean(r.active), modelSet: String(model || ''), colorSet: String(color || ''),
+      return { ...r, listImage: listImage || null, active: Boolean(r.active), daily: Boolean(r.daily), modelSet: String(model || ''), colorSet: String(color || ''),
         model: String(model || '') || modelFromTitle(title), color: String(color || '') || colorFromVariant(String(variant.get(r.asin)?.v || '')) || colorFromTitle(title) };
     }) as unknown as ReviewTarget[];
   }
@@ -109,6 +110,8 @@ export class ReviewStore {
   // Brand read from the product page's store link when the main image is fetched.
   setTargetBrand(asin: string, brand: string) { this.db.prepare('UPDATE review_targets SET brand=? WHERE asin=?').run(brand.trim().slice(0, 40), asin); }
   updateTarget(asin: string, active: boolean) { if (!this.db.prepare('UPDATE review_targets SET active=? WHERE asin=?').run(Number(active), asin).changes) throw new Error('评论关注商品不存在'); }
+  // Once-a-day targets are collected in the first review slot of each day only.
+  setTargetDaily(asin: string, daily: boolean) { if (!this.db.prepare('UPDATE review_targets SET daily=? WHERE asin=?').run(Number(daily), asin).changes) throw new Error('评论关注商品不存在'); }
   updateTargetDetails(asin: string, patch: { market?: ReviewMarket; sku?: string; model?: string; color?: string }) {
     const current = this.targets().find(t => t.asin === asin);
     if (!current) throw new Error('评论关注商品不存在');

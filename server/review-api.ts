@@ -50,7 +50,8 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
       if (req.body?.sku !== undefined || req.body?.market !== undefined) images.enqueue([asin]);
     }
     if (req.body?.active !== undefined) reviews.updateTarget(asin, req.body.active);
-    if ([req.body?.active, req.body?.sku, req.body?.market, req.body?.model, req.body?.color].every(v => v === undefined)) throw new Error('请指定要修改的关注信息');
+    if (req.body?.daily !== undefined) { if (typeof req.body.daily !== 'boolean') throw new Error('采集频率格式错误'); reviews.setTargetDaily(asin, req.body.daily); }
+    if ([req.body?.active, req.body?.daily, req.body?.sku, req.body?.market, req.body?.model, req.body?.color].every(v => v === undefined)) throw new Error('请指定要修改的关注信息');
     res.json({ ok: true });
   });
   app.post('/api/reviews/targets/:asin/image', (req, res) => {
