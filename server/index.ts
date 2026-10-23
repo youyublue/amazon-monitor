@@ -29,6 +29,7 @@ import { SalesStore } from './sales.ts';
 import { SalesSync } from './sales-sync.ts';
 import { salesApi, salesProducts } from './sales-api.ts';
 import { LingXing, lingxingConfig } from './lingxing.ts';
+import { publicSite } from './public-site.ts';
 import { ReviewEvents } from './review-events.ts';
 import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
@@ -254,9 +255,12 @@ const onListening = () => {
 };
 const server = app.listen(port, access.host, onListening);
 const localServer = access.lan ? app.listen(port, '127.0.0.1', onListening) : null;
+// The public product page, reached only through the tunnel (deals.youyublue.top); a failure here never stops the monitor.
+const siteServer = publicSite(path.join(root, 'site')).listen(Number(process.env.PUBLIC_SITE_PORT || 4320), '127.0.0.1');
+siteServer.on('error', error => console.error('公开主页未能启动', error instanceof Error ? error.message : error));
 const onServerError = (error: Error) => { console.error('启动失败：', error.message); store.close(); process.exit(1); };
 server.on('error', onServerError);
 localServer?.on('error', onServerError);
 let exiting = false;
-async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop()]); server.close(); localServer?.close(); store.close(); process.exit(0); }
+async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
