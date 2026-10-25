@@ -44,7 +44,10 @@ test('the ego script opens the product in the named profile and never changes th
   // A space the user is operating (after a hand-off) is never taken back by the program.
   assert.match(script, /space\.ownership !== "agent"\) out\(\{ handedOff: true \}\)/);
   assert.match(script, /!raw\.signedIn && !zipShown\(raw\)/);
-  assert.doesNotThrow(() => new Function(`return async () => {${script}}`));
+  assert.match(captureScript({ asin: 'B0H4PYWXWZ', market: 'DE', zip: '10115', profile: '采集专用', shot: '/tmp/x.png' }), /const currency = "EUR"[\s\S]*#switch-currency=/);
+  // Every generated script must be valid JavaScript for ego's runtime.
+  for (const market of ['US', 'DE', 'JP', 'MX'] as const) assert.doesNotThrow(() => new Function(`return async () => {${captureScript({ asin: 'B0HB8ZSCD2', market, zip: market === 'JP' ? '100-0001' : '10115', profile: '采集专用', shot: '/tmp/x.png' })}}`), market);
+  for (const extra of [statusScript('采集专用', 'DE'), verifyScript('采集专用', 'DE', 'B0HB8ZSCD2')]) assert.doesNotThrow(() => new Function(`return async () => {${extra}}`));
 });
 
 test('ego output is read from its marker line; anything else is an error', () => {

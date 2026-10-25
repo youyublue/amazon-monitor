@@ -82,6 +82,20 @@ export function captureScript({ asin, market, zip, profile, shot }: EgoRequest):
         for (let retry = 0; retry < 2 && raw.productLoaded && !raw.blocked && !zipShown(raw); retry++) { await page.waitForTimeout(3000); await open(url); raw = await read(); }
       } catch (error) { zipError = String(error && error.message || error).split("\\n")[0]; raw = await read(); }
     }
+    // Amazon can show another currency (amazon.de once showed JPY in ego); switch once to the marketplace
+    // currency through the page's own currency menu, as a shopper would. Amazon keeps the choice afterwards.
+    const currency = ${JSON.stringify(marketConfig[market].currency)};
+    const shown = await page.evaluate(${JSON.stringify(`document.querySelector('a[href^="#switch-currency="][aria-current="true"]')?.getAttribute('href') || ''`)});
+    if (raw.productLoaded && !raw.blocked && shown && shown !== "#switch-currency=" + currency) {
+      try {
+        await page.hover("#icp-nav-flyout", { label: "open currency menu" });
+        await page.waitForTimeout(800);
+        await page.click('a[href="#switch-currency=' + currency + '"]', { label: "choose marketplace currency" });
+        await page.waitForURL(u => String(u).includes("currency=" + currency), { timeout: 20000 });
+        await page.waitForTimeout(1500);
+        raw = await read();
+      } catch {}
+    }
     await page.screenshot({ path: ${JSON.stringify(shot)} });
     out({ raw, zipError });`);
 }
