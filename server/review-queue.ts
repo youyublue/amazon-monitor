@@ -26,8 +26,13 @@ export class ReviewQueue {
   lastFinished = 0; nextGap = 0; waitTimer: ReturnType<typeof setTimeout> | null = null;
   gapMs = () => 30000 + Math.floor(Math.random() * 30001);
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
+  // The last paused Beijing day of a marketplace, while it is still paused on `day`.
+  pausedUntil(market: ReviewMarket, day = dayInShanghai(new Date())) { const until = this.store.settings().reviewPausedUntil?.[market]; return until && until >= day ? until : null; }
   start(asin: string, kind: ReviewRun['kind'] = 'manual', slot: string | null = null) {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
+    const market = this.reviews.targets().find(t => t.asin === asin)?.market;
+    const until = market && this.pausedUntil(market, slot ? slot.slice(0, 10) : undefined);
+    if (until) throw new Error(`${marketConfig[market].label}评论暂停到 ${until.slice(5)}（亚马逊限制评论访问），到期后自动恢复`);
     if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
     const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
   }
@@ -154,7 +159,7 @@ export class ReviewQueue {
     if (Date.now() - this.lastFinished < this.nextGap) return;
     const settings = this.store.settings(); const slot = reviewSlot(now, settings.reviewTimes);
     if (!settings.enabled || !slot) return;
-    const target = this.reviews.targets().find(t => t.active && !(t.daily ? this.reviews.scheduledToday(t.asin, slot.slice(0, 10)) : this.reviews.scheduledInSlot(t.asin, slot)));
+    const target = this.reviews.targets().find(t => t.active && !this.pausedUntil(t.market, slot.slice(0, 10)) && !(t.daily ? this.reviews.scheduledToday(t.asin, slot.slice(0, 10)) : this.reviews.scheduledInSlot(t.asin, slot)));
     if (target) this.start(target.asin, 'scheduled', slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }

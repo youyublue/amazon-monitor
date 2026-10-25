@@ -11,6 +11,7 @@ export function normalizeSettings(stored: Partial<Settings>): Settings {
   const reviewTimes = stored.reviewTimes?.length ? [...new Set(stored.reviewTimes)].sort() : ['08:00', '20:00'];
   return { reviewTimes, zip: zips.US, deZip: zips.DE, time: stored.time ?? '00:00', priceIntervalHours: stored.priceIntervalHours ?? 2, enabled: stored.enabled ?? true, silent: stored.silent ?? true, timezone: 'Asia/Shanghai', zips,
     egoMarkets: markets.filter(m => stored.egoMarkets?.includes(m)), egoProfile: stored.egoProfile?.trim() || '采集专用',
+    reviewPausedUntil: Object.fromEntries(markets.filter(m => stored.reviewPausedUntil?.[m]).map(m => [m, stored.reviewPausedUntil![m]!])),
     egoReviewMarkets: markets.filter(m => stored.egoReviewMarkets?.includes(m)), egoReviewProfile: stored.egoReviewProfile?.trim() || '星图评论' };
 }
 export function validateSettings(value: unknown): Settings {
@@ -25,6 +26,7 @@ export function validateSettings(value: unknown): Settings {
   if (s.reviewTimes !== undefined && (!Array.isArray(s.reviewTimes) || !s.reviewTimes.length || s.reviewTimes.length > 4 || s.reviewTimes.some(t => typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) throw new Error('评论采集时间须为 1 到 4 个 HH:mm（北京时间）');
   if (s.egoMarkets !== undefined && (!Array.isArray(s.egoMarkets) || s.egoMarkets.some(m => !isMarket(m)))) throw new Error('ego 采集站点不正确');
   if (s.egoProfile !== undefined && (typeof s.egoProfile !== 'string' || s.egoProfile.trim().length > 40)) throw new Error('ego 资料名称须为 40 字以内');
+  if (s.reviewPausedUntil !== undefined && (typeof s.reviewPausedUntil !== 'object' || s.reviewPausedUntil === null || Object.entries(s.reviewPausedUntil).some(([m, d]) => !isMarket(m) || (d !== '' && (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)))))) throw new Error('评论暂停日期须为 YYYY-MM-DD');
   if (s.egoReviewMarkets !== undefined && (!Array.isArray(s.egoReviewMarkets) || s.egoReviewMarkets.some(m => !isMarket(m)))) throw new Error('ego 评论站点不正确');
   if (s.egoReviewProfile !== undefined && (typeof s.egoReviewProfile !== 'string' || s.egoReviewProfile.trim().length > 40)) throw new Error('ego 评论资料名称须为 40 字以内');
   if (s.egoReviewProfile?.trim() && s.egoReviewProfile.trim() === (s.egoProfile?.trim() || '采集专用')) throw new Error('评论资料要登录亚马逊，不能和价格采集资料相同');

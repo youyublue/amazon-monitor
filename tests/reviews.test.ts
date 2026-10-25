@@ -274,6 +274,19 @@ test('a target set to once a day is collected in the first slot of each day only
     reviews.setTargetDaily(asin, false); assert.equal(reviews.targets().find(t => t.asin === asin)!.daily, false);
   } finally { await queue.stop(); store.close(); }
 });
+test('a marketplace paused after an Amazon review limit is skipped until the day after its pause ends', async () => {
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  queue.gapMs = () => 0;
+  try {
+    store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '2026-10-28' } });
+    assert.deepEqual(store.settings().reviewPausedUntil, { US: '2026-10-28' });
+    queue.tick(new Date('2026-10-28T12:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin), null);
+    assert.throws(() => queue.start(asin), /美国站评论暂停到 10-28/);
+    queue.tick(new Date('2026-10-29T00:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin)!.slot, '2026-10-29T08:00');
+    assert.throws(() => store.setSettings({ ...store.settings(), reviewPausedUntil: { US: 'soon' } }), /暂停日期/);
+  } finally { await queue.stop(); store.close(); }
+});
 test('old once-a-day review schedules migrate to slots without blocking the new ones', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'review-slot-')); const file = path.join(dir, 'old.sqlite');
   let store = new Store(file); let reviews = new ReviewStore(store.db);
