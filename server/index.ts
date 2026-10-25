@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import seed from '../shared/seed.json' with { type: 'json' };
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
+import { EgoCollector, MarketRouter } from './ego-collector.ts';
 import { Queue } from './queue.ts';
 import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
@@ -42,7 +43,7 @@ const access = accessConfig(process.env, (() => { try { return execFileSync('scu
 const store = new Store(path.join(dataDir, 'monitor.sqlite')); store.seed(seed); const resumeAfterRestart = store.recover();
 const saveImage = (asin: string, screenshot: Uint8Array) => cacheProductImage(dataDir, asin, screenshot);
 const visitGate = new VisitGate(10000);
-const collector = new Collector(dataDir); const queue = new Queue(store, collector, saveImage, visitGate);
+const collector = new Collector(dataDir); const queue = new Queue(store, new MarketRouter(collector, new EgoCollector(dataDir)), saveImage, visitGate);
 const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover();
 const reviewQueue = new ReviewQueue(store, reviews, new ReviewCollector(dataDir), visitGate, () => Boolean(store.activeRun() || queue.processing));
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);

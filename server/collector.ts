@@ -291,13 +291,16 @@ export class Collector {
     const filename = path.join(shots, observation.day, `.capture-${randomUUID()}.png`);
     try {
       await mkdir(path.dirname(filename), { recursive: true });
-      if (this.background) await this.snapshotScreenshot(filename);
-      else await this.page!.screenshot({ path: filename, animations: 'disabled' });
+      await this.takeScreenshot(filename);
       const image = evidenceName(observation.day, observation.asin, await readFile(filename));
       await storeJpeg(filename, path.join(shots, image));
       observation.evidence = { image, ocr: [], warning: null, sources: {} };
     } catch { await rm(filename, { force: true }); observation.evidence = { image: '', ocr: [], warning: '本次截图保存失败；网页字段记录仍保留', sources: {} }; return observation; }
     try { return await this.recognizeEvidence(observation, filename); } finally { await rm(filename, { force: true }); }
+  }
+  async takeScreenshot(filename: string) {
+    if (this.background) await this.snapshotScreenshot(filename);
+    else await this.page!.screenshot({ path: filename, animations: 'disabled' });
   }
   async recognizeEvidence(observation: Observation, filename: string): Promise<Observation> {
     const image = observation.evidence!.image;

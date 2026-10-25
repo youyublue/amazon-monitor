@@ -29,7 +29,9 @@ export interface Product {
   // '' is the main catalogue (split into own / competitor); any other name is a separate table.
   productGroup?: string;
 }
-export interface Settings { zip: string; deZip: string; zips: Record<Market, string>; reviewTimes: string[]; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai' }
+export interface Settings { zip: string; deZip: string; zips: Record<Market, string>; reviewTimes: string[]; time: string; priceIntervalHours: 1 | 2 | 4 | 24; enabled: boolean; silent: boolean; timezone: 'Asia/Shanghai';
+  // Marketplaces whose price pages are read in the ego browser, in the named ego profile.
+  egoMarkets?: Market[]; egoProfile?: string }
 export interface Run {
   id: number; kind: 'manual' | 'scheduled'; day: string; status: 'running' | 'paused' | 'completed' | 'cancelled';
   pauseReason?: 'interrupted' | 'verification' | null;

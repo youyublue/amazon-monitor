@@ -98,7 +98,9 @@ export class Queue {
           this.store.saveObservation(observation, run.id);
           this.store.updateRun({ ...run, status: 'paused', pauseReason: 'verification',
             verificationMarkets: [...(run.verificationMarkets || []), product.market],
-            message: `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 打开采集浏览器，处理后检查目标商品页，再继续本轮采集` });
+            message: run.settings.egoMarkets?.includes(product.market)
+              ? `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 的 ego 浏览器「星图采集-${run.settings.egoProfile || '采集专用'}」空间里处理验证，再继续本轮采集`
+              : `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 打开采集浏览器，处理后检查目标商品页，再继续本轮采集` });
           this.store.db.exec('COMMIT');
         } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
         return;
