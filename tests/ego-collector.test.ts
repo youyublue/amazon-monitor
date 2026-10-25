@@ -40,6 +40,7 @@ test('the ego script opens the product in the named profile and never changes th
   assert.match(script, /p\.name === "采集专用"/);
   assert.match(script, /taskSpace\("星图采集-采集专用"/);
   assert.match(script, /space\.profileId !== profile\.id/);
+  assert.match(script, /space \? await taskSpace\(space\.id\)/);
   assert.match(script, /!raw\.signedIn && !zipShown\(raw\)/);
   assert.doesNotThrow(() => new Function(`return async () => {${script}}`));
 });

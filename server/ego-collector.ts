@@ -28,9 +28,10 @@ try {
   const profile = (await profiles()).find(p => p.name === ${JSON.stringify(profile)});
   if (!profile) { out({ error: ${JSON.stringify(`ego 浏览器里没有名为「${profile}」的资料，请先新建（不要登录亚马逊）`)} }); }
   else {
-    const task = await taskSpace(${JSON.stringify(egoSpaceName(profile))}, { profileId: profile.id });
-    const space = (await listTaskSpaces()).find(s => s.id === task.spaceId);
-    if (space && space.profileId !== profile.id) throw new Error(${JSON.stringify(`ego 空间「${egoSpaceName(profile)}」不在「${profile}」资料里，请在 ego 里关闭这个空间`)});
+    // A profile can only be given when the space is created; later runs resume the space by its id.
+    const space = (await listTaskSpaces()).find(s => s.name === ${JSON.stringify(egoSpaceName(profile))});
+    if (space && (space.ownership !== "agent" || space.profileId !== profile.id)) throw new Error(${JSON.stringify(`ego 里的「${egoSpaceName(profile)}」空间已交给你操作或不在「${profile}」资料里；处理完后请在 ego 里关闭这个空间，下次采集会自动重建`)});
+    const task = space ? await taskSpace(space.id) : await taskSpace(${JSON.stringify(egoSpaceName(profile))}, { profileId: profile.id });
     const page = task.page("p1");
     await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false }).catch(() => {});
     const open = async () => {
