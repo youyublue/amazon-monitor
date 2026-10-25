@@ -96,12 +96,15 @@ const germanMonths: Record<string, number> = { januar: 1, februar: 2, märz: 3, 
 const spanishMonths: Record<string, number> = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };
 // "Reviewed in the United States on May 3, 2025", "Bewertet in Deutschland am 9. Juni 2025",
 // "2026年10月14日に日本でレビュー済み", "Comentado en México el 15 de octubre de 2026".
+const englishMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 export function reviewDate(raw: string): string | null {
   const match = raw.match(/\bon\s+([A-Z][a-z]+\s+\d{1,2},\s+\d{4})\b/);
   if (match) {
     const value = new Date(`${match[1]} 12:00:00 UTC`);
     return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
   }
+  const english = raw.match(/\bon\s+(\d{1,2})\s+([A-Z][a-z]+)\s+(\d{4})\b/);
+  if (english) return calendarDay(Number(english[3]), englishMonths.indexOf(english[2].toLowerCase()) + 1, Number(english[1]));
   const german = raw.match(/(?:Rezension aus\s+.+?\s+vom|Bewertet in\s+.+?\s+am)\s+(\d{1,2})\.?\s*([\p{L}]+)\s+(\d{4})/iu);
   if (german) return calendarDay(Number(german[3]), germanMonths[german[2].toLowerCase()] ?? 0, Number(german[1]));
   const japanese = raw.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);

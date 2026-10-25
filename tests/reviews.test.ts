@@ -95,6 +95,10 @@ test('Japanese and Mexican targets are supported; their review text is parsed fr
   assert.equal(reviewStars('4.1/5'), 4.1);
   assert.equal(reviewStars('5つのうち4.1つ'), 4.1);
   assert.equal(reviewDate('2026年10月14日に日本でレビュー済み'), '2026-10-14');
+  // Amazon.de/.co.jp/.com.mx in English (the ego browser's account language): day before month.
+  assert.equal(reviewDate('Reviewed in Germany on 20 October 2026'), '2026-10-20');
+  assert.equal(reviewDate('Reviewed in Mexico on 3 May 2025'), '2025-05-03');
+  assert.equal(reviewDate('Reviewed in Japan on 31 February 2026'), null);
   assert.equal(reviewDate('2025年5月3日にアメリカ合衆国でレビュー済み'), '2025-05-03');
   assert.equal(reviewDate('2026年2月30日に日本でレビュー済み'), null);
   assert.equal(reviewKind('色: ホワイトAmazonで購入', 'テキスト', ''), 'VP');
