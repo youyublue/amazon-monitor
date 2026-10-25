@@ -19,24 +19,32 @@ export interface EgoRequest { asin: string; market: Market; zip: string; profile
 export interface EgoResult { raw?: RawPage; error?: string; zipError?: string; handedOff?: boolean; shot?: boolean; url?: string }
 
 // Every script runs inside `ego-browser nodejs`, not in this process: everything it needs is written into it.
-// The prelude finds (or creates) the collection space and its page; a space the user controls is left alone.
-function egoScript(profile: string, market: Market, body: string): string {
-  const read = `(${readProductPage.toString()})(${JSON.stringify(pageRules[market])})`;
-  const reject = marketConfig[market].cookieRejectLabel;
+// The prelude finds (or creates) the space and its page; a space the user controls is left alone.
+export function egoSpaceScript(profile: string, spaceName: string, body: string, missingProfile = `ego 浏览器里没有名为「${profile}」的资料，请先新建`): string {
   return `
 const out = (value) => console.log(${JSON.stringify(marker)} + JSON.stringify(value));
 try {
   const profile = (await profiles()).find(p => p.name === ${JSON.stringify(profile)});
-  if (!profile) throw new Error(${JSON.stringify(`ego 浏览器里没有名为「${profile}」的资料，请先新建（不要登录亚马逊）`)});
+  if (!profile) throw new Error(${JSON.stringify(missingProfile)});
   // A profile can only be given when the space is created; later runs resume the space by its id.
-  const space = (await listTaskSpaces()).find(s => s.name === ${JSON.stringify(egoSpaceName(profile))});
-  if (space && space.profileId !== profile.id) throw new Error(${JSON.stringify(`ego 里的「${egoSpaceName(profile)}」空间不在「${profile}」资料里，请在 ego 里关闭这个空间，下次采集会自动重建`)});
+  const space = (await listTaskSpaces()).find(s => s.name === ${JSON.stringify(spaceName)});
+  if (space && space.profileId !== profile.id) throw new Error(${JSON.stringify(`ego 里的「${spaceName}」空间不在「${profile}」资料里，请在 ego 里关闭这个空间，下次采集会自动重建`)});
   if (space && space.ownership !== "agent") out({ handedOff: true });
   else {
-    const task = space ? await taskSpace(space.id) : await taskSpace(${JSON.stringify(egoSpaceName(profile))}, { profileId: profile.id });
+    const task = space ? await taskSpace(space.id) : await taskSpace(${JSON.stringify(spaceName)}, { profileId: profile.id });
     const pages = await task.pages();
     const page = pages.find(p => p.label === "p1") || pages[0] || await task.newPage();
     await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false }).catch(() => {});
+${body}
+  }
+} catch (error) { out({ error: String(error && error.message || error).split("\\n")[0] }); }
+`;
+}
+
+function egoScript(profile: string, market: Market, body: string): string {
+  const read = `(${readProductPage.toString()})(${JSON.stringify(pageRules[market])})`;
+  const reject = marketConfig[market].cookieRejectLabel;
+  return egoSpaceScript(profile, egoSpaceName(profile), `
     const open = async (url) => {
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
       await page.waitForLoadState().catch(() => {});
@@ -50,10 +58,7 @@ try {
         await page.waitForTimeout(900);
       }
     };
-${body}
-  }
-} catch (error) { out({ error: String(error && error.message || error).split("\\n")[0] }); }
-`;
+${body}`, `ego 浏览器里没有名为「${profile}」的资料，请先新建（不要登录亚马逊）`);
 }
 
 export function captureScript({ asin, market, zip, profile, shot }: EgoRequest): string {

@@ -13,10 +13,10 @@ import { chromeCacheLimit } from './collector.ts';
 import { activatePid, chromePid, frontmostPid, hidePid } from './focus.ts';
 
 interface RawReviewEntry { reviewId: string; author: string; title: string; body: string; ratingRaw: string; dateRaw: string; variant: string; badges: string; hasMedia: boolean }
-interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; histogram: string[]; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
+export interface RawReviewPage { status: ReviewPage['status']; title: string; productAsin: string | null; averageRaw: string; ratingsRaw: string; writtenRaw: string; filters: ReviewFilters; histogram: string[]; entries: RawReviewEntry[]; hasNext: boolean; listLoaded: boolean }
 // Each marketplace's own language and time zone, as a shopper there would have.
 const browserOptions = (market: ReviewMarket, visible: boolean) => ({ channel: 'chrome', headless: !visible, locale: marketConfig[market].locale, timezoneId: marketConfig[market].timezoneId, viewport: { width: 1440, height: 1000 }, chromiumSandbox: true, args: [chromeCacheLimit] });
-const captchaText = /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch|表示されている文字を入力|ロボットではないこと|Introduce los caracteres|Escribe los caracteres|no eres un robot/i;
+export const captchaText = /enter the characters you see|verify you are (?:a )?human|robot check|automated access|Geben Sie die Zeichen|bestätigen Sie.*Mensch|表示されている文字を入力|ロボットではないこと|Introduce los caracteres|Escribe los caracteres|no eres un robot/i;
 
 // Only semantic fields are returned. Page URLs, HTML, account navigation and voting
 // attributes can contain login/CSRF tokens and are deliberately never retained.
