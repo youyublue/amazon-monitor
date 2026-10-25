@@ -92,14 +92,14 @@ export class Queue {
         } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }
         continue;
       }
-      if (marketConfig[product.market].requiresVisible && observation.status === 'blocked' && !run.verificationMarkets?.includes(product.market)) {
+      if ((marketConfig[product.market].requiresVisible || run.settings.egoMarkets?.includes(product.market)) && observation.status === 'blocked' && !run.verificationMarkets?.includes(product.market)) {
         this.store.db.exec('BEGIN');
         try {
           this.store.saveObservation(observation, run.id);
           this.store.updateRun({ ...run, status: 'paused', pauseReason: 'verification',
             verificationMarkets: [...(run.verificationMarkets || []), product.market],
             message: run.settings.egoMarkets?.includes(product.market)
-              ? `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 的 ego 浏览器「星图采集-${run.settings.egoProfile || '采集专用'}」空间里处理验证，再继续本轮采集`
+              ? `${asin} ${marketConfig[product.market].label}再次出现访问验证。请点“在服务 Mac 打开验证页”，到 ego 浏览器「星图采集-${run.settings.egoProfile || '采集专用'}」空间处理验证后点「交还给 Agent」，再继续本轮采集`
               : `${asin} ${marketConfig[product.market].label}再次出现访问验证。请在服务 Mac 打开采集浏览器，处理后检查目标商品页，再继续本轮采集` });
           this.store.db.exec('COMMIT');
         } catch (e) { this.store.db.exec('ROLLBACK'); throw e; }

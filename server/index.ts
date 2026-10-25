@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import seed from '../shared/seed.json' with { type: 'json' };
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
-import { EgoCollector, MarketRouter } from './ego-collector.ts';
+import { EgoCollector, LookupRouter, MarketRouter, handedOffMessage } from './ego-collector.ts';
 import { Queue } from './queue.ts';
 import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
@@ -34,6 +34,7 @@ import { publicSite } from './public-site.ts';
 import { ReviewEvents } from './review-events.ts';
 import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
+import type { Market } from '../shared/types.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
@@ -43,15 +44,20 @@ const access = accessConfig(process.env, (() => { try { return execFileSync('scu
 const store = new Store(path.join(dataDir, 'monitor.sqlite')); store.seed(seed); const resumeAfterRestart = store.recover();
 const saveImage = (asin: string, screenshot: Uint8Array) => cacheProductImage(dataDir, asin, screenshot);
 const visitGate = new VisitGate(10000);
-const collector = new Collector(dataDir); const queue = new Queue(store, new MarketRouter(collector, new EgoCollector(dataDir)), saveImage, visitGate);
+const collector = new Collector(dataDir);
+const ego = new EgoCollector(dataDir, () => store.settings().egoProfile || '采集专用');
+const onEgo = (market: Market) => Boolean(store.settings().egoMarkets?.includes(market));
+// Verification pages are handled in the browser that collects that marketplace.
+const browserFor = (market: Market) => onEgo(market) ? ego : collector;
+const queue = new Queue(store, new MarketRouter(collector, ego), saveImage, visitGate);
 const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover();
 const reviewQueue = new ReviewQueue(store, reviews, new ReviewCollector(dataDir), visitGate, () => Boolean(store.activeRun() || queue.processing));
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const sales = new SalesStore(store.db);
 const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => salesProducts(store), rules: () => sales.rules(), client: () => { const config = lingxingConfig(dataDir); return config ? new LingXing(config) : null; } });
-const imageWorker = new ProductImageWorker(store, new Collector(path.join(dataDir, 'image-worker')), saveImage, visitGate);
-const reviewImageWorker = new ReviewImageWorker(store, reviews, new Collector(path.join(dataDir, 'review-image-worker')), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
+const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
+const reviewImageWorker = new ReviewImageWorker(store, reviews, new LookupRouter(new Collector(path.join(dataDir, 'review-image-worker')), ego, () => store.settings().egoMarkets || []), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
 const accounts = new Accounts(store.db);
 // What the page needs to know about who is signed in: role and switched-on permissions.
@@ -176,7 +182,8 @@ app.post('/api/runs/resume', async (_req, res) => {
   if (run?.pauseReason === 'verification') {
     const asin = run.asins[run.nextIndex];
     const market = store.products(true).find(product => product.asin === asin)?.market || 'US';
-    const browser = await collector.verificationStatus(asin, market);
+    const browser = await browserFor(market).verificationStatus(asin, market);
+    if ('handedOff' in browser && browser.handedOff) throw new Error(handedOffMessage(store.settings().egoProfile || '采集专用'));
     if (!browser.open || !browser.visible || !browser.pages.some(page => page.state === 'product' && page.asin === asin)) {
       throw new Error('采集浏览器尚未显示目标商品页，请先在服务 Mac 处理验证并点击“检查采集窗口”');
     }
@@ -191,7 +198,7 @@ app.post('/api/browser/open', async (_req, res) => {
   const asin = run?.asins[run.nextIndex];
   const market = store.products(true).find(p => p.asin === asin)?.market || 'US';
   if (run?.status === 'paused' && asin) {
-    res.json({ ok: true, asin, market, ...await collector.openForVerification(asin, market) });
+    res.json({ ok: true, asin, market, ...await browserFor(market).openForVerification(asin, market) });
     return;
   }
   await collector.open(market, true);
@@ -203,7 +210,7 @@ app.get('/api/browser/status', async (_req, res) => {
   if (run?.status !== 'paused') throw new Error('当前没有等待验证的采集任务');
   const asin = run.asins[run.nextIndex];
   const market = store.products(true).find(p => p.asin === asin)?.market || 'US';
-  res.json({ runId: run.id, asin, market, ...await collector.verificationStatus(asin, market) });
+  res.json({ runId: run.id, asin, market, ...await browserFor(market).verificationStatus(asin, market) });
 });
 app.get('/api/export', async (req, res) => {
   const { from, to, days } = range(req.query);
@@ -244,7 +251,7 @@ const onListening = () => {
     // Start the hidden German/Mexican browsers now, while the user is starting the service,
     // so scheduled runs never show a window or take focus later.
     const settings = store.settings();
-    const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible).map(p => p.market))];
+    const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible && !onEgo(p.market)).map(p => p.market))];
     if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
   }
   if (process.env.MONITOR_NO_SCHEDULE !== '1') syncCatalog();

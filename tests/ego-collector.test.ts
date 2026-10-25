@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { EgoCollector, MarketRouter, egoScript, parseEgoOutput } from '../server/ego-collector.ts';
+import { EgoCollector, LookupRouter, MarketRouter, captureScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
 import { normalizeSettings, validateSettings } from '../server/settings.ts';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 
@@ -35,12 +35,14 @@ test('only the marketplaces switched to ego go to ego; the rest stay on Chrome',
 });
 
 test('the ego script opens the product in the named profile and never changes the address while signed in', () => {
-  const script = egoScript({ asin: 'B0HB8ZSCD2', market: 'MX', zip: '06600', profile: '采集专用', shot: '/tmp/x.png' });
+  const script = captureScript({ asin: 'B0HB8ZSCD2', market: 'MX', zip: '06600', profile: '采集专用', shot: '/tmp/x.png' });
   assert.match(script, /https:\/\/www\.amazon\.com\.mx\/dp\/B0HB8ZSCD2/);
   assert.match(script, /p\.name === "采集专用"/);
   assert.match(script, /taskSpace\("星图采集-采集专用"/);
   assert.match(script, /space\.profileId !== profile\.id/);
   assert.match(script, /space \? await taskSpace\(space\.id\)/);
+  // A space the user is operating (after a hand-off) is never taken back by the program.
+  assert.match(script, /space\.ownership !== "agent"\) out\(\{ handedOff: true \}\)/);
   assert.match(script, /!raw\.signedIn && !zipShown\(raw\)/);
   assert.doesNotThrow(() => new Function(`return async () => {${script}}`));
 });
@@ -64,4 +66,33 @@ test('an ego page becomes an observation with its screenshot; a signed-in profil
     ego.lastVisit = 0; ego.run = async () => '__STARMAP_EGO__{"error":"ego 浏览器里没有名为「采集专用」的资料"}';
     await assert.rejects(() => ego.capture('B0HB8ZSCD2', settings(['MX']), 'MX'), /没有名为「采集专用」/);
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('a collection space the user is still operating is recorded as a verification page, not taken back', async () => {
+  const ego = new EgoCollector(mkdtempSync(path.join(tmpdir(), 'ego-'))); ego.lastVisit = 0;
+  ego.run = async () => '__STARMAP_EGO__{"handedOff":true}';
+  const o = await ego.capture('B0HB8ZSCD2', { ...settings(['JP']), egoProfile: '星图采集' }, 'JP');
+  assert.equal(o.status, 'blocked'); assert.match(o.error || '', /星图采集-星图采集.*交还给 Agent/);
+  ego.run = async () => '__STARMAP_EGO__{"handedOff":true}';
+  assert.equal((await ego.verificationStatus('B0HB8ZSCD2', 'JP')).handedOff, true);
+});
+
+test('the verification check reads the collection page without navigating, then hands the space over to open it', async () => {
+  const ego = new EgoCollector('/tmp/ego-status-test', () => '星图采集'); const scripts: string[] = [];
+  ego.run = async (script: string) => { scripts.push(script); return `__STARMAP_EGO__${JSON.stringify({ raw: raw() })}`; };
+  const status = await ego.verificationStatus('B0HB8ZSCD2', 'MX');
+  assert.equal(status.pages[0].state, 'product'); assert.doesNotMatch(scripts[0], /await open\(/);
+  ego.run = async () => `__STARMAP_EGO__${JSON.stringify({ raw: raw({ blocked: true, productLoaded: false }) })}`;
+  assert.equal((await ego.verificationStatus('B0HB8ZSCD2', 'MX')).pages[0].state, 'verification');
+  assert.match(statusScript('星图采集', 'MX'), /"星图采集-星图采集"/);
+  assert.match(verifyScript('星图采集', 'MX', 'B0HB8ZSCD2'), /await task\.handOff\(\)/);
+});
+
+test('main-image lookups follow the current ego markets', async () => {
+  const calls: string[] = []; let egoMarkets: Market[] = ['MX'];
+  const fake = (name: string) => ({ lookupImage: async (asin: string) => { calls.push(`${name}:${asin}`); return null; }, close: async () => {} });
+  const router = new LookupRouter(fake('chrome'), fake('ego'), () => egoMarkets);
+  await router.lookupImage('B0MX', 'MX'); await router.lookupImage('B0US', 'US');
+  egoMarkets = ['MX', 'US']; await router.lookupImage('B0US', 'US');
+  assert.deepEqual(calls, ['ego:B0MX', 'chrome:B0US', 'ego:B0US']);
 });
