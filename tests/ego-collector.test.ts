@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { EgoCollector, LookupRouter, MarketRouter, captureScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
+import { EgoCollector, LookupRouter, MarketRouter, captureScript, lookupScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
 import { normalizeSettings, validateSettings } from '../server/settings.ts';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 
@@ -89,6 +89,10 @@ test('the verification check reads the collection page without navigating, then 
   assert.equal((await ego.verificationStatus('B0HB8ZSCD2', 'MX')).pages[0].state, 'verification');
   assert.match(statusScript('星图采集', 'MX'), /"星图采集-星图采集"/);
   assert.match(verifyScript('星图采集', 'MX', 'B0HB8ZSCD2'), /await task\.handOff\(\)/);
+});
+
+test('the main image is clipped in page coordinates', () => {
+  assert.match(lookupScript({ asin: 'B0HB8ZSCD2', market: 'JP', profile: '采集专用', shot: '/tmp/x.png' }), /y: r\.y \+ scrollY/);
 });
 
 test('main-image lookups follow the current ego markets', async () => {

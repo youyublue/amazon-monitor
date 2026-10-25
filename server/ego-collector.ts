@@ -112,7 +112,7 @@ export function lookupScript({ asin, market, profile, shot }: Omit<EgoRequest, '
     const raw = await read();
     let shot = false;
     if (raw.productLoaded && !raw.blocked && raw.selectedAsin === ${JSON.stringify(asin)} && raw.image) {
-      const box = await page.evaluate("(() => { const e = [...document.querySelectorAll('#landingImage')].find(i => i.getBoundingClientRect().width > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()");
+      const box = await page.evaluate("(() => { const e = [...document.querySelectorAll('#landingImage')].find(i => i.getBoundingClientRect().width > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })()");
       if (box && box.width > 0) { await page.screenshot({ path: ${JSON.stringify(shot)}, clip: box }); shot = true; }
     }
     out({ raw, shot });`);

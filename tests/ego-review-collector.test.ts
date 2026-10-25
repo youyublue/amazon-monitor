@@ -15,6 +15,8 @@ test('every generated review script is valid JavaScript for ego', () => {
     assert.doesNotThrow(() => new Function(`return async () => {${source}}`));
   assert.match(loadScript('星图评论', asin, 'US', 1, []), /taskSpace\("星图评论-星图评论"/);
   assert.match(loginScript('星图评论', asin, 'US', 1), /await task\.handOff\(\)/);
+  // ego screenshot clips are in page coordinates: element boxes must include the scroll offset.
+  assert.match(shotScript('星图评论', { summary: '/tmp/s.png', reviews: [] }, false), /y: r\.y \+ scrollY/);
 });
 
 test('reviews stay on Chrome until switched on, and need a profile other than the price profile', () => {

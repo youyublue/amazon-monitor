@@ -68,13 +68,14 @@ export function loadScript(profile: string, asin: string, market: ReviewMarket, 
 // written-review count of the whole listing family (format filter switched to all formats).
 export function shotScript(profile: string, shots: { summary: string | null; reviews: [string, string][] }, family: boolean): string {
   return script(profile, `
+    // ego screenshot clips are in page (document) coordinates, not window coordinates.
     const clip = async (selector, file) => {
-      const box = await page.evaluate("(() => { const e = [...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x => x.getClientRects().length > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()");
+      const box = await page.evaluate("(() => { const e = [...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x => x.getClientRects().length > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })()");
       if (!box || box.width <= 0) return false;
       // An element taller than the window gets a taller viewport for its screenshot.
       if (box.height > 960) {
         await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: Math.ceil(box.height) + 40, deviceScaleFactor: 1, mobile: false });
-        const again = await page.evaluate("(() => { const e = [...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x => x.getClientRects().length > 0); e.scrollIntoView({ block: 'start' }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()");
+        const again = await page.evaluate("(() => { const e = [...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x => x.getClientRects().length > 0); e.scrollIntoView({ block: 'start' }); const r = e.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })()");
         await page.screenshot({ path: file, clip: again });
         await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       } else await page.screenshot({ path: file, clip: box });
