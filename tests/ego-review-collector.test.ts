@@ -19,13 +19,13 @@ test('every generated review script is valid JavaScript for ego', () => {
   assert.match(shotScript('星图评论', { summary: '/tmp/s.png', reviews: [] }, false), /y: r\.y \+ scrollY/);
 });
 
-test('reviews stay on Chrome until switched on, and need a profile other than the price profile', () => {
-  assert.equal(normalizeSettings({}).egoReviews, false); assert.equal(normalizeSettings({}).egoReviewProfile, '星图评论');
+test('reviews stay on Chrome until a marketplace is switched on, and need a profile other than the price profile', () => {
+  assert.deepEqual(normalizeSettings({}).egoReviewMarkets, []); assert.equal(normalizeSettings({}).egoReviewProfile, '星图评论');
   assert.throws(() => validateSettings({ ...normalizeSettings({}), egoProfile: '星图采集', egoReviewProfile: '星图采集' }), /不能和价格采集资料相同/);
-  const calls: string[] = []; let on = false;
+  const calls: string[] = [];
   const fake = (name: string) => ({ openForLogin: async () => {}, close: async () => {}, capture: async () => { calls.push(name); return { status: 'login' } as never; } });
-  const router = new ReviewRouter(fake('chrome'), fake('ego'), () => on);
-  void router.capture(asin, 1, true, 'US'); on = true; void router.capture(asin, 1, true, 'US');
+  const router = new ReviewRouter(fake('chrome'), fake('ego'), market => market !== 'US');
+  void router.capture(asin, 1, true, 'US'); void router.capture(asin, 1, true, 'DE');
   assert.deepEqual(calls, ['chrome', 'ego']);
 });
 

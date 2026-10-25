@@ -203,13 +203,13 @@ interface ReviewClient {
   checkReview?(asin: string, reviewId: string, market: ReviewMarket, silent: boolean): Promise<{ status: ReviewLinkStatus; image: string | null }>;
   capture(asin: string, page: number, silent: boolean, market: ReviewMarket, options?: { known?: Map<string, string> }): Promise<ReviewPage>;
 }
-// Reviews follow the current settings: the ego review profile when switched on, otherwise the review Chrome.
+// Reviews follow the current settings per marketplace: the ego review profile when switched on, otherwise the review Chrome.
 export class ReviewRouter implements ReviewClient {
-  chrome: ReviewClient; ego: ReviewClient; useEgo: () => boolean;
-  constructor(chrome: ReviewClient, ego: ReviewClient, useEgo: () => boolean) { this.chrome = chrome; this.ego = ego; this.useEgo = useEgo; }
-  get current() { return this.useEgo() ? this.ego : this.chrome; }
-  openForLogin(asin: string, page: number, market: ReviewMarket) { return this.current.openForLogin(asin, page, market); }
+  chrome: ReviewClient; ego: ReviewClient; useEgo: (market: ReviewMarket) => boolean;
+  constructor(chrome: ReviewClient, ego: ReviewClient, useEgo: (market: ReviewMarket) => boolean) { this.chrome = chrome; this.ego = ego; this.useEgo = useEgo; }
+  client(market: ReviewMarket) { return this.useEgo(market) ? this.ego : this.chrome; }
+  openForLogin(asin: string, page: number, market: ReviewMarket) { return this.client(market).openForLogin(asin, page, market); }
   async close() { await this.chrome.close(); await this.ego.close(); }
-  checkReview(asin: string, reviewId: string, market: ReviewMarket, silent: boolean) { return this.current.checkReview!(asin, reviewId, market, silent); }
-  capture(asin: string, page: number, silent: boolean, market: ReviewMarket, options?: { known?: Map<string, string> }) { return this.current.capture(asin, page, silent, market, options); }
+  checkReview(asin: string, reviewId: string, market: ReviewMarket, silent: boolean) { return this.client(market).checkReview!(asin, reviewId, market, silent); }
+  capture(asin: string, page: number, silent: boolean, market: ReviewMarket, options?: { known?: Map<string, string> }) { return this.client(market).capture(asin, page, silent, market, options); }
 }

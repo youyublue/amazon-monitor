@@ -52,7 +52,7 @@ const onEgo = (market: Market) => Boolean(store.settings().egoMarkets?.includes(
 const browserFor = (market: Market) => onEgo(market) ? ego : collector;
 const queue = new Queue(store, new MarketRouter(collector, ego), saveImage, visitGate);
 const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover();
-const reviewQueue = new ReviewQueue(store, reviews, new ReviewRouter(new ReviewCollector(dataDir), new EgoReviewCollector(dataDir, () => store.settings().egoReviewProfile || '星图评论'), () => Boolean(store.settings().egoReviews)), visitGate, () => Boolean(store.activeRun() || queue.processing));
+const reviewQueue = new ReviewQueue(store, reviews, new ReviewRouter(new ReviewCollector(dataDir), new EgoReviewCollector(dataDir, () => store.settings().egoReviewProfile || '星图评论'), (market) => Boolean(store.settings().egoReviewMarkets?.includes(market))), visitGate, () => Boolean(store.activeRun() || queue.processing));
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const sales = new SalesStore(store.db);

@@ -618,3 +618,4 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .ego-markets{border:1px solid var(--border);border-radius:var(--radius-control);padding:8px 12px 10px;margin:4px 0;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
 .ego-markets legend{padding:0 4px}
 .ego-markets .field-label{flex-basis:100%;margin:6px 0 0}
+.ego-legend-line{flex-basis:100%;font-size:13px;color:var(--text-2);margin-top:6px}
