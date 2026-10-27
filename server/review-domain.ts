@@ -30,13 +30,13 @@ export function reviewStars(raw: string): number | null {
   return Number.isFinite(value) && value >= 1 && value <= 5 ? value : null;
 }
 // Share of each star level from the histogram's labels: "5 stars represent 71%", "4 Sterne … 12 %",
-// "レビューの50％に星5つが付いています", "El 67% de las reseñas tienen 5 estrellas".
+// "レビューの50％に星5つが付いています", "El 67% de las reseñas tienen 5 estrellas", "66 Prozent der Bewertungen haben 5 Sterne".
 export function starShares(labels: string[]): Record<string, number | null> {
   const stars: Record<string, number | null> = { '5': null, '4': null, '3': null, '2': null, '1': null };
   for (const label of labels) {
     const text = label.replace(/％/g, '%');
     const starFirst = text.match(/([1-5])\s*(?:stars?|Sterne?)\b[^%]{0,120}?(\d+(?:[.,]\d+)?)\s*%/i);
-    const shareFirst = text.match(/(\d+(?:[.,]\d+)?)\s*%[^%]{0,60}?(?:星\s*([1-5])\s*つ|\b([1-5])\s*estrellas?\b)/i);
+    const shareFirst = text.match(/(\d+(?:[.,]\d+)?)\s*(?:%|Prozent\b|percent\b)[^%]{0,60}?(?:星\s*([1-5])\s*つ|\b([1-5])\s*(?:estrellas?|Sterne?|stars?)\b)/i);
     const star = starFirst?.[1] ?? shareFirst?.[2] ?? shareFirst?.[3]; const share = starFirst?.[2] ?? shareFirst?.[1];
     const value = share === undefined ? NaN : Number(share.replace(',', '.'));
     if (star && Number.isFinite(value) && value <= 100) stars[star] = value;

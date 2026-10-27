@@ -121,6 +121,8 @@ test('Japanese and Mexican targets are supported; their review text is parsed fr
   assert.deepEqual(starShares(['El 67% de las reseñas tienen 5 estrellas', 'El 18% de las reseñas tienen 4 estrellas']), { '5': 67, '4': 18, '3': null, '2': null, '1': null });
   // English and German histograms still read the same way
   assert.deepEqual(starShares(['5 stars represent 71% of rating', '4 Sterne machen 12 % aller Bewertungen aus']), { '5': 71, '4': 12, '3': null, '2': null, '1': null });
+  // amazon.de labels its histogram share-first, even when the page itself is shown in English
+  assert.deepEqual(starShares(['66 Prozent der Bewertungen haben 5 Sterne', '7 Prozent der Bewertungen haben 1 Sterne', '17 percent of reviews have 4 stars']), { '5': 66, '4': 17, '3': null, '2': null, '1': 7 });
   assert.equal(verifiedPurchase('Verified Purchase'), true); assert.equal(verifiedPurchase('Verifizierter Kauf'), true); assert.equal(verifiedPurchase('Vine'), false);
 });
 test('existing review targets migrate to US without losing their records', () => {
