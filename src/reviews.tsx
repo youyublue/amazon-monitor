@@ -67,7 +67,7 @@ function ReviewHealth({ data, rows }: { data: ReviewDashboard | null; rows: Revi
   const latest = runs.reduce<string | null>((max, r) => { const at = r.finishedAt || r.startedAt; return at && (!max || at > max) ? at : max; }, null);
   const tally = (status: ReviewRun['status']) => runs.filter(r => r.status === status).length;
   if (!data) return <>正在读取…</>;
-  return <>{data.schedule.enabled ? `下次采集 ${nextSlot(data.schedule.times)}` : '自动采集已关闭'}{Object.entries(data.schedule.paused || {}).map(([m, until]) => <span key={m} className="neg"> · {marketLabel(m as ReviewMarket)}评论暂停到 {until!.slice(5)}</span>)}{latest && <> · 最近 {shortStamp(latest)}：全部留存 {tally('completed')} · 部分 {tally('partial')}{tally('failed') ? <> · <span className="neg">失败 {tally('failed')}</span></> : null}</>}</>;
+  return <>{data.schedule.enabled ? `下次采集 ${nextSlot(data.schedule.times)}` : '自动采集已关闭'}{Object.entries(data.schedule.paused || {}).map(([m, until]) => <span key={m} className="neg"> · {marketLabel(m as ReviewMarket)}{until === '2099-12-31' ? '评论暂停中（等手动恢复）' : `评论暂停到 ${until!.slice(5)}`}</span>)}{latest && <> · 最近 {shortStamp(latest)}：全部留存 {tally('completed')} · 部分 {tally('partial')}{tally('failed') ? <> · <span className="neg">失败 {tally('failed')}</span></> : null}</>}</>;
 }
 // Colours of one model sit together under the model's name; models with a single colour share one grid.
 function ReviewProductGrid({ rows, selected, choose }: { rows: ReviewOverviewRow[]; selected: string; choose: (asin: string) => void }) {

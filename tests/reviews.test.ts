@@ -284,9 +284,14 @@ test('a marketplace paused after an Amazon review limit is skipped until the day
     store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '2026-10-28' } });
     assert.deepEqual(store.settings().reviewPausedUntil, { US: '2026-10-28' });
     queue.tick(new Date('2026-10-28T12:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin), null);
-    assert.throws(() => queue.start(asin), /美国站评论暂停到 10-28/);
+    assert.throws(() => queue.start(asin, 'scheduled', '2026-10-28T20:00'), /美国站评论暂停到 10-28/);
+    store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '2099-12-31' } });
+    assert.throws(() => queue.start(asin), /美国站评论已暂停.*取消暂停后恢复/);
+    store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '2026-10-28' } });
     queue.tick(new Date('2026-10-29T00:30:00Z')); await queue.processing; assert.equal(reviews.lastRun(asin)!.slot, '2026-10-29T08:00');
     assert.throws(() => store.setSettings({ ...store.settings(), reviewPausedUntil: { US: 'soon' } }), /暂停日期/);
+    // A half-typed year from the date picker ("0202") is not a real pause date.
+    assert.throws(() => store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '0202-01-01' } }), /暂停日期/);
   } finally { await queue.stop(); store.close(); }
 });
 test('old once-a-day review schedules migrate to slots without blocking the new ones', () => {

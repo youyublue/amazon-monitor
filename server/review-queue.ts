@@ -32,7 +32,7 @@ export class ReviewQueue {
     if (this.processing) throw new Error('评论采集正在收尾，请稍候');
     const market = this.reviews.targets().find(t => t.asin === asin)?.market;
     const until = market && this.pausedUntil(market, slot ? slot.slice(0, 10) : undefined);
-    if (until) throw new Error(`${marketConfig[market].label}评论暂停到 ${until.slice(5)}（亚马逊限制评论访问），到期后自动恢复`);
+    if (until) throw new Error(until === '2099-12-31' ? `${marketConfig[market].label}评论已暂停（亚马逊限制评论访问），在采集设置里取消暂停后恢复` : `${marketConfig[market].label}评论暂停到 ${until.slice(5)}（亚马逊限制评论访问），到期后自动恢复`);
     if (this.mainBusy()) throw new Error('价格采集正在运行或暂停，请完成后再采集评论');
     const run = this.reviews.createRun(asin, kind, this.store.settings().silent, slot ? slot.slice(0, 10) : undefined, slot); this.launch(); return run;
   }
