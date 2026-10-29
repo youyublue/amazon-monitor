@@ -56,7 +56,7 @@ export class ReviewImageWorker {
           console.warn(`${target.market} ${asin} 评论商品主图获取失败：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }
       }
-    } finally { await this.collector.close(); }
+    } finally { await this.visitGate.run(() => this.collector.close()); }
   }
   async stop() {
     this.stopping = true;

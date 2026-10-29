@@ -45,12 +45,15 @@ export class Queue {
     return this.start('manual', asins);
   }
   launch() {
-    this.processing = this.visitGate.run(() => this.process()).catch(error => {
-      const run = this.store.activeRun();
-      if (run) this.store.updateRun({ ...run, status: 'paused', pauseReason: 'verification', message: `采集已暂停：${error instanceof Error ? error.message.split('\n')[0] : String(error)}` });
-    }).finally(async () => {
+    // The browser is closed inside the gate, so no other visit can be on it when it closes.
+    this.processing = this.visitGate.run(async () => {
+      try { await this.process(); } catch (error) {
+        const run = this.store.activeRun();
+        if (run) this.store.updateRun({ ...run, status: 'paused', pauseReason: 'verification', message: `采集已暂停：${error instanceof Error ? error.message.split('\n')[0] : String(error)}` });
+      }
       const run = this.store.activeRun();
       if (run?.status !== 'paused' || run.pauseReason === 'interrupted') await this.collector.close();
+    }).finally(() => {
       this.processing = null;
       this.startWaiting();
     });

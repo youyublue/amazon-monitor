@@ -73,3 +73,10 @@ test('a removed review is proven by its own link and keeps the screenshot', asyn
   ego.run = async () => reply({ seen: { httpStatus: 200, hasReview: true, login: false, captcha: false, notFound: false }, shot: false });
   assert.deepEqual(await ego.checkReview(asin, 'R1AAA', 'US'), { status: 'live', image: null });
 });
+
+test('the review space is finished after each product', async () => {
+  const scripts: string[] = []; const ego = new EgoReviewCollector('/tmp', () => '星图评论');
+  ego.run = async (script: string) => { scripts.push(script); return '__STARMAP_EGO__{"ok":true}'; };
+  await ego.close();
+  assert.equal(scripts.length, 1); assert.match(scripts[0], /"星图评论-星图评论"/); assert.match(scripts[0], /finish\(/);
+});

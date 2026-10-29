@@ -5,7 +5,7 @@ import type { ReviewEntry, ReviewLinkStatus, ReviewMarket, ReviewPage, ReviewSum
 import { allReviewFilters, exactReviewCount, expandAllReviews, fullReviewLimit, incrementalDone, ratingOnlyEstimate, reviewDate, reviewHost, reviewKind, reviewLinkStatus, reviewMode, reviewSignature, reviewStars, reviewUrl, starShares, verifiedPurchase } from './review-domain.ts';
 import { captchaText, readReviewPage, type RawReviewPage } from './review-collector.ts';
 import { dayInShanghai } from './domain.ts';
-import { egoSpaceScript, parseEgoOutput, runEgo } from './ego-collector.ts';
+import { egoSpaceScript, finishSpace, parseEgoOutput, runEgo } from './ego-collector.ts';
 
 // Review pages need a signed-in Amazon account, so they use their own ego profile (never the price profile).
 export const egoReviewSpaceName = (profile: string) => `星图评论-${profile}`;
@@ -140,7 +140,7 @@ export class EgoReviewCollector {
     const result = await this.ask(loginScript(this.profile(), asin, market, page));
     if (result.handedOff) throw new Error(reviewHandedOffMessage(this.profile()));
   }
-  async close() {}
+  async close() { await finishSpace(this.run, egoReviewSpaceName(this.profile())); }
   async checkReview(asin: string, reviewId: string, market: ReviewMarket = 'US'): Promise<{ status: ReviewLinkStatus; image: string | null }> {
     if (!/^R[A-Z0-9]+$/.test(reviewId)) return { status: 'unknown', image: null };
     const image = this.shotName(asin, new Date().toISOString());

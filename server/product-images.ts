@@ -80,7 +80,7 @@ export class ProductImageWorker {
           console.warn(`${asin} 自动获取主图失败：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }
       }
-    } finally { await this.collector.close(); }
+    } finally { await this.visitGate.run(() => this.collector.close()); }
   }
   async stop() {
     this.stopping = true;

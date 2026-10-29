@@ -91,3 +91,22 @@ test('invalid reused image path falls back to fetching the correct ASIN', async 
     assert.match(reviews.targets().find(t => t.asin === asin)?.image || '', /^\/review-product-images\/US-B0GDXV2KJ4\.png\?v=\d+$/);
   } finally { await worker.stop(); store.close(); rmSync(directory, { recursive: true }); }
 });
+
+test('the lookup browser is closed only once no other visit holds the browser', async () => {
+  const { VisitGate } = await import('../server/visit-gate.ts');
+  const store = new Store(':memory:'); const gate = new VisitGate(); const events: string[] = [];
+  let release!: () => void; let held!: Promise<void>;
+  const worker = new ProductImageWorker(store, {
+    // A price run asks for the browser while the lookup is still on it.
+    async lookupImage() { events.push('lookup'); held = gate.run(() => { events.push('run'); return new Promise<void>(resolve => { release = resolve; }); }); return null; },
+    async close() { events.push('close'); },
+  }, async () => '', gate);
+  try {
+    store.addProducts([asin]);
+    const done = worker.enqueue([asin]);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(events, ['lookup', 'run']);
+    release(); await held; await done;
+    assert.deepEqual(events, ['lookup', 'run', 'close']);
+  } finally { store.close(); }
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { EgoCollector, LookupRouter, MarketRouter, captureScript, lookupScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
+import { EgoCollector, LookupRouter, MarketRouter, captureScript, finishScript, lookupScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
 import { normalizeSettings, validateSettings } from '../server/settings.ts';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 
@@ -102,4 +102,17 @@ test('main-image lookups follow the current ego markets', async () => {
   await router.lookupImage('B0MX', 'MX'); await router.lookupImage('B0US', 'US');
   egoMarkets = ['MX', 'US']; await router.lookupImage('B0US', 'US');
   assert.deepEqual(calls, ['ego:B0MX', 'chrome:B0US', 'ego:B0US']);
+});
+
+test('after a run the collection space is finished so no Amazon page keeps running, unless the user holds it', async () => {
+  const source = finishScript('星图采集-星图采集');
+  assert.doesNotThrow(() => new Function(`return async () => {${source}}`));
+  assert.match(source, /ownership === "agent"/); assert.match(source, /finish\(\{ keep: \[\] \}\)/);
+  assert.doesNotMatch(source, /taskSpace\("星图采集/);
+  const scripts: string[] = []; const ego = new EgoCollector('/tmp', () => '星图采集');
+  ego.run = async (script: string) => { scripts.push(script); return '__STARMAP_EGO__{"ok":true}'; };
+  await ego.close(); await ego.shutdown();
+  assert.equal(scripts.length, 2); assert.match(scripts[0], /"星图采集-星图采集"/);
+  ego.run = async () => { throw new Error('ego 未运行'); };
+  await ego.close();
 });

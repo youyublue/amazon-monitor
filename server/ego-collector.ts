@@ -41,6 +41,21 @@ ${body}
 `;
 }
 
+// Ends the space after a run: its last Amazon page would otherwise keep running scripts until the next run.
+// A space the user holds is left alone, and a missing one is not created.
+export function finishScript(spaceName: string): string {
+  return `
+const out = (value) => console.log(${JSON.stringify(marker)} + JSON.stringify(value));
+try {
+  const space = (await listTaskSpaces()).find(s => s.name === ${JSON.stringify(spaceName)});
+  if (space && space.ownership === "agent") await (await taskSpace(space.id)).finish({ keep: [] });
+  out({ ok: true });
+} catch (error) { out({ error: String(error && error.message || error).split("\\n")[0] }); }
+`;
+}
+// Closing must never fail a run: an ego that is not running has nothing left open.
+export const finishSpace = (run: (script: string) => Promise<string>, spaceName: string) => run(finishScript(spaceName)).then(() => {}, () => {});
+
 function egoScript(profile: string, market: Market, body: string): string {
   const read = `(${readProductPage.toString()})(${JSON.stringify(pageRules[market])})`;
   const reject = marketConfig[market].cookieRejectLabel;
@@ -217,8 +232,8 @@ export class EgoCollector extends Collector {
   }
   async captureMainImage(): Promise<Buffer> { throw new Error('ego 采集的主图由主图任务单独获取'); }
   async open() {}
-  async close() {}
-  async shutdown() {}
+  async close() { await finishSpace(this.run, egoSpaceName(this.profile())); }
+  async shutdown() { await this.close(); }
 }
 
 interface CaptureClient { capture(asin: string, settings: Settings, market: Market): Promise<Observation>; captureMainImage?(): Promise<Uint8Array>; open(market?: Market, visible?: boolean): Promise<void>; close(): Promise<void>; shutdown?(): Promise<void> }
