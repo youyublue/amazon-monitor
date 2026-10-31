@@ -67,6 +67,17 @@ test('daily activity retains an earlier LD after a later ordinary price, but exc
     assert.equal(store.daily('2026-09-18', '2026-09-18')[0].lowestPrice?.priceCents, 12999);
   } finally { store.close(); }
 });
+test('daily cells reclassify an old Mexican pending badge without changing its saved payload', () => {
+  const store = new Store(':memory:'); const asin = 'B0DXPXTD87';
+  try {
+    store.addProducts([asin], { [asin]: 'MX' });
+    const old = store.saveObservation({ ...failedObservation(asin, '06600', '', 'complete', '2026-10-30T01:00:00Z', 'MX'),
+      priceCents: 419900, currency: 'MXN', activity: 'active', promotionTypes: ['UNCLASSIFIED'], dealText: 'Promoción', error: null });
+    const [cell] = store.daily('2026-10-30', '2026-10-30');
+    assert.deepEqual(cell.observedPromotions, [{ type: 'PROMOTION', observedAt: old.capturedAt, priceCents: 419900, currency: 'MXN' }]);
+    assert.deepEqual(store.observations(asin, '2026-10-30')[0].promotionTypes, ['UNCLASSIFIED']);
+  } finally { store.close(); }
+});
 test('daily minimum uses valid coupon and checkout evidence across captures, while ratings stay recent', () => {
   const store = new Store(':memory:'); const asin = 'B0HB8ZSCD2';
   try {

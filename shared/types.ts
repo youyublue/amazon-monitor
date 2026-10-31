@@ -1,7 +1,7 @@
 import type { Permissions, Role } from './roles.ts';
 import type { BsrRank } from './catalog.ts';
 export type Activity = 'active' | 'none' | 'unknown';
-export type PromotionType = 'BD' | 'LD' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'GIFT' | 'UNCLASSIFIED';
+export type PromotionType = 'BD' | 'LD' | 'LIMITED_DEAL' | 'PROMOTION' | 'PRIME_DISCOUNT' | 'COUPON' | 'CODE' | 'CHECKOUT' | 'GIFT' | 'UNCLASSIFIED';
 export type Market = 'US' | 'DE' | 'JP' | 'MX';
 export type Currency = 'USD' | 'EUR' | 'JPY' | 'MXN';
 export type ObservationStatus = 'complete' | 'partial' | 'failed' | 'blocked' | 'mismatch';

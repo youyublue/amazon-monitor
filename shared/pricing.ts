@@ -30,5 +30,5 @@ export function promotionColorType(o: Observation): PromotionType | null {
   if (o.memberPriceCents !== null && (!estimate || o.memberPriceCents <= estimate.cents)) return 'PRIME_DISCOUNT';
   if (estimate) return estimate.source === 'code' ? 'CODE' : estimate.source === 'checkout' ? 'CHECKOUT' : 'COUPON';
   const types = observedPromotionTypes(o);
-  return (['LD', 'BD', 'PRIME_DISCOUNT', 'COUPON', 'CODE', 'CHECKOUT', 'GIFT', 'UNCLASSIFIED'] as const).find(type => types.includes(type)) || null;
+  return (['LD', 'BD', 'PRIME_DISCOUNT', 'COUPON', 'CODE', 'CHECKOUT', 'LIMITED_DEAL', 'PROMOTION', 'GIFT', 'UNCLASSIFIED'] as const).find(type => types.includes(type)) || null;
 }

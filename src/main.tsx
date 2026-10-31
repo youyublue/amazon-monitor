@@ -27,8 +27,8 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai'
 const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
 const clockTime = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
-const legendTypes = ['PRIME_DISCOUNT', 'COUPON', 'LD', 'BD', 'CODE', 'CHECKOUT', 'GIFT', 'UNCLASSIFIED'] as const;
-const legendLabels: Record<typeof legendTypes[number], string> = { PRIME_DISCOUNT: 'Prime', COUPON: 'Coupon', LD: 'LD', BD: 'BD', CODE: '折扣码', CHECKOUT: '结账优惠', GIFT: '赠品', UNCLASSIFIED: '待核实' };
+const legendTypes = ['PRIME_DISCOUNT', 'COUPON', 'LD', 'BD', 'LIMITED_DEAL', 'PROMOTION', 'CODE', 'CHECKOUT', 'GIFT', 'UNCLASSIFIED'] as const;
+const legendLabels: Record<typeof legendTypes[number], string> = { PRIME_DISCOUNT: 'Prime', COUPON: 'Coupon', LD: 'LD', BD: 'BD', LIMITED_DEAL: '限时优惠', PROMOTION: '站内促销', CODE: '折扣码', CHECKOUT: '结账优惠', GIFT: '赠品', UNCLASSIFIED: '待核实' };
 const activity = { active: '有活动', none: '未发现活动', unknown: '活动未知' };
 const status = { complete: '完整记录', partial: '部分字段缺失', failed: '采集失败', blocked: '待人工验证', mismatch: '口径核验失败' };
 type BrowserStatus = { runId: number; asin: string; market: Market; open: boolean; visible: boolean; pages: { index: number; selected: boolean; state: 'product' | 'verification' | 'other' | 'loading'; url: string; asin: string | null; location: string; price: string }[] };

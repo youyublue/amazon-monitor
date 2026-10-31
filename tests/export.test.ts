@@ -95,6 +95,20 @@ test('Excel shows the earlier LD as the daily lowest while retaining its activit
     assert.match(String(sheet.getCell('N3').value), /评分采集于/);
   } finally { store.close(); }
 });
+test('Excel shows a historical Mexican Promoción as a broad promotion, with its original price', async () => {
+  const store = new Store(':memory:'); const asin = 'B0DXPXTD87';
+  try {
+    store.addProducts([asin], { [asin]: 'MX' });
+    store.saveObservation({ ...failedObservation(asin, '06600', '', 'complete', '2026-10-30T01:00:00Z', 'MX'),
+      priceCents: 419900, currency: 'MXN', activity: 'active', promotionTypes: ['UNCLASSIFIED'], dealText: 'Promoción', error: null });
+    const buffer = await exportWorkbook(store.products(), ['2026-10-30'], store.daily('2026-10-30', '2026-10-30'));
+    const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    const sheet = workbook.getWorksheet('竞品活动')!;
+    assert.equal(sheet.getCell('C3').value, 4199);
+    assert.equal(sheet.getCell('L3').value, '站内促销');
+    assert.match(String(sheet.getCell('K3').value), /Promoción/);
+  } finally { store.close(); }
+});
 test('Japanese rows use yen, link to amazon.co.jp and keep the points text', async () => {
   const o = { ...failedObservation('B0DZ2D6P65', '100-0001', '', 'complete', '2026-10-13T01:00:00Z', 'JP'), id: 1, priceCents: 2183100, currency: 'JPY' as const, pointsText: '218pt (1%)', pointsRate: 1, rating: 4.1, ratingsCount: 195, error: null };
   const buffer = await exportWorkbook([{ asin: o.asin, market: 'JP', title: 'ILIFE', image: null, active: true, removed: false, note: '', createdAt: o.capturedAt, brand: 'ILIFE', brandSource: 'auto' }], [o.day], [{ asin: o.asin, day: o.day, selected: o, latest: o, attempts: 1 }]);

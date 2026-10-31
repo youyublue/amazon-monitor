@@ -9,7 +9,7 @@
   --chart:#1d5fbf;
   --radius:8px;--radius-control:6px;--control-h:36px;--bar-h:52px;--tabs-h:40px;--tools-h:56px;
   /* Activity types: the one colour rule users rely on. */
-  --type-bd:#b42346;--type-ld:#b94316;--type-prime:#1658a8;--type-coupon:#146c43;--type-code:#6840a7;--type-checkout:#147278;--type-gift:#8a5a00;--type-unclassified:#596a62;
+  --type-bd:#b42346;--type-ld:#b94316;--type-limited-deal:#935312;--type-promotion:#8b3b72;--type-prime:#1658a8;--type-coupon:#146c43;--type-code:#6840a7;--type-checkout:#147278;--type-gift:#8a5a00;--type-unclassified:#596a62;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   font-size:14px;line-height:20px;color:var(--text);background:var(--bg);
   font-synthesis:none;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
@@ -187,6 +187,8 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 /* Activity type inks, shared by price colours, tags, legend dots and history cards */
 .type-bd,.promotion-tone-bd{--type-ink:var(--type-bd);--promotion-ink:var(--type-bd)}
 .type-ld,.promotion-tone-ld{--type-ink:var(--type-ld);--promotion-ink:var(--type-ld)}
+.type-limited_deal,.promotion-tone-limited_deal{--type-ink:var(--type-limited-deal);--promotion-ink:var(--type-limited-deal)}
+.type-promotion,.promotion-tone-promotion{--type-ink:var(--type-promotion);--promotion-ink:var(--type-promotion)}
 .type-prime_discount,.promotion-tone-prime_discount{--type-ink:var(--type-prime);--promotion-ink:var(--type-prime)}
 .type-coupon,.promotion-tone-coupon{--type-ink:var(--type-coupon);--promotion-ink:var(--type-coupon)}
 .type-code,.promotion-tone-code{--type-ink:var(--type-code);--promotion-ink:var(--type-code)}
