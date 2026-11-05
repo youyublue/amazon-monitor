@@ -11,6 +11,7 @@ import { thumbUrl } from '../shared/thumb';
 import { roleLabels as roleNames } from '../shared/roles';
 import { AccountsPanel, PasswordDialog } from './accounts';
 import { SalesPanel, SalesSettings } from './sales';
+import { AliExpressPanel } from './aliexpress';
 import { isSalesChannel, type SalesChannel } from '../shared/sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
@@ -104,6 +105,9 @@ function History({ product, day, close }: { product: Product; day: string; close
 }
 function App() {
   const [view, setView] = useState<'overview' | 'reviews' | 'sales' | 'accounts'>('overview');
+  // The AliExpress tab sits beside the Amazon marketplaces in 前台监控.
+  const [aliOpen, setAliOpen] = useState(() => { try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ } }, [aliOpen]);
   const [salesMarket, setSalesMarket] = useState<SalesChannel>(() => { try { const saved = localStorage.getItem('asin-diary:sales-site'); return isSalesChannel(saved) ? saved : 'US'; } catch { return 'US'; } }); const [passwordOpen, setPasswordOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<{ asin: string; reviewId: string | null; nonce: number } | null>(null);
   const [data, setData] = useState<Dashboard | null>(null);
@@ -321,13 +325,14 @@ function App() {
     <main>
       {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
         <div className="page-heading"><div><h1>前台监控</h1>{(nextRun || finding) && <p className="finding">{nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}{nextRun && finding ? ' · ' : ''}{finding}</p>}</div>
-          <div className="heading-actions">
+          {!aliOpen && <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
             <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>
             <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !marketProducts.length} title={`依次采集${marketConfig[market].label}所有监控中的 ASIN（${marketProducts.length} 个）`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketConfig[market].label}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${marketConfig[market].shortLabel}`}</button>
-          </div></div>
+          </div>}</div>
         {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')} aria-label="关闭错误提示">×</button></div>}
-        <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={market === m ? 'selected' : ''} aria-current={market === m ? 'page' : undefined} onClick={() => { setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{marketCount(m)}</span></button>)}</nav>
+        <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{marketCount(m)}</span></button>)}<button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button></nav>
+        {aliOpen ? <AliExpressPanel superAdmin={isSuperAdmin}/> : <>
         {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}>
           <div className="run-info">
             <strong>{run.status === 'running' ? '正在更新观察记录' : run.pauseReason === 'verification' ? '等待站点访问验证' : '采集已暂停'}</strong>
@@ -369,7 +374,7 @@ function App() {
           <div className="table-scroll" ref={scrollRef}><table className="data-table"><thead><tr><th scope="col" className="product-cell">商品</th>{shownDays.map(day => <th scope="col" className={day === data?.today ? 'today' : ''} key={day}>{md(day)}{day === data?.today ? ' 今天' : ''}</th>)}</tr></thead><tbody>
             {products.map(product => <tr key={product.asin}>{productCell(product)}{shownDays.map(day => dailyCell(product, day))}</tr>)}
           </tbody></table>{!data && <div className="empty-message">正在读取…</div>}{data && !products.length && <div className="empty-message">没有匹配的商品</div>}</div>
-        </section>
+        </section></>}
       </div>}
     </main>{notice && <div className="toast" role="status">{notice}</div>}
     {dialog === 'add' && <Modal title="新增关注商品" close={closeAdd}>

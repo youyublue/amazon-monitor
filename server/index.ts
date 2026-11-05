@@ -33,6 +33,10 @@ import { salesApi, salesProducts } from './sales-api.ts';
 import { LingXing, lingxingConfig } from './lingxing.ts';
 import { publicSite } from './public-site.ts';
 import { ReviewEvents } from './review-events.ts';
+import { AliStore } from './aliexpress-store.ts';
+import { AliQueue } from './aliexpress-queue.ts';
+import { EgoAliClient } from './ego-aliexpress.ts';
+import { aliexpressApi } from './aliexpress-api.ts';
 import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
 import type { Market } from '../shared/types.ts';
@@ -59,6 +63,9 @@ const sales = new SalesStore(store.db);
 const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => salesProducts(store), rules: () => sales.rules(), client: () => { const config = lingxingConfig(dataDir); return config ? new LingXing(config) : null; } });
 const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new LookupRouter(new Collector(path.join(dataDir, 'review-image-worker')), ego, () => store.settings().egoMarkets || []), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
+// AliExpress prices: read in ego with the price profile, after the Amazon and review runs (same visit gate).
+const aliStore = new AliStore(store.db);
+const aliQueue = new AliQueue(aliStore, new EgoAliClient(dataDir, () => store.settings().egoProfile || '采集专用'), visitGate, { otherBusy: () => Boolean(store.activeRun() || queue.processing || reviews.activeRun() || reviewQueue.processing) });
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
 const accounts = new Accounts(store.db);
 // What the page needs to know about who is signed in: role and switched-on permissions.
@@ -228,6 +235,7 @@ app.get('/api/export', async (req, res) => {
 });
 reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
 salesApi(app, { store, reviews, sales, sync: salesSync, dataDir });
+aliexpressApi(app, aliStore, aliQueue, dataDir);
 app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {
   const file = await thumbnailFile(dataDir, String(req.params[0]), String(req.params[1]));
   if (!file) { res.status(404).json({ error: '图片不存在' }); return; }
@@ -260,7 +268,7 @@ const onListening = () => {
     // Every newly added product is checked once right away, however it was added.
     try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
   }
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); salesSync.start(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
 };
 const server = app.listen(port, access.host, onListening);
 const localServer = access.lan ? app.listen(port, '127.0.0.1', onListening) : null;
@@ -271,5 +279,5 @@ const onServerError = (error: Error) => { console.error('启动失败：', error
 server.on('error', onServerError);
 localServer?.on('error', onServerError);
 let exiting = false;
-async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
+async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

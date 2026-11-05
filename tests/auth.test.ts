@@ -126,3 +126,14 @@ test('admins with account rights manage members only; the last super admin canno
     assert.throws(() => accounts.setDisabled('boss', true), /最后一个超级管理员/);
   } finally { store.close(); }
 });
+
+test('AliExpress actions use the same permissions as Amazon ones; its settings are for the super admin', () => {
+  assert.equal(permissionFor('GET', '/api/aliexpress', {}), null);
+  assert.equal(permissionFor('POST', '/api/aliexpress/products', {}), 'add');
+  assert.equal(permissionFor('PATCH', '/api/aliexpress/products/3', {}), 'edit');
+  assert.equal(permissionFor('DELETE', '/api/aliexpress/products/3', {}), 'remove');
+  assert.equal(permissionFor('POST', '/api/aliexpress/runs', {}), 'collect');
+  assert.equal(permissionFor('POST', '/api/aliexpress/runs/resume', {}), 'collect');
+  assert.equal(permissionFor('POST', '/api/aliexpress/verify', {}), 'collect');
+  assert.equal(permissionFor('PUT', '/api/aliexpress/settings', {}), 'unknown');
+});
