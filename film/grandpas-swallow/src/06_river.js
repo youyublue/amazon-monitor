@@ -23,33 +23,37 @@ function paintSky(ctx, o) {
   const P = new Painter(ctx, 3, 1);
   for (let i = 0; i < 600; i++) { const x = P.rnd(0, W), y = P.rnd(y0, hz); P.stroke(x - 30, y, x + 30, y + P.rnd(-3, 3), P.rnd(8, 16), mixc(c.mid, c.top, clamp((hz - y) / (hz - y0))), 0.08); }
 }
-// big summer cumulus towers; `lit` is the direction of the sun (screen)
+// big summer cumulus towers; painted soft on their own layer, lit from `cloudLight`
 function paintClouds(ctx, o) {
-  const g = o.g, P = new Painter(ctx, o.cloudSeed ?? 21, 1), sc = o.cloudS ?? 1;
+  const g = o.g, sc = o.cloudS ?? 1;
   const list = o.clouds || [[420, o.hz - 40, 1.0], [1180, o.hz - 20, 1.25], [1700, o.hz - 70, 0.8]];
   const lit = norm2(o.cloudLight || [0.6, -0.5]);
+  const shadow = mixc(hex('#a9b8cf'), hex('#b49cb2'), g), body = mixc(hex('#e9eef4'), hex('#f3dcc8'), g), hi = mixc(hex('#ffffff'), hex('#ffe6b8'), g);
   for (const [cx, base, s0] of list) {
-    const s = s0 * sc;
-    const shadow = mixc(hex('#aab6cc'), hex('#b9a3b4'), g), body = mixc(hex('#eef2f6'), hex('#f7e3cf'), g), hi = mixc(hex('#ffffff'), hex('#ffe8bf'), g);
+    const s = s0 * sc, R = mulberry32(Math.floor(cx * 7 + base));
     const puffs = [];
-    const R = mulberry32(Math.floor(cx * 7 + base));
-    // stacked billows narrowing upward
-    for (let lvl = 0; lvl < 6; lvl++) {
-      const n = 6 - lvl, wy = base - lvl * 70 * s, ww = (260 - lvl * 32) * s;
-      for (let i = 0; i < n; i++) puffs.push([cx + (i / (n - 1 || 1) - .5) * ww * 1.4 + (R() - .5) * 40 * s, wy - R() * 30 * s, (60 + R() * 50 - lvl * 4) * s]);
+    for (let lvl = 0; lvl < 5; lvl++) {
+      const n = 5 - lvl, wy = base - 40 * s - lvl * 78 * s, ww = (300 - lvl * 46) * s;
+      for (let i = 0; i < n; i++) puffs.push([cx + (n === 1 ? 0 : (i / (n - 1) - .5) * ww * 1.3) + (R() - .5) * 50 * s, wy - R() * 26 * s, (78 + R() * 46 - lvl * 6) * s]);
     }
-    // flat base
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, W, base + 10 * s); ctx.clip();
-    for (const [x, y, r] of puffs) P.blob(x, y + 14 * s, r, r * 0.9, shadow, 1, 0, 0.12, 16);
-    for (const [x, y, r] of puffs) P.blob(x + lit[0] * r * 0.25, y + lit[1] * r * 0.25, r * 0.86, r * 0.8, body, 0.95, 0, 0.14, 16);
-    for (const [x, y, r] of puffs) P.blob(x + lit[0] * r * 0.45, y + lit[1] * r * 0.45, r * 0.5, r * 0.42, hi, 0.75, 0, 0.2, 14);
-    ctx.restore();
-    // soften with brush strokes along the base
-    for (let i = 0; i < 40; i++) { const x = cx + (P.r() - .5) * 420 * s, y = base + P.rnd(-8, 8) * s; P.stroke(x - 40 * s, y, x + 40 * s, y, 10 * s, shadow, 0.25); }
+    const bx = cx - 520 * s, by = base - 560 * s, bw = 1040 * s, bh = 600 * s;
+    const c = mkCanvas(Math.ceil(bw), Math.ceil(bh)), x = c.getContext('2d');
+    x.translate(-bx, -by);
+    x.save(); x.beginPath(); x.rect(bx, by, bw, base - by + 4 * s); x.clip();
+    for (const [px, py, r] of puffs) { x.fillStyle = rgb(shadow); x.beginPath(); x.arc(px, py + 10 * s, r, 0, TAU); x.fill(); }
+    for (const [px, py, r] of puffs) {
+      const gx = px + lit[0] * r * 0.45, gy = py + lit[1] * r * 0.45, gr = x.createRadialGradient(gx, gy, r * 0.1, px, py, r * 1.05);
+      gr.addColorStop(0, rgb(hi)); gr.addColorStop(0.45, rgb(body)); gr.addColorStop(1, rgb(body, 0));
+      x.fillStyle = gr; x.beginPath(); x.arc(px, py, r, 0, TAU); x.fill();
+    }
+    x.restore();
+    const P = new Painter(x, Math.floor(cx), 1);
+    for (let i = 0; i < 60; i++) { const [px, py, r] = puffs[i % puffs.length], a = Math.atan2(lit[1], lit[0]) + (P.r() - .5) * 1.6; const ex = px + Math.cos(a) * r * 0.7, ey = py + Math.sin(a) * r * 0.7; P.stroke(ex - 14 * s, ey, ex + 14 * s, ey - 4 * s, 9 * s, hi, 0.18); }
+    for (let i = 0; i < 30; i++) { const xx = cx + (P.r() - .5) * 600 * s, yy = base - P.rnd(2, 30) * s; P.stroke(xx - 40 * s, yy, xx + 40 * s, yy, 12 * s, shadow, 0.22); }
+    ctx.drawImage(blurCanvas(c, 1.8), bx, by);
   }
-  // thin high streaks
-  for (let i = 0; i < 6; i++) { const x = P.rnd(0, W), y = P.rnd(60, o.hz - 300); P.stroke(x - 120, y, x + 120, y - 6, 9, [255, 255, 255], 0.18, 0.05); }
+  const P = new Painter(ctx, o.cloudSeed ?? 21, 1);
+  for (let i = 0; i < 6; i++) { const x = P.rnd(0, W), y = P.rnd(60, o.hz - 300); P.stroke(x - 120, y, x + 120, y - 6, 9, [255, 255, 255], 0.16, 0.05); }
 }
 // far bank: the county town across the river, low tiled roofs, a few concrete blocks, trees
 function paintFarBank(ctx, o) {

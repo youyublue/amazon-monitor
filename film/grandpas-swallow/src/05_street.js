@@ -6,7 +6,7 @@ function worldView(cam, m = 40) { const hw = W / 2 / cam.s, hh = H / 2 / cam.s; 
 function toScr(cam, p) { return [(p[0] - cam.x) * cam.s + W / 2, (p[1] - cam.y) * cam.s + H / 2]; }
 
 const ST = {
-  chair: [30, 20], bike: { rear: [-20, -33], front: [-133, -33] }, kite: [58, -192],
+  chair: [30, 20], bike: { rear: [-20, -33], front: [-133, -33] }, kite: [58, -187],
   door: [170, 270], doorTop: -200, eave: -216, sign: [292, -190, 84, 34], window: [-215, -218, 135, 120]
 };
 
@@ -166,7 +166,7 @@ function doorway(ctx, k) {
   fillPoly(ctx, ellipsePts(x0 + 60, -100, 6, 3, 10), 'rgba(220,210,190,0.35)');
   ctx.restore();
   // frame
-  P.wash([[x0 - 9, yt - 9], [x1 + 9, yt - 9], [x1 + 9, 0], [x1, 0], [x1, yt], [x0, yt], [x0, 0], [x0 - 9, 0]], hex('#6b4c37'), { size: 5, alpha: 0.3, vary: 20 });
+  P.wash([[x0 - 9, yt - 9], [x1 + 9, yt - 9], [x1 + 9, 0], [x1, 0], [x1, yt], [x0, yt], [x0, 0], [x0 - 9, 0]], hex('#6b4c37'), { size: 12, alpha: 0.3, vary: 20, max: 400 });
   // folded door leaf (green, worn) inside the right jamb
   P.wash([[x1 - 22, yt + 4], [x1 - 2, yt + 2], [x1 - 2, -2], [x1 - 22, -4]], hex('#4f7d63'), { size: 5, alpha: 0.3 });
   // threshold stone
@@ -455,30 +455,31 @@ function applyShade(ctx, cam, o) {
   // dapples: small sharp ellipses on the ground, rounder and larger on the wall
   const r = mulberry32(o.dappleSeed ?? 5), s = cam.s;
   const spots = [];
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 170; i++) {
     const wx = -900 + r() * 1500, wy = -650 + r() * 1050, onGround = wy > 0;
-    if (r() < 0.45 && !onGround) continue;
-    const p = toScr(cam, [wx, wy]), rad = (onGround ? 3 + r() * 9 : 4 + r() * 11) * s;
+    if (r() < 0.5 && !onGround) continue;
+    const p = toScr(cam, [wx, wy]), rad = (onGround ? 4 + r() * 10 : 5 + r() * 12) * s;
     if (p[0] < -rad || p[0] > W + rad || p[1] < -rad || p[1] > H + rad) continue;
-    spots.push([p[0], p[1], rad, onGround ? 0.42 : 0.85, r() * 0.6 - 0.3]);
-    if (r() < 0.5) spots.push([p[0] + rad * (r() * 2 - 1) * 1.4, p[1] + rad * (r() * 2 - 1) * 0.6, rad * (0.3 + r() * 0.4), onGround ? 0.42 : 0.85, 0]);
+    spots.push([p[0], p[1], rad, onGround ? 0.42 : 0.7, r() * 0.6 - 0.3]);
+    if (r() < 0.7) spots.push([p[0] + rad * (r() * 2 - 1) * 1.4, p[1] + rad * (r() * 2 - 1) * 0.6, rad * (0.3 + r() * 0.4), onGround ? 0.42 : 0.85, 0]);
   }
   mx.globalCompositeOperation = 'destination-out';
   for (const [x, y, rad, sq, rot] of spots) {
     const g = mx.createRadialGradient(x, y, 0, x, y, rad);
-    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.72, 'rgba(0,0,0,0.92)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, 'rgba(0,0,0,0.9)'); g.addColorStop(0.6, 'rgba(0,0,0,0.75)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     mx.fillStyle = g; mx.save(); mx.translate(x, y); mx.rotate(rot); mx.scale(1, sq); mx.translate(-x, -y); mx.fillRect(x - rad, y - rad, rad * 2, rad * 2); mx.restore();
   }
   // soft edge
   const soft = blurCanvas(m, 2.5);
   // multiply the painting with a cool teal shade colour through the mask
   const tint = mkCanvas(W, H), tx = tint.getContext('2d');
-  tx.drawImage(soft, 0, 0); tx.globalCompositeOperation = 'source-in'; tx.fillStyle = o.shadeColor || '#86a9ad'; tx.fillRect(0, 0, W, H);
+  tx.drawImage(soft, 0, 0); tx.globalCompositeOperation = 'source-in'; tx.fillStyle = o.shadeColor || '#9dc0c0'; tx.fillRect(0, 0, W, H);
   ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(tint, 0, 0); ctx.restore();
   // sunlit areas get a little warm bloom
   const sun = mkCanvas(W, H), sx = sun.getContext('2d');
   sx.fillStyle = '#ffd98a'; sx.fillRect(0, 0, W, H); sx.globalCompositeOperation = 'destination-out'; sx.drawImage(soft, 0, 0);
-  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.55; ctx.drawImage(sun, 0, 0); ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.7; ctx.drawImage(sun, 0, 0); ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.18; ctx.fillStyle = '#fff4dc'; ctx.fillRect(0, 0, W, H); ctx.restore();
   ST.shadeMask = soft;
 }
 

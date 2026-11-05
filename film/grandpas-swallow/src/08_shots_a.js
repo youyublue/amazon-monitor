@@ -53,9 +53,17 @@ function longShadow(ctx, drawFn, gy, k, q, col = 'rgb(40,46,90)', a = 0.32, box 
   ctx.setTransform(1, 0, k, q, -k * gy, gy * (1 - q));
   ctx.drawImage(SHADOW_CAN, 0, 0, bw, bh, bx, by, bw, bh); ctx.restore();
 }
+// small wooden stool (板凳) the grandpa brings to the river; x,y = ground point under its centre
+function drawStool(ctx, x, y, s, env, h = 24) {
+  const wood = rgb(mulc(hex('#9a6c40'), env.tint)), dark = rgb(mulc(hex('#6b4826'), env.tint)), lc = '#3a2412', lw = Math.max(1.2, s * 0.35);
+  for (const [dx, dz] of [[-13, -4], [12, -4], [-14, 4], [13, 4]]) { const a = [x + dx * s, y - h * s + dz * s * 0.4], b = [x + (dx * 1.1) * s, y + dz * s * 0.4]; ink(ctx, [a, b], { w: 2.6 * s, color: dz < 0 ? dark : wood, taper: [0, 0], min: 1, press: 0 }); }
+  ink(ctx, [[x - 13 * s, y - h * 0.45 * s], [x + 13 * s, y - h * 0.45 * s]], { w: 1.6 * s, color: dark, taper: [0, 0], min: 1, press: 0 });
+  const top = [[x - 17 * s, y - h * s - 2.6 * s], [x + 17 * s, y - h * s - 2.6 * s], [x + 17 * s, y - h * s], [x - 17 * s, y - h * s]];
+  fillPoly(ctx, top, wood); ink(ctx, top.concat([top[0]]), { w: lw, color: lc, taper: [0.05, 0.05], min: 0.7 });
+}
 function fadeBlack(ctx, a) { if (a <= 0) return; ctx.fillStyle = `rgba(0,0,0,${clamp(a)})`; ctx.fillRect(0, 0, W, H); }
 // environment presets
-const ENV_SHADE = () => charEnv({ tint: hex('#cddcdc'), shade: hex('#56729c'), shadeAmt: 0.32, L: norm2([-0.5, -0.85]) });
+const ENV_SHADE = () => charEnv({ tint: hex('#d9e6e2'), shade: hex('#56729c'), shadeAmt: 0.3, L: norm2([-0.5, -0.85]) });
 function envRiver(g, o = {}) {
   return charEnv(Object.assign({ tint: mixc(hex('#fffaf0'), hex('#ffdcae'), g), shade: mixc(hex('#7489b3'), hex('#7b6aa8'), g), shadeAmt: 0.3 + g * 0.1,
     rim: g > 0.35 ? mixc(hex('#fff0c0'), hex('#ffbe6e'), g) : null, rimW: 0.5 + g * 0.6, L: norm2([0.85, -0.45 + g * 0.2]), shadowD: 1 + g * 0.3 }, o));
@@ -116,9 +124,9 @@ function shot(o) { SHOTS.push(o); }
 // SH01 · ECU: spokes slowing, sun glinting, grandpa tightens the last nut
 shot({ id: 'wheel', dur: 3.2,
   setup() {
-    const cam = { x: -20, y: -38, s: 15 };
+    const cam = { x: ST.bike.front[0] + 6, y: ST.bike.front[1] + 3, s: 15 };
     this.cam = cam;
-    const L = buildStreetLayers({ x: -20, y: -60, s: 4 }, { props: false });
+    const L = buildStreetLayers({ x: -140, y: -60, s: 4 }, { props: false });
     this.bg = blurCanvas(L.back, 9);
   },
   draw(ctx, lt) {
@@ -130,9 +138,9 @@ shot({ id: 'wheel', dur: 3.2,
     const T = 2.3, w0 = 9;
     const tt = Math.min(lt, T), ang = w0 * (tt - tt * tt / (2 * T)) + 0.3, w = Math.max(0, w0 * (1 - lt / T));
     setWorld(ctx, cam);
-    drawBike(ctx, ST.bike.rear, 1 / cam.s, { spin: ang, spinF: 0, blur: w * 0.035, spokeW: 0.16, lw: 0.25 });
+    drawBike(ctx, ST.bike.rear, 1 / cam.s, { spin: 0, spinF: ang, blur: w * 0.035, spokeW: 0.16, lw: 0.25 });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const hub = toScr(cam, ST.bike.rear);
+    const hub = toScr(cam, ST.bike.front);
     // sunlight sliding across the rim and the spokes
     const gl = smooth(remap(lt, 0.7, 1.5)) * (1 - smooth(remap(lt, 1.9, 2.8)));
     if (gl > 0) {
@@ -146,18 +154,18 @@ shot({ id: 'wheel', dur: 3.2,
     }
     // wrench + hand (enters, two pulls)
     const tc = twos(lt);
-    const wa = K([[0, 1.25], [1.2, 1.25], [1.7, 0.62], [2.05, 0.62], [2.35, 0.2, 'out'], [2.5, 0.2], [2.62, 0.55], [2.78, 0.55], [3.0, 0.3, 'out'], [3.2, 0.3]], tc);
+    const wa = K([[0, -1.15], [1.2, -1.15], [1.7, -0.55], [2.05, -0.55], [2.35, -0.12, 'out'], [2.5, -0.12], [2.62, -0.48], [2.78, -0.48], [3.0, -0.22, 'out'], [3.2, -0.22]], tc);
     const enter = K([[0, 1], [1.2, 1], [1.75, 0, 'out3']], tc);
-    const nutRot = K([[0, 0], [2.05, 0], [2.35, -0.42], [2.78, -0.42], [3.0, -0.67]], tc);
+    const nutRot = K([[0, 0], [2.05, 0], [2.35, 0.42], [2.78, 0.42], [3.0, 0.67]], tc);
     drawAxleNut(ctx, hub, cam.s, nutRot, env);
     if (lt > 1.1) {
-      const off = [enter * 520, enter * 340];
+      const off = [enter * 520, -enter * 380];
       const head = add2(hub, off);
       drawWrench(ctx, head, wa, cam.s, env);
       const grip = add2(head, rot2([13.2 * cam.s, 0], wa));
-      const ang = wa - Math.PI / 2 - 0.15;
+      const ang = wa + Math.PI / 2 + 0.15;
       const wr = sub2(grip, rot2([HANDS.grandpa.palmL * 0.92 * cam.s, 0], ang));
-      drawHandCU(ctx, { who: 'grandpa', x: wr[0], y: wr[1], ang, s: cam.s, side: 'R', env, curl: [0.98, 1.02, 1.05, 1.08], thumbAng: -0.2, thumbCurl: 0.5, lw: 3.4, arm: 34 });
+      drawHandCU(ctx, { who: 'grandpa', x: wr[0], y: wr[1], ang, s: cam.s, side: 'L', env, curl: [0.98, 1.02, 1.05, 1.08], thumbAng: 0.2, thumbCurl: 0.5, lw: 3.4 });
     }
     fadeBlack(ctx, 1 - smooth(remap(lt, 0, 0.9)));
   }
@@ -253,23 +261,25 @@ shot({ id: 'takeDown', dur: 2.2,
     ctx.drawImage(this.bg, 0, 0);
     drawCurtain(ctx, cam, 0.12, F.t);
     // kite: on the nail until he lifts it, then lowered towards her
-    const lift = smooth(remap(tc, 1.15, 1.45)), lower = smooth(remap(tc, 1.45, 2.2));
-    const nail = ST.kite, kp = [lerp(nail[0], 70, lower), lerp(nail[1] + 31.5, -96, lower) - lift * 6];
-    const kst = Object.assign(hangingKite(ST.kite, 0.3, { tint: hex('#c8d8d8') }), { x: kp[0], y: kp[1], rot: lower * -0.25 });
+    const nail = ST.kite, kHang = [nail[0], nail[1] + 31.5];
     // grandpa, turned towards her (facing right)
-    const ch = ST.chair, kl = [kp[0] - ch[0], kp[1] - ch[1] + 22];
+    const ch = ST.chair, kl = [kHang[0] - ch[0], kHang[1] - ch[1] + 16];
     const gp = K([
       [0, gpSit(42, { lean: 0.15, turn: 0.55, head: { yaw: 0.35, pitch: 0.2 }, face: { look: [0.3, 0.2], smile: 0.05 } })],
       [0.45, gpSit(42, { lean: 0.12, turn: 0.55, head: { yaw: 0.45, pitch: 0.55 }, face: { look: [0.4, 0.7], smile: 0.55, brow: 0.3 } })],
       [0.8, gpSit(42, { lean: -0.05, hip: [-2, -50], turn: 0.6, handN: [26, -128], handF: [30, -60], elbowN: 2, hsN: 'open', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
       [1.15, gpSit(42, { lean: -0.12, hip: [0, -58], turn: 0.6, handN: [kl[0] - 2, kl[1] + 22], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.75 }, face: { look: [0.4, 0.9], smile: 0.55 } })],
       [1.45, gpSit(42, { lean: -0.1, hip: [0, -56], turn: 0.6, handN: [kl[0] - 2, kl[1] + 16], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
-      [2.2, gpSit(42, { lean: 0.15, hip: [0, -48], turn: 0.55, handN: [38, -78], handF: [34, -60], elbowN: 0, hsN: 'grip', head: { yaw: 0.55, pitch: 0.05 }, face: { look: [0.6, -0.1], smile: 0.65 } })]], tc);
+      [2.2, gpSit(42, { lean: 0.2, hip: [0, -48], turn: 0.55, handN: [52, -96], handF: [34, -60], elbowN: 0, hsN: 'grip', head: { yaw: 0.55, pitch: 0.1 }, face: { look: [0.6, 0], smile: 0.65 } })]], tc);
     const gsp = toScr(cam, ch);
-    // the kite while still hanging is behind him; after he takes it, in front
-    const ks = kiteOnScreen(cam, kst);
-    drawKite(ctx, ks);
+    // the kite hangs on the nail until his hand closes on it, then travels with his hand
+    gp.facing = 1;
+    const rig = solveRig(GRANDPA, gp), hw = [ch[0] + rig.wrN[0], ch[1] + rig.wrN[1]];
+    const held = tc >= 1.15, kc = held ? [hw[0] + 2, hw[1] - 16] : kHang;
+    const kst = Object.assign(hangingKite(ST.kite, held ? 0.6 : 0.3, { tint: hex('#c8d8d8') }), { x: kc[0], y: kc[1], rot: held ? smooth(remap(tc, 1.45, 2.2)) * -0.3 : 0 });
+    if (!held) drawKite(ctx, kiteOnScreen(cam, kst));
     drawChar(ctx, GRANDPA, gp, { x: gsp[0], y: gsp[1], s: cam.s, facing: 1, env, shadowA: 0.16 });
+    if (held) { drawKite(ctx, kiteOnScreen(cam, kst)); const hp = toScr(cam, hw); fillPoly(ctx, ellipsePts(hp[0] + 3, hp[1] - 4, 9, 6, 10, -0.4), rgb(mulc(hex('#dca57f'), env.tint))); ink(ctx, ellipsePts(hp[0] + 3, hp[1] - 4, 9, 6, 10, -0.4).concat([[hp[0] + 11, hp[1] - 7]]), { w: 1.8, color: '#4d2b22' }); }
     // the girl, right of frame, on tiptoe then settling, looking up at him
     const g = K([[0, G({ hip: [0, -69], toeN: 1, toeF: 1, handN: [-8, -152], handF: [-2, -134], elbowN: 2, elbowF: 2, hsN: 'open', head: { yaw: 0.45, pitch: 0.8 }, face: { look: [0.3, 0.9], mouth: 'press' } })],
       [1.1, G({ hip: [0, -66], toeN: 0.6, toeF: 0.6, handN: [-6, -120], handF: [2, -110], elbowN: 2, hsN: 'open', head: { yaw: 0.55, pitch: 0.65 }, face: { look: [0.5, 0.7], mouth: 'neutral', open: 0.3 } })],
@@ -295,23 +305,23 @@ shot({ id: 'align', dur: 2.4,
     drawKite(ctx, st);
     // her right hand (bottom right) pressing the far wing tip
     const wt = kitePoint(st, [36.5, -14]);
-    const gw = wristFor('girl', wt, -2.05, 0.25);
+    const gw = wristFor('girl', wt, -1.75, 0.25);
     const press = Math.sin(clamp(tc / 2.4) * Math.PI) * 4;
-    drawHandCU(ctx, { who: 'girl', x: gw[0] + 4, y: gw[1] + press, ang: -2.05, s: TABLE.s, side: 'R', env, curl: [0.15, 0.35, 0.5, 0.6], spread: 0.25, lw: 2.4 });
-    // grandpa's right hand (top left) holding the spar steady near the body
-    const sp = kitePoint(st, [9, -18.6]);
-    const rw = wristFor('grandpa', sp, 1.35, 0.4);
-    drawHandCU(ctx, { who: 'grandpa', x: rw[0], y: rw[1], ang: 1.35, s: TABLE.s, side: 'R', env, curl: [0.25, 0.5, 0.65, 0.75], lw: 2.6 });
-    // his left hand pinching the bent spar through the hole and easing it straight
+    drawHandCU(ctx, { who: 'girl', x: gw[0] + 4, y: gw[1] + press, ang: -1.75, s: TABLE.s, side: 'R', env, curl: [0.15, 0.35, 0.5, 0.6], spread: 0.25, lw: 2.4 });
+    // grandpa's right hand (from the upper left) holding the spar steady near the body
+    const sp = kitePoint(st, [5, -19.5]);
+    const rw = wristFor('grandpa', sp, 1.0, 0.4);
+    drawHandCU(ctx, { who: 'grandpa', x: rw[0], y: rw[1], ang: 1.0, s: TABLE.s, side: 'R', env, curl: [0.25, 0.5, 0.65, 0.75], lw: 2.6 });
+    // his left hand (from the upper right) pinching the bent spar through the hole and easing it straight
     const hp = kitePoint(st, [23.5, -16.8 + kink * 2.2]);
-    const la = 1.95 - kink * 0.12;
+    const la = 2.15 - kink * 0.1;
     const lw_ = wristFor('grandpa', hp, la, 0.35);
     drawHandCU(ctx, { who: 'grandpa', x: lw_[0], y: lw_[1] - (1 - kink) * 6, ang: la, s: TABLE.s, side: 'L', env, curl: [0.3, 0.75, 0.9, 1.0], pinchTo: [HANDS.grandpa.palmL + 6.2, -0.4], lw: 2.6 });
     tableSunSpots(ctx, this.mask, 0.55);
   }
 });
 // SH07 · thin paste, then she lays the exercise-book patch over the hole
-shot({ id: 'paste', dur: 2.6,
+shot({ id: 'paste', dur: 2.5,
   setup() { this.bg = buildTableBG({ s: 21, seed: 6, ox: 30 }); this.mask = TABLE_MASK; },
   draw(ctx, lt) {
     const env = ENV_SHADE(), tc = twos(lt), s = 21;
@@ -361,7 +371,7 @@ shot({ id: 'paste', dur: 2.6,
 shot({ id: 'finger', dur: 2.0,
   setup() { this.bg = blurCanvas(buildStreetLayers({ x: 210, y: -120, s: 5 }, { props: false }).back, 10); },
   draw(ctx, lt) {
-    const env = ENV_SHADE(), tc = twos(lt), s = 8.6;
+    const env = ENV_SHADE(), tc = twos(lt), s = 11.5;
     ctx.drawImage(this.bg, 0, 0);
     const base = girlSquat({ lean: 0.25, hip: [-6, -31], turn: 0.75, handF: [16, -50], hsF: 'relax' });
     const g = K([
@@ -371,7 +381,7 @@ shot({ id: 'finger', dur: 2.0,
       [1.15, deepMerge(base, { handN: [7, -63], hsN: 'point', wristN: 0.6, head: { yaw: 0.25, pitch: -0.4 }, face: { look: [0.2, -0.6], mouth: 'press', brow: 0.6 } })],
       [1.45, deepMerge(base, { handN: [16, -76], hsN: 'point', head: { yaw: 0.45, pitch: -0.05 }, face: { look: [0.7, 0], mouth: 'press', brow: 0.4 } })],
       [2.0, deepMerge(base, { handN: [22, -66], hsN: 'point', lean: 0.38, head: { yaw: 0.6, pitch: -0.35 }, face: { look: [0.6, -0.5], mouth: 'neutral', smile: 0.2 } })]], tc);
-    const info = drawChar(ctx, GIRL, g, { x: 820, y: 1360, s, facing: 1, env, shadow: false, detail: 2 });
+    const info = drawChar(ctx, GIRL, g, { x: 860, y: 1330, s, facing: 1, env, shadow: false, detail: 2 });
     // the white dab of paste on the fingertip
     const wr = info.toScreen(info.r.wrN), el = info.toScreen(info.r.elN), d = norm2(sub2(wr, el));
     const tip = add2(wr, mul2(d, 9 * s * 0.9));
@@ -392,12 +402,15 @@ shot({ id: 'sun', dur: 2.8,
     const P = KITE.patch, q = sunTip(prog), local = add2(rot2(q, P.r), [P.x, P.y]);
     const lift = prog > 0.995 ? 0 : (Math.abs(((prog * 9) % 1) - 0) < 0.02 && prog > 0.11 ? 4 : 0);
     const tip = kitePoint(st, local);
-    const pa = 0.95;
+    const pa = 0.42;
+    const pinch = add2(tip, rot2([2.4 * s, 0], pa));
+    const ang = -2.3;
+    const wr = wristFor('girl', add2(pinch, rot2([0.6 * s, 0], ang + Math.PI / 2)), ang, 0.5);
+    drawHandCU(ctx, { who: 'girl', x: wr[0], y: wr[1], ang, s, side: 'R', env, curl: [0.4, 0.8, 1.0, 1.08], pinchTo: [HANDS.girl.palmL + 3.1, -0.9], thumbCurl: 0.4, lw: 3.6, arm: 30 });
     drawPencil(ctx, [tip[0], tip[1] - lift], pa + Math.PI, s, env);
-    const pinch = add2(tip, rot2([3.2 * s, 0], pa));
-    const ang = pa + Math.PI - 0.35;
-    const wr = wristFor('girl', pinch, ang, 0.5);
-    drawHandCU(ctx, { who: 'girl', x: wr[0], y: wr[1], ang, s, side: 'R', env, curl: [0.35, 0.75, 0.95, 1.05], pinchTo: [HANDS.girl.palmL + 3.3, -0.6], thumbCurl: 0.4, lw: 3.6, arm: 30 });
+    // index fingertip resting on the pencil
+    const ft = add2(tip, rot2([2.2 * s, 0], pa));
+    fillPoly(ctx, ellipsePts(ft[0], ft[1], 0.75 * s, 0.6 * s, 12, pa), rgb(mulc(hex('#f6cdac'), env.tint))); ink(ctx, ellipsePts(ft[0], ft[1], 0.75 * s, 0.6 * s, 12, pa).concat([[ft[0] + 0.75 * s * Math.cos(pa), ft[1] + 0.75 * s * Math.sin(pa)]]), { w: 3, color: '#5b3328' });
     tableSunSpots(ctx, this.mask, 0.45);
   }
 });
@@ -430,13 +443,15 @@ shot({ id: 'inspect', dur: 2.7,
     const look = gpSit(42, { lean: 0.35, turn: 0.6, handN: [44, -96], handF: [50, -92], hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: -0.25, roll: 0.05 }, face: { look: [0.6, -0.2], brow: -0.6, smile: 0, eyes: 0.75 } });
     const up = gpSit(42, { lean: 0.02, turn: 0.6, handN: [46, -150], handF: [54, -146], elbowN: 2, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: 0.7, roll: 0 }, face: { look: [0.6, 0.6], brow: 0.3, smile: 0.35, eyes: 0.85 } });
     const gp = K([[0, look], [0.5, deepMerge(look, { head: { pitch: -0.32, roll: 0.1 }, face: { look: [0.5, -0.3] } })], [0.95, deepMerge(look, { head: { pitch: -0.28, roll: -0.04 }, face: { look: [0.7, -0.25] } })], [1.15, look], [1.85, up], [2.2, deepMerge(up, { head: { pitch: 0.55 } })], [2.45, deepMerge(up, { head: { pitch: 0.72 }, face: { smile: 0.5 } })], [2.7, deepMerge(up, { face: { smile: 0.5 } })]], tc);
-    const kp = [root[0] + lerp(58, 64, raise) * s, root[1] + lerp(-104, -168, raise) * s];
+    gp.facing = 1;
+    const rig = solveRig(GRANDPA, gp), hm = lerp2(rig.wrN, rig.wrF, 0.5);
+    const kp = [root[0] + (hm[0] + 8) * s, root[1] + (hm[1] - lerp(10, 18, raise)) * s];
     const kst = { x: kp[0], y: kp[1], s: s * 0.92, rot: lerp(-0.25, -0.12, raise), sx: lerp(0.62, 0.82, raise), sy: 1, patch: 1, sun: 1, kink: 0, line: 2.4, backlit: raise * 0.85, tint: mixc(hex('#d5e1df'), hex('#ffffff'), raise), frameVis: 0.15 };
     gp.propFront = null;
     drawChar(ctx, GRANDPA, gp, { x: root[0], y: root[1], s, facing: 1, env, shadow: false, detail: 2 });
     drawKite(ctx, kst);
     // his fingers over the kite's edge (both hands hold the spine/edges)
-    const hN = kitePoint(kst, [-12, 6]), hF = kitePoint(kst, [-2, 20]);
+    const hN = [root[0] + rig.wrN[0] * s + 10, root[1] + rig.wrN[1] * s - 8], hF = [root[0] + rig.wrF[0] * s + 10, root[1] + rig.wrF[1] * s - 8];
     for (const h of [hN, hF]) { fillPoly(ctx, ellipsePts(h[0], h[1], 4.2 * s * 0.4, 2.2 * s * 0.4, 12, -0.6), rgb(mulc(hex('#dca57f'), env.tint))); ink(ctx, ellipsePts(h[0], h[1], 4.2 * s * 0.4, 2.2 * s * 0.4, 12, -0.6).concat([[h[0] + 4.2 * s * 0.4, h[1]]]), { w: 2.2, color: '#4d2b22' }); }
   }
 });
@@ -457,7 +472,7 @@ shot({ id: 'laugh', dur: 1.1,
 });
 // SH13 · she runs to the street with the kite and waves; grandpa pushes up from the chair, rubs his knee;
 //        she notices, says nothing, and slows down to wait for him
-shot({ id: 'stand', dur: 4.6,
+shot({ id: 'stand', dur: 4.3,
   setup() { this.cam = { x: -95, y: -122, s: 3.25 }; this.bg = buildStreetLayers(this.cam, {}).back; this.canopy = canopyLayer(this.cam); },
   draw(ctx, lt) {
     const cam = this.cam, env = ENV_SHADE(), tc = twos(lt);
@@ -489,20 +504,20 @@ shot({ id: 'stand', dur: 4.6,
     const kiteHeld = (pose) => pose;
     if (tc < 1.05) {
       const p = tc * 2.4, rn = gait(GIRL, p, { run: 1 });
-      g = G(deepMerge(rn, { handN: [22, -88], handF: [18, -92], elbowN: 1, elbowF: 1, hsN: 'grip', hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
+      g = G(deepMerge(rn, { handN: rn.handN, handF: [10, -140], elbowN: 3, elbowF: 2, hsN: 'relax', hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
       gxW = -20 - tc * 230;
     } else {
       const wave = smooth(remap(tc, 1.35, 1.6)) * (1 - smooth(remap(tc, 2.55, 2.85)));
       const wv = Math.sin((tc - 1.35) * 13) * wave;
       const notice = smooth(remap(tc, 2.5, 2.9));
       const turn = smooth(remap(tc, 1.05, 1.35));
-      g = G({ hip: [0, -62.5], turn: lerp(0.4, 0.8, turn), handF: [10, -86], hsF: 'grip', elbowF: 1,
+      g = G({ hip: [0, -62.5], turn: lerp(0.4, 0.8, turn), handF: [8, -138], hsF: 'grip', elbowF: 2,
         handN: [lerp(4, -6 + wv * 4, wave), lerp(-55, -142, wave)], elbowN: wave > 0.3 ? 2 : 0, hsN: wave > 0.3 ? 'wave' : 'relax',
         head: { yaw: lerp(0.6, 0.65, turn), pitch: lerp(0.05, -0.05, notice), roll: notice * 0.12 }, face: { look: [0.7, -notice * 0.2], smile: lerp(0.8, 0.1, notice), open: wave * 0.35, brow: notice * 0.35, mouth: 'neutral' } });
       gxW = -20 - 1.05 * 230;
       if (tc > 3.25) { // slow, small steps back towards him
         const p = (tc - 3.25) * 0.75, wk = gait(GIRL, p, { stride: 16 });
-        g = deepMerge(g, deepMerge(wk, { handN: wk.handN, hsN: 'relax', handF: [10, -86], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
+        g = deepMerge(g, deepMerge(wk, { handN: wk.handN, hsN: 'relax', handF: [8, -138], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
         gxW += (tc - 3.25) * 16 * 0.75 * 2;
       }
     }
@@ -511,7 +526,7 @@ shot({ id: 'stand', dur: 4.6,
     const info = drawChar(ctx, GIRL, g, { x: gpos[0], y: gpos[1], s: cam.s, facing: facingG, env });
     // the kite carried in her far arm
     const hf = info.toScreen(info.r.wrF);
-    drawKite(ctx, { x: hf[0] + facingG * 6, y: hf[1] - 14, s: cam.s * 0.92, rot: facingG * 0.25, sx: 0.55, patch: 1, sun: 1, line: 1.3, tint: hex('#c8d8d8'), tremble: 0.3 });
+    drawKite(ctx, { x: hf[0] + facingG * 4, y: hf[1] - 24 * cam.s * 0.92, s: cam.s * 0.92, rot: facingG * 0.12, sx: 0.62, patch: 1, sun: 1, line: 1.3, tint: hex('#c8d8d8'), tremble: 0.3, billow: 0.8 });
     if (gp.propFront) { }
     ctx.drawImage(this.canopy, 0, 0);
   }

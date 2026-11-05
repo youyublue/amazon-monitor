@@ -21,7 +21,7 @@ function bladesOver(ctx, x, y, s, n, g, seed, wind = 0.05) {
 }
 
 // SH14 · the embankment: she runs ahead with the kite, grandpa follows with a stool and the reel
-shot({ id: 'arrive', dur: 2.5,
+shot({ id: 'arrive', dur: 2.3,
   setup() { riverSetup(this, { g: 0.22, hz: 440, edge: 650, bankS: 0.85, steps: [70, 662, 110, 7, 13, 15], reeds: { n: 150 }, blades: { y0: 960, n: 260, s: 1.3 } }); },
   draw(ctx, lt) {
     const g = this.o.g, env = envRiver(g), tc = twos(lt), s = 1.75, wind = (x, t) => 0.06;
@@ -49,13 +49,14 @@ shot({ id: 'arrive', dur: 2.5,
 });
 
 // SH15 · first try: she runs with the reel, the kite lifts a little, loses the air and sinks into the grass
-shot({ id: 'try1', dur: 3.6,
+shot({ id: 'try1', dur: 3.3,
   setup() { riverSetup(this, { g: 0.28, hz: 360, edge: 545, bankS: 1.15, reeds: { n: 120, s: 1.2 }, blades: { y0: 990, n: 240, s: 1.6 } }); },
   draw(ctx, lt) {
     const g = this.o.g, env = envRiver(g), tc = twos(lt), s = 3.3, wind = (x, t) => 0.03;
     riverDrawBase(ctx, this, wind, lt);
     // grandpa watching from his stool at the left edge
     const gp = gpSit(24, { lean: 0.2, footN: [40, 0], footF: [46, 0], handN: [40, -32], handF: [44, -34], head: { yaw: 0.65, pitch: 0.1 }, face: { look: [0.6, 0.1], smile: 0.2 } });
+    drawStool(ctx, 150, 1010, s, env);
     drawChar(ctx, GRANDPA, gp, { x: 150, y: 1010, s, facing: 1, env, shadowA: 0.2 });
     // girl
     let gx, P;
@@ -90,7 +91,7 @@ shot({ id: 'try1', dur: 3.6,
 });
 
 // SH16 · she picks it up, shakes off the grass, tries again — it hops and flops
-shot({ id: 'try2', dur: 3.3,
+shot({ id: 'try2', dur: 3.2,
   setup() { riverSetup(this, { g: 0.32, hz: 320, edge: 505, bankS: 1.3, reeds: { n: 100, s: 1.3 }, blades: { y0: 1000, n: 200, s: 1.9 } }); },
   draw(ctx, lt) {
     const g = this.o.g, env = envRiver(g), tc = twos(lt), s = 4.4, wind = (x, t) => 0.03;
@@ -156,6 +157,7 @@ function bridleScene(self, ctx, lt, phase) {
     const give = smooth(remap(tc, 0.55, 1.05)), lookHer = smooth(remap(tc, 0.3, 0.7));
     gp = deepMerge(gp, { handN: [lerp(50, 46, give), lerp(-50, -44, give)], handF: [lerp(56, 50, give), lerp(-52, -46, give)], hsN: 'grip', hsF: 'grip', head: { yaw: lerp(0.7, 0.45, lookHer), pitch: lerp(-0.35, 0.18, lookHer) }, face: { look: [lerp(0.6, 0.7, lookHer), lerp(-0.5, 0.2, lookHer)], brow: lerp(-0.3, 0.45, lookHer), smile: lerp(0.1, 0.45, lookHer), eyes: 1 } });
   }
+  drawStool(ctx, root[0], root[1], s, env);
   const gi = drawChar(ctx, GRANDPA, gp, { x: root[0], y: root[1], s, facing: 1, env, shadowA: 0.2 });
   // kite on his lap (or taken away by her)
   const lap = gi.toScreen([46, -52]);
@@ -216,7 +218,7 @@ shot({ id: 'windWater', dur: 2.1,
 // SH20 · a white sheet on the levee fills with wind; poplar leaves flip their pale undersides
 function leveeBG(g) {
   const c = mkCanvas(W, H), x = c.getContext('2d');
-  paintSky(x, { g, hz: 760, skyTop: 0 });
+  paintSky(x, { g, hz: 900, skyTop: 0 });
   paintClouds(x, { g, hz: 640, clouds: [[400, 600, 0.9], [1350, 640, 1.1]], cloudLight: [0.8, -0.4] });
   const P = new Painter(x, 301, 1);
   // levee house: white wall, grey tiles, a green door
@@ -275,7 +277,7 @@ shot({ id: 'bangs', dur: 1.4,
     const hw = smooth(remap(lt, 0.15, 0.6)) * (1 + 0.15 * Math.sin(F.t * 9));
     const P = G({ hip: [0, -62.5], turn: 0.7, handN: [6, -58], handF: [10, -60], head: { yaw: K([[0, 0.25], [0.5, 0.25], [1.0, 0.55]], tc), pitch: K([[0, -0.05], [0.6, 0.12]], tc) },
       face: { look: K([[0, [0.2, 0]], [0.6, [0.6, 0.1]]], tc), eyes: K([[0, 1], [0.5, 0.8], [1.4, 0.9]], tc), smile: K([[0, 0.1], [0.8, 0.55]], tc), open: K([[0, 0], [0.7, 0.2]], tc) }, hairWind: hw, clothWind: hw * 0.8 });
-    drawChar(ctx, GIRL, P, { x: 1010, y: 1640, s: 14, facing: -1, env, shadow: false, detail: 2 });
+    drawChar(ctx, GIRL, P, { x: 1000, y: 2440, s: 20, facing: -1, env, shadow: false, detail: 2 });
   }
 });
 
@@ -291,14 +293,15 @@ function drawLaunchGrandpa(ctx, tc, env, reelRot, o = {}) {
   const gp = gpSit(24, { lean, turn: 0.55, footN: [42, 0], footF: [50, 0], handN: [44 + crank, -46 + Math.cos(reelRot) * 2 * (o.crank ? 1 : 0)], handF: [50, -50], hsN: 'grip', hsF: 'grip',
     head: { yaw: 0.65, pitch: o.pitch ?? 0.15 }, face: { look, smile: o.smile ?? 0.3 } });
   const draw = c => drawChar(c, GRANDPA, gp, { x: LAUNCH.gp[0], y: LAUNCH.gp[1], s: LAUNCH.s, facing: 1, env, shadow: false });
-  longShadow(ctx, draw, LAUNCH.gp[1], 2.6, 0.1, 'rgb(50,46,100)', 0.35, [LAUNCH.gp[0] - 200, LAUNCH.gp[1] - 380, 520, 400]);
+  longShadow(ctx, c => { drawStool(c, LAUNCH.gp[0], LAUNCH.gp[1], LAUNCH.s, env); draw(c); }, LAUNCH.gp[1], 2.6, 0.1, 'rgb(50,46,100)', 0.35, [LAUNCH.gp[0] - 200, LAUNCH.gp[1] - 380, 520, 400]);
+  drawStool(ctx, LAUNCH.gp[0], LAUNCH.gp[1], LAUNCH.s, env);
   const info = draw(ctx);
   const rc = add2(lerp2(info.toScreen(info.r.wrN), info.toScreen(info.r.wrF), 0.5), [4, 2]);
   drawReelSmall(ctx, rc, LAUNCH.s * 0.85, reelRot, env, 0.1);
   return add2(rc, [0, -10]);
 }
 // SH22 · she walks downwind, turns to face him, and lifts the swallow above her head
-shot({ id: 'lift', dur: 3.3,
+shot({ id: 'lift', dur: 3.1,
   setup() { launchSetup(this); },
   draw(ctx, lt) {
     const g = this.o.g, env = envRiver(g), tc = twos(lt), s = LAUNCH.s;
@@ -335,22 +338,20 @@ shot({ id: 'lift', dur: 3.3,
 shot({ id: 'reelCU', dur: 1.6,
   setup() { this.bg = blurCanvas(buildRiverBG({ g: 0.66, hz: 160, edge: 300, bankS: 2.2, reeds: null }), 9); },
   draw(ctx, lt) {
-    const g = 0.66, env = envRiver(g), tc = ones(lt), s = 13;
+    const g = 0.66, env = envRiver(g), tc = ones(lt), s = 19;
     ctx.drawImage(this.bg, 0, 0);
-    // his knees/trousers below
-    fillPoly(ctx, catmull([[-40, 1080], [500, 820], [1100, 860], [1500, 1080]], true, 4), rgb(mulc(hex('#4f5056'), env.tint)));
     const rot = K([[0, 0], [0.2, 0], [1.2, 5.2, 'io'], [1.6, 5.4]], tc);
-    const c = [930, 640];
-    const R = drawReel(ctx, c, s, rot, env, { tilt: -0.08 });
-    // left hand around the left axle handle
+    const c = [900, 600];
+    const R = drawReel(ctx, c, s, rot, env, { tilt: -0.05 });
+    // left hand: a fist around the left axle handle (from the left)
     const lh = R.handleL;
-    drawHandCU(ctx, { who: 'grandpa', x: lh[0] - 30, y: lh[1] + 120, ang: -1.45, s, side: 'L', env, curl: [0.98, 1.02, 1.05, 1.08], thumbAng: 0.3, thumbCurl: 0.6, lw: 3, arm: 30 });
-    // right hand turning the knob
+    { const a = -0.95, w = sub2(lh, rot2([HANDS.grandpa.palmL * 0.95 * s, 0], a)); drawHandCU(ctx, { who: 'grandpa', x: w[0] - 10, y: w[1] + 30, ang: a, s, side: 'R', env, curl: [1.0, 1.05, 1.08, 1.1], thumbAng: -0.6, thumbCurl: 0.7, lw: 3.4 }); }
+    // right hand: fingertips on the knob, turning it
     const kn = REEL_KNOB;
-    drawHandCU(ctx, { who: 'grandpa', x: kn[0] + 40, y: kn[1] + 110, ang: -1.9, s, side: 'R', env, curl: [0.7, 0.95, 1.0, 1.05], pinchTo: [HANDS.grandpa.palmL + 5.6, 0.2], lw: 3, arm: 30 });
+    { const a = -2.2, w = wristFor('grandpa', kn, a, 0.6); drawHandCU(ctx, { who: 'grandpa', x: w[0], y: w[1], ang: a, s, side: 'L', env, curl: [0.45, 0.85, 0.95, 1.0], pinchTo: [HANDS.grandpa.palmL + 5.2, -0.6], lw: 3.4 }); }
     // the line from the drum up to the kite, coming taut
     const ten = K([[0, 0.05], [0.25, 0.1], [1.2, 0.98, 'io'], [1.6, 1]], tc);
-    const a = [c[0] + 10, c[1] - 7.5 * s * 0.75], b = [W + 80, -120];
+    const a = [c[0] + 10, c[1] - 7.5 * s * 0.72], b = [W + 80, -160];
     const d = len2(sub2(b, a)), sag = (1 - ten) * 380;
     ctx.strokeStyle = 'rgba(255,248,230,0.95)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo((a[0] + b[0]) / 2 - sag * 0.3, (a[1] + b[1]) / 2 + sag, b[0], b[1]); ctx.stroke();
@@ -383,11 +384,11 @@ shot({ id: 'nod', dur: 0.95,
 });
 // SH26 · she lets go. It swings aside, tail beating; he takes in line; the paper tightens and the swallow climbs
 const LAUNCH_PATH = {
-  x: [[0, 0], [0.3, 4], [0.65, 70], [1.0, 92], [1.45, 96], [2.2, 125], [3.2, 175], [4.6, 238], [6.6, 300]],
-  y: [[0, 0], [0.3, -4], [0.65, 18, 'out'], [1.0, 5], [1.45, -60], [2.2, -150], [3.2, -250], [4.6, -350], [6.6, -430]],
-  rot: [[0, -0.05], [0.3, -0.05], [0.65, 0.62], [1.0, 0.42], [1.3, -0.18], [1.7, 0.12], [2.2, -0.04], [3.2, 0.03], [6.6, 0]]
+  x: [[0, 0], [0.3, 4], [0.65, 62], [1.0, 82], [1.45, 86], [2.2, 104], [3.2, 136], [4.6, 178], [6.4, 214]],
+  y: [[0, 0], [0.3, -4], [0.65, 16, 'out'], [1.0, 5], [1.45, -42], [2.2, -92], [3.2, -140], [4.6, -180], [6.4, -204]],
+  rot: [[0, -0.05], [0.3, -0.05], [0.65, 0.62], [1.0, 0.42], [1.3, -0.18], [1.7, 0.12], [2.2, -0.04], [3.2, 0.03], [6.4, 0]]
 };
-shot({ id: 'launch', dur: 6.7,
+shot({ id: 'launch', dur: 6.4,
   setup() { this.o = SHOTS.find(s => s.id === 'lift').o; const L = SHOTS.find(s => s.id === 'lift'); this.bg = L.bg; this.reeds = L.reeds; this.blades = L.blades; },
   draw(ctx, lt) {
     const g = this.o.g, env = envRiver(g), tc = twos(lt), s = LAUNCH.s;
@@ -416,7 +417,7 @@ shot({ id: 'launch', dur: 6.7,
     const k0 = [LAUNCH.girl[0] - 4, LAUNCH.girl[1] - (152 + 30 * 0.95 + 4) * s];
     const dx = K(LAUNCH_PATH.x, tc), dy = K(LAUNCH_PATH.y, tc), unstable = smooth(remap(tc, 0.35, 0.6)) * (1 - smooth(remap(tc, 1.6, 3.0)));
     const kst = { x: k0[0] + dx * s + Math.sin(F.t * 11) * 6 * unstable, y: k0[1] + dy * s + Math.sin(F.t * 9) * 4 * unstable,
-      s: s * 0.95 * lerp(1, 0.78, smooth(remap(tc, 1.5, 6.6))), rot: K(LAUNCH_PATH.rot, tc) + Math.sin(F.t * 13) * 0.12 * unstable + Math.sin(F.t * 1.3) * 0.03,
+      s: s * 0.95 * lerp(1, 0.8, smooth(remap(tc, 1.5, 6.4))), rot: K(LAUNCH_PATH.rot, tc) + Math.sin(F.t * 13) * 0.12 * unstable + Math.sin(F.t * 1.3) * 0.03,
       sx: K([[0, 0.72], [0.65, 0.5], [1.3, 0.88], [2.5, 0.95]], tc), patch: 1, sun: 1,
       billow: K([[0, 0.72], [0.35, 0.6], [0.8, 0.42], [1.3, 0.8], [2.2, 1]], tc), flutter: 0.25 + unstable * 1.3, wing: 0.6, line: 1.2, tint: env.tint, bridle: true };
     const tow = kitePoint(kst, [0, -2]);
@@ -447,7 +448,7 @@ shot({ id: 'watch', dur: 2.1,
 
 // ═════════════ SEGMENT 5 — grandpa's swallow ═════════════
 // SH28 · grandpa, close: looking up, his grip loosens, a small contented smile
-shot({ id: 'gpClose', dur: 3.5,
+shot({ id: 'gpClose', dur: 3.2,
   setup() { this.bg = blurCanvas(buildRiverBG({ g: 0.85, hz: 900, edge: 1060, bankS: 2.2, clouds: [[400, 800, 1.4], [1400, 840, 1.2]], cloudLight: [0.9, -0.2], reeds: null }), 9); },
   draw(ctx, lt) {
     const g = 0.85, env = envRiver(g), tc = twos(lt);
@@ -455,11 +456,11 @@ shot({ id: 'gpClose', dur: 3.5,
     softSpot(ctx, 1900, 300, 600, [255, 196, 120], 0.3);
     const relax = smooth(remap(tc, 1.2, 2.2)), smile = smooth(remap(tc, 1.8, 3.0));
     const P = gpSit(24, { lean: lerp(0.0, 0.08, relax), turn: 0.6, handN: [44, -lerp(60, 52, relax)], handF: [50, -lerp(62, 54, relax)], hsN: relax > 0.5 ? 'relax' : 'grip', hsF: 'grip',
-      head: { yaw: 0.6, pitch: lerp(0.55, 0.5, relax), roll: -0.03 * smile }, face: { look: [0.6, 0.8], smile: lerp(0.15, 0.55, smile), brow: 0.15 * smile, eyes: lerp(0.95, 0.75, smile) } });
-    const info = drawChar(ctx, GRANDPA, P, { x: 760, y: 1700, s: 11, facing: 1, env, shadow: false, detail: 2 });
+      head: { yaw: 0.42, pitch: lerp(0.75, 0.7, relax), roll: -0.03 * smile }, face: { look: [0.5, 0.85], smile: lerp(0.15, 0.55, smile), brow: 0.15 * smile, eyes: lerp(0.95, 0.75, smile) } });
+    const info = drawChar(ctx, GRANDPA, P, { x: 700, y: 1780, s: 14, facing: 1, env, shadow: false, detail: 2 });
     const rc = lerp2(info.toScreen(info.r.wrN), info.toScreen(info.r.wrF), 0.5);
-    drawReelSmall(ctx, add2(rc, [10, 14]), 11 * 0.85, 0, env, 0.1);
-    kiteLine(ctx, add2(rc, [10, -50]), [W + 40, -200], 0.97, { w: 1.6, glint: 0.4 });
+    drawReelSmall(ctx, add2(rc, [10, 14]), 14 * 0.85, 0, env, 0.1);
+    kiteLine(ctx, add2(rc, [10, -64]), [W + 40, -200], 0.97, { w: 1.8, glint: 0.4 });
   }
 });
 // SH29 · she comes back, sits close beside him; he gives her one side of the reel; both hands hold it
@@ -472,6 +473,7 @@ shot({ id: 'share', dur: 3.7,
     const root = [700, 1040];
     const gp = gpSit(24, { lean: 0.06, turn: 0.6, handN: [lerp(44, 52, share), lerp(-50, -46, share)], handF: [lerp(50, 50, share), -50], hsN: 'grip', hsF: share > 0.5 ? 'relax' : 'grip',
       head: { yaw: lerp(0.6, 0.35, smooth(remap(tc, 1.4, 2.0))), pitch: lerp(0.5, 0.05, smooth(remap(tc, 1.4, 2.0))) + smooth(remap(tc, 3.0, 3.6)) * 0.4 }, face: { look: [0.6, 0.2], smile: 0.5 } });
+    drawStool(ctx, root[0], root[1], s, env);
     const gi = drawChar(ctx, GRANDPA, gp, { x: root[0], y: root[1], s, facing: 1, env, shadowA: 0.22 });
     // girl: walks in from the right, turns, sits on the grass at his side
     const sit = smooth(remap(tc, 1.35, 2.1));
@@ -496,10 +498,11 @@ shot({ id: 'share', dur: 3.7,
   }
 });
 // SH30 · the swallow kite against the evening light; a real swallow cuts past and away along the river
-shot({ id: 'sky', dur: 3.9,
+shot({ id: 'sky', dur: 3.7,
   setup() {
     const c = mkCanvas(W, H), x = c.getContext('2d');
     paintSky(x, { g: 0.92, hz: H + 200, skyTop: 0, sun: [1120, 380] });
+    softSpot(x, 1120, 380, 900, [255, 214, 150], 0.35);
     paintClouds(x, { g: 0.92, hz: 1300, clouds: [[260, 1180, 1.8], [1600, 1240, 2.0]], cloudLight: [0.2, -0.9] });
     applyPaper(x, W, H, 0.1);
     this.bg = c;
@@ -508,7 +511,6 @@ shot({ id: 'sky', dur: 3.9,
     const tc = twos(lt);
     ctx.drawImage(this.bg, 0, 0);
     const kp = [900 + Math.sin(F.t * 0.8) * 16, 520 + Math.sin(F.t * 1.1) * 12];
-    softSpot(ctx, 1120, 380, 340, [255, 236, 190], 0.6);
     const kst = { x: kp[0], y: kp[1], s: 6.6, rot: -0.06 + Math.sin(F.t * 0.9) * 0.04, sx: 0.96, patch: 1, sun: 1, billow: 1, wing: 1.2, flutter: 0.3, line: 2.4, backlit: 1, tint: [255, 245, 235], glowX: 22, glowY: -14, bridle: true };
     kiteLine(ctx, [-80, H + 120], kitePoint(kst, [0, -2]), 0.97, { w: 1.4, glint: 0.6, color: 'rgba(255,240,215,0.9)' });
     drawKite(ctx, kst);
@@ -523,13 +525,14 @@ shot({ id: 'sky', dur: 3.9,
   }
 });
 // SH31 · final wide: side by side on the bank, the town sinking into warm light, a thin line to the sky. Title.
-shot({ id: 'final', dur: 6.4,
+shot({ id: 'final', dur: 5.8,
   setup() { riverSetup(this, { g: 1.0, hz: 560, edge: 715, bankS: 0.9, sun: [1320, 500], sunX: 1320, clouds: [[340, 470, 1.0], [1640, 480, 0.9]], cloudLight: [0.5, -0.1], reeds: { n: 180 }, blades: { y0: 1000, n: 280, s: 1.4 } }); },
   draw(ctx, lt) {
     const g = 1, env = envRiver(g, { L: norm2([0.2, -0.5]), tint: hex('#ffd9a8') }), tc = twos(lt), s = 2.1;
     riverDrawBase(ctx, this, (x, t) => 0.25 + 0.1 * Math.sin(t * 1.2 + x * 0.004), lt);
     const kst = { x: 1460 + Math.sin(F.t * 0.8) * 6, y: 250 + Math.sin(F.t * 1.1) * 5, s: 0.9, rot: 0.03, patch: 1, sun: 1, billow: 1, wing: 0.6, line: 0.6, tint: [255, 214, 170], backlit: 0.5 };
     const gp = gpSit(24, { back: true, lean: 0.05, turn: 0.75, handN: [40, -48], handF: [46, -50], hsN: 'grip', head: { yaw: 1.7, pitch: 0.35 } });
+    drawStool(ctx, 820, 975, s, env);
     const gi = drawChar(ctx, GRANDPA, gp, { x: 820, y: 975, s, facing: 1, env, shadowA: 0.3 });
     const P = G({ back: true, hip: [-8, -14], lean: 0.12, turn: 0.7, footN: [30, 0], footF: [36, 0], handN: [28, -36], handF: [22, -30], hsN: 'grip', head: { yaw: 1.65, pitch: 0.4, roll: -0.12 }, hairWind: 0.3 });
     drawChar(ctx, GIRL, P, { x: 905, y: 985, s, facing: 1, env, shadowA: 0.3 });
@@ -538,15 +541,15 @@ shot({ id: 'final', dur: 6.4,
     drawKite(ctx, kst);
     drawBlades(ctx, this.blades, (x, t) => 0.25 + 0.1 * Math.sin(t * 1.2 + x * 0.004), g, F.t);
     // fade out to the title
-    const dim = smooth(remap(lt, 3.0, 4.6));
+    const dim = smooth(remap(lt, 2.6, 4.0));
     fadeBlack(ctx, dim * 0.92);
-    const ta = smooth(remap(lt, 3.5, 4.6)) * (1 - smooth(remap(lt, 5.8, 6.4)));
+    const ta = smooth(remap(lt, 3.0, 4.0)) * (1 - smooth(remap(lt, 5.25, 5.75)));
     if (ta > 0) {
       ctx.save(); ctx.globalAlpha = ta;
       const size = 92, tw = textWidth('爷爷的燕子', size, { spacing: 14 });
       drawText(ctx, '爷爷的燕子', W / 2 - tw / 2, H / 2 + size * 0.35, size, '#f3e7d2', { spacing: 14 });
       ctx.restore();
     }
-    fadeBlack(ctx, smooth(remap(lt, 5.9, 6.4)));
+    fadeBlack(ctx, smooth(remap(lt, 5.3, 5.8)));
   }
 });

@@ -17,9 +17,16 @@ function drawHandCU(ctx, o) {
   const Ll = rot2(env.L, -o.ang);
   const part = (pts, d, sd, lwk = 1, parts = 2) => { cel(ctx, pts, col, Ll, { d, r: env.rim ? (env.rimW || 0.4) : 0 }); inkClosed(ctx, boilPts(pts, 0.025, seed + sd), { w: lw * lwk, color: line, seed: seed + sd, parts }); };
   // forearm back to off-screen
-  const armL = o.arm ?? 40;
+  const armL = o.arm ?? (o.who === 'girl' ? 46 : 54);
   const arm = tube([[-armL, 0], [-armL * 0.5, 0.2 * sg], [0.6, 0]], t => lerp(D.armW * 1.25, D.wristW * 1.02, t));
   part(arm, D.armW * 0.22, 1, 1.1);
+  if (o.sleeve !== false) { // shirt sleeve near the elbow (rolled cuff for grandpa)
+    const sx = o.who === 'girl' ? -31 : -44, sc = o.who === 'girl' ? hex('#f6e4a2') : hex('#5f7ba3');
+    const sl = [[sx, -D.armW * 0.8], [-armL - 4, -D.armW * 1.25], [-armL - 4, D.armW * 1.25], [sx, D.armW * 0.8]];
+    cel(ctx, catmull(sl, true, 2), { base: rgb(mulc(sc, tint)), sh: rgb(mulc(mixc(sc, env.shade, 0.35), tint)), rim: null }, Ll, { d: D.armW * 0.25 });
+    inkClosed(ctx, catmull(sl, true, 2), { w: lw, color: rgb(mulc(mixc(sc, [30, 30, 40], 0.6), tint)), seed: seed + 5 });
+    if (o.who !== 'girl') { const cb = [[sx, -D.armW * 1.0], [sx - 3, -D.armW * 1.05], [sx - 3, D.armW * 1.05], [sx, D.armW * 1.0]]; fillPoly(ctx, cb, rgb(mulc(hex('#89a2c2'), tint))); inkClosed(ctx, cb, { w: lw * 0.8, color: rgb(mulc(hex('#26344e'), tint)), seed: seed + 6 }); }
+  }
   if (o.who === 'grandpa') { // tendons & a vein
     ink(ctx, [[-9, -1.2], [-4, -0.8], [0, -0.6]], { w: lw * 0.5, color: line, alpha: 0.35, taper: [0.4, 0.4] });
     ink(ctx, [[-14, 1.5], [-7, 1.0], [-1, 1.6]], { w: lw * 0.6, color: rgb(mixc(mulc(hex(D.skinSh), tint), [90, 110, 160], 0.3)), alpha: 0.35, taper: [0.4, 0.4] });
@@ -187,7 +194,7 @@ function buildTableBG(o = {}) {
   x.fillStyle = '#8a6b4c'; x.fillRect(0, 0, W, H);
   const bw = 17 * s;
   for (let b = -1; b * bw < H + bw; b++) {
-    const y0 = b * bw + (oy % bw), base = jit(hex('#9a7956'), P.r, 26);
+    const y0 = b * bw + (oy % bw), base = jit(hex('#9a7a5a'), P.r, 12);
     P.wash([[-20, y0 + 1], [W + 20, y0 + 1], [W + 20, y0 + bw - 1], [-20, y0 + bw - 1]], base, { size: 26, alpha: 0.22, vary: 14, angle: 0, angVar: 0.04, edge: false, max: 500 });
     // grain
     for (let i = 0; i < 14; i++) { const yy = y0 + P.rnd(2, bw - 2); x.strokeStyle = `rgba(70,45,25,${0.15 + P.r() * 0.15})`; x.lineWidth = 0.8 + P.r(); x.beginPath(); x.moveTo(-10, yy); for (let xx = 0; xx < W + 20; xx += 60) x.lineTo(xx, yy + Math.sin(xx * 0.004 + i) * 4 * s); x.stroke(); }
@@ -195,10 +202,10 @@ function buildTableBG(o = {}) {
     if (P.r() < 0.6) { const kx = P.rnd(100, W - 100); P.blob(kx, y0 + bw / 2, 18 * s, 7 * s, hex('#6a4a30'), 0.6); }
   }
   // old paint splashes / stains
-  for (let i = 0; i < 8; i++) P.blob(P.rnd(0, W), P.rnd(0, H), P.rnd(10, 30) * s, P.rnd(6, 18) * s, P.pick([hex('#5a3e2a'), hex('#b8a080')]), 0.25);
+  for (let i = 0; i < 5; i++) P.blob(P.rnd(0, W), P.rnd(0, H), P.rnd(3, 8) * s, P.rnd(2, 5) * s, P.pick([hex('#5a3e2a'), hex('#b8a080')]), 0.2);
   applyPaper(x, W, H, 0.14);
   // dappled shade
-  const m = dappleMask(W, H, o.seed ?? 9, { n: 26, size: 9 * s, squash: 0.7 });
+  const m = dappleMask(W, H, o.seed ?? 9, { n: 16, size: 6 * s, squash: 0.6 });
   const sm = blurCanvas(m, 4), t = mkCanvas(W, H), tx = t.getContext('2d');
   tx.drawImage(sm, 0, 0); tx.globalCompositeOperation = 'source-in'; tx.fillStyle = '#8fb0b4'; tx.fillRect(0, 0, W, H);
   x.globalCompositeOperation = 'multiply'; x.drawImage(t, 0, 0); x.globalCompositeOperation = 'source-over';
@@ -210,8 +217,8 @@ let TABLE_MASK = null;
 function tableSunSpots(ctx, mask, a = 0.5) {
   if (!mask) return;
   const t = mkCanvas(W, H), tx = t.getContext('2d');
-  tx.fillStyle = '#ffd890'; tx.fillRect(0, 0, W, H); tx.globalCompositeOperation = 'destination-out'; tx.drawImage(mask, 0, 0);
-  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a; ctx.drawImage(t, 0, 0); ctx.restore();
+  tx.fillStyle = '#ffe9bd'; tx.fillRect(0, 0, W, H); tx.globalCompositeOperation = 'destination-out'; tx.drawImage(mask, 0, 0);
+  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a * 0.7; ctx.drawImage(t, 0, 0); ctx.restore();
 }
 
 // ── kite reel (线拐): wooden drum with two side discs, axle handles both sides, a turning knob ──

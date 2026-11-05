@@ -39,7 +39,7 @@ function drawKite(ctx, st) {
   const s = st.s, D = kiteDeform(st), lw = (st.line ?? 1.6) / s;
   const tint = st.tint || [255, 255, 255], bl = st.backlit ?? 0;
   const T = c => mulc(c, tint);
-  const lit = c => mixc(T(c), c === KCOL.black ? hex('#3c2224') : c === KCOL.red ? hex('#ff7a48') : hex('#fff3cf'), bl * 0.7);
+  const lit = c => mixc(T(c), c === KCOL.black ? hex('#24161a') : c === KCOL.red ? hex('#ff6a36') : c === KCOL.worn ? hex('#7a4a3a') : hex('#fff3cf'), bl * (c === KCOL.black ? 0.5 : 0.8));
   const seed = (st.seed ?? 5) + F.draw * (st.boil === false ? 0 : 1);
   const map = pts => pts.map(D);
   ctx.save();
@@ -85,8 +85,12 @@ function drawKite(ctx, st) {
   // glow & volume
   if (bl > 0) {
     const g = ctx.createRadialGradient(st.glowX ?? 8, st.glowY ?? -10, 2, 0, -6, 46);
-    g.addColorStop(0, `rgba(255,200,130,${0.32 * bl})`); g.addColorStop(1, 'rgba(255,170,90,0)');
-    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.fillRect(-60, -60, 120, 120); ctx.globalCompositeOperation = 'source-over';
+    g.addColorStop(0, `rgba(255,190,120,${0.18 * bl})`); g.addColorStop(1, 'rgba(255,170,90,0)');
+    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.fillRect(-60, -60, 120, 120);
+    // light bleeding through the thin paper at the edges
+    ctx.strokeStyle = `rgba(255,170,90,${0.55 * bl})`; ctx.lineWidth = 2.6; ctx.beginPath(); tracePoly(ctx, sil); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,220,160,${0.5 * bl})`; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
   } else if (st.L) {
     // soft cel shadow on the wing side away from light
     ctx.save(); ctx.translate(-st.L[0] * 4, -st.L[1] * 4); ctx.beginPath(); tracePoly(ctx, sil); ctx.restore();

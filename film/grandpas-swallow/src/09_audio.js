@@ -328,7 +328,7 @@ function buildSoundtrack(SHOTS, TOTAL) {
   }
   { const t0 = S('share'); for (let k = 0; k < 3; k++) step(tr, t0 + 0.15 + k * 0.42, 'grass', 0.025, 0.5 - k * 0.15); crinkle(tr, t0 + 1.55, 0.55, 0.02, 0.2, 500, 0.05, 2600); thump(tr, t0 + 2.75, 280, 0.04, 0.02, 0.1); }
   { const t0 = S('sky'); chirp(tr, t0 + 1.35, 0.03, -0.3); chirp(tr, t0 + 1.75, 0.025, 0.1); chirp(tr, t0 + 2.6, 0.012, 0.6); noiseLayer(tr, t0 + 1.3, t0 + 1.9, [new Biquad('bp', 1500, 0.8)], t => 0.02 * Math.sin(clamp((t - t0 - 1.3) / 0.6) * Math.PI), t => lerp(-0.6, 0.6, clamp((t - t0 - 1.3) / 0.6)), 0.1); }
-  bell(tr, S('final') + 2.3, 0.016, 0.6, 0.8, 3000);
+  bell(tr, S('final') + 1.9, 0.016, 0.6, 0.8, 3000);
 
   // ── MUSIC ──
   const phraseA = [['A4', .5], ['B4', .5], ['D5', 1], ['E5', .5], ['D5', .5], ['B4', 1], ['A4', .5], ['B4', .5], ['A4', .5], ['F#4', .5], ['E4', 2]];
@@ -360,11 +360,11 @@ function buildSoundtrack(SHOTS, TOTAL) {
   }
   { // THE THEME — once the swallow takes the wind
     const t0 = S('launch') + 1.3;
-    let t = playLine(t0, phraseA.concat(phraseB), (tt, n, d) => flute(tr, tt, up(n, 1), d * 0.97, 0.75, 0.05, 0.45), beat);
-    ['D', 'A', 'G', 'D'].forEach((c, i) => arpBar(t0 + i * 4 * beat, c, 0.13, beat));
+    let t = playLine(t0, phraseA.concat(phraseB), (tt, n, d) => flute(tr, tt, up(n, 1), d * 0.97, 0.55, 0.05, 0.45), beat);
+    ['D', 'A', 'G', 'D'].forEach((c, i) => arpBar(t0 + i * 4 * beat, c, 0.095, beat));
     const strs = [['D3', 'A3', 'F#4'], ['A2', 'E3', 'D4'], ['G2', 'D3', 'B3'], ['D3', 'A3', 'F#4']];
-    strs.forEach((c, i) => pad(tr, t0 + i * 4 * beat, c, 4 * beat, 0.15, 0, 0.55, { att: 0.8, rel: 1.0, cut: 1700 }));
-    for (let i = 0; i < 16; i++) pluck(tr, t0 + i * beat, ['D2', 'A2', 'A2', 'E2', 'G2', 'D3', 'D2', 'A2'][Math.floor(i / 2) % 8], 0.3, 0, 0.2, { len: 1.5, bright: 900 });
+    strs.forEach((c, i) => pad(tr, t0 + i * 4 * beat, c, 4 * beat, 0.1, 0, 0.55, { att: 0.8, rel: 1.0, cut: 1600 }));
+    for (let i = 0; i < 16; i++) pluck(tr, t0 + i * beat, ['D2', 'A2', 'A2', 'E2', 'G2', 'D3', 'D2', 'A2'][Math.floor(i / 2) % 8], 0.22, 0, 0.2, { len: 1.5, bright: 900 });
   }
   { // reprise, softer, on the piano when she sits beside him
     const t0 = S('share') + 1.7;
@@ -373,7 +373,7 @@ function buildSoundtrack(SHOTS, TOTAL) {
     pad(tr, t0, ['D3', 'A3', 'F#4'], 8 * beat * 1.08 + 1.5, 0.1, 0, 0.6, { att: 1.5, rel: 3, cut: 1200 });
   }
   { const t0 = S('sky'); flute(tr, t0 + 1.4, 'A5', 0.25, 0.4, -0.2, 0.5); flute(tr, t0 + 1.62, 'B5', 0.25, 0.4, 0, 0.5); flute(tr, t0 + 1.84, 'D6', 1.6, 0.42, 0.2, 0.55, { att: 0.12 }); }
-  { const t0 = S('final'); pad(tr, t0, ['D3', 'A3', 'D4'], 2.0, 0.08, 0, 0.6, { att: 0.6, rel: 2.5, cut: 1000 }); piano(tr, t0 + 3.6, 'D4', 3, 0.14, 0, 0.5); piano(tr, t0 + 3.6, 'A4', 3, 0.1, 0.1, 0.5); piano(tr, t0 + 3.62, 'F#5', 3, 0.08, 0.2, 0.5); }
+  { const t0 = S('final'); pad(tr, t0, ['D3', 'A3', 'D4'], 2.0, 0.08, 0, 0.6, { att: 0.6, rel: 2.5, cut: 1000 }); piano(tr, t0 + 3.05, 'D4', 2.6, 0.14, 0, 0.5); piano(tr, t0 + 3.05, 'A4', 2.6, 0.1, 0.1, 0.5); piano(tr, t0 + 3.07, 'F#5', 2.6, 0.08, 0.2, 0.5); }
 
   reverb(tr);
   // master: gentle high shelf trim, soft limiter, normalise

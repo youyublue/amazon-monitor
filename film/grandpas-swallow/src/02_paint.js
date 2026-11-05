@@ -29,7 +29,7 @@ class Painter {
     const sh = tube(ctr, t => w * (0.55 + 0.45 * Math.sin(Math.PI * clamp(t * 1.15, 0, 1))));
     c.globalAlpha = a; fillPoly(c, sh, rgb(col));
     // bristles
-    const br = 2 + (this.r() * 3 | 0);
+    const br = 1 + (this.r() * 2 | 0);
     c.lineCap = 'round';
     for (let i = 0; i < br; i++) {
       const o = (this.r() - .5) * w * 0.8, d = norm2(perp(sub2([x1, y1], [x0, y0])));
@@ -52,7 +52,7 @@ class Painter {
     for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     if (PAINT_VIEW) { x0 = Math.max(x0, PAINT_VIEW[0]); y0 = Math.max(y0, PAINT_VIEW[1]); x1 = Math.min(x1, PAINT_VIEW[2]); y1 = Math.min(y1, PAINT_VIEW[3]); }
     const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-    const sz = (o.size ?? 26) * this.k, n = Math.min(o.max ?? 1800, Math.floor(area / (sz * sz) * (o.density ?? 1.2)));
+    const sz = Math.max(o.size ?? 26, 7) * this.k, n = Math.min(o.max ?? 1400, Math.floor(area / (sz * sz) * (o.density ?? 1.2) * 0.85));
     const ang = o.angle ?? 0, va = o.vary ?? 22, al = o.alpha ?? 0.35;
     for (let i = 0; i < n; i++) {
       const x = this.rnd(x0 - sz, x1 + sz), y = this.rnd(y0 - sz, y1 + sz);

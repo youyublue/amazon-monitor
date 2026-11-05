@@ -15,7 +15,7 @@ const GIRL = {
   }
 };
 const GRANDPA = {
-  id: 'grandpa', headR: 10.2, neck: 6.5, neckW: 7.6, torso: 47, shoulderW: 40, chestD: 22, waistW: 33, hipW: 34, hipD: 22,
+  id: 'grandpa', headR: 10.2, neck: 4.2, neckW: 7.2, torso: 48, shoulderW: 36, chestD: 19.5, waistW: 31, hipW: 31, hipD: 20,
   upperArm: 29, foreArm: 26, hand: 17, thigh: 43, shin: 41.5, foot: 25, ankle: 7,
   armW: [9.4, 7.2, 5.8], legW: [18.5, 14, 12.6],
   col: {
@@ -116,19 +116,23 @@ function drawPart(ctx, pts, col, env, lw, o = {}) {
 
 // medium-scale hand: wrist point, direction angle, length, shape
 function drawHandM(ctx, ch, pal, env, lw, wr, dir, shape, o = {}) {
-  const L = ch.hand, k = L / 10 * ((shape === 'grip' || shape === 'fist') ? 0.82 : 1);
+  const L = ch.hand, k = L / 10 * ((shape === 'grip' || shape === 'fist') ? 0.68 : 0.92);
   ctx.save(); ctx.translate(wr[0], wr[1]); ctx.rotate(dir); ctx.scale(k, k * (o.flip ? -1 : 1));
   const Ll = rot2(env.Ll, -dir); if (o.flip) Ll[1] = -Ll[1];
   const envl = Object.assign({}, env, { Ll });
   let pts, fingers = [];
   const palm = catmull([[0, -2.2], [3.2, -2.6], [5.6, -2.2], [6.2, 0], [5.6, 2.3], [3, 2.6], [0, 2.1]], true, 3);
   if (shape === 'grip' || shape === 'fist') {
-    pts = catmull([[0, -2.3], [3.5, -2.9], [6.4, -2.6], [7.6, -0.6], [7.2, 2.0], [5.2, 3.2], [2.4, 2.9], [0, 2.1]], true, 3);
-    drawPart(ctx, pts, pal.skin, envl, lw / k, { d: 0.9, seed: 21 });
-    for (let i = 0; i < 3; i++) ink(ctx, [[5.4 + i * 0.1, -1.5 + i * 1.3], [7.0, -1.0 + i * 1.3]], { w: lw / k * 0.6, color: env.lineC, taper: [0.2, 0.5] });
-    // thumb wrapping over
-    const th = catmull([[1.6, -2.2], [4.2, -3.6], [6.6, -2.8], [6.2, -1.9], [3.8, -1.9]], true, 3);
-    drawPart(ctx, th, pal.skin, envl, lw / k * 0.8, { d: 0.5, seed: 23 });
+    // back of the hand, then four curled fingers as stacked rounded knuckles, thumb over the top
+    pts = catmull([[0, -2.3], [3.2, -2.7], [5.6, -2.5], [6.0, 0], [5.6, 2.5], [3.0, 2.8], [0, 2.1]], true, 3);
+    drawPart(ctx, pts, pal.skin, envl, lw / k, { d: 0.8, seed: 21 });
+    for (let i = 3; i >= 0; i--) {
+      const y = -1.9 + i * 1.3, f = catmull([[5.0, y - 0.68], [7.3, y - 0.62], [7.9, y], [7.3, y + 0.66], [5.0, y + 0.66]], true, 2);
+      drawPart(ctx, f, pal.skin, envl, lw / k * 0.7, { d: 0.35, seed: 24 + i, parts: 1 });
+    }
+    const th = catmull([[1.4, -2.0], [3.8, -3.3], [6.4, -2.9], [6.9, -2.1], [4.2, -1.6]], true, 3);
+    drawPart(ctx, th, pal.skin, envl, lw / k * 0.8, { d: 0.45, seed: 23 });
+    if (ch.id === 'grandpa') for (let i = 0; i < 3; i++) ink(ctx, [[3.4 + i * 0.5, -0.8 + i * 1.2], [4.4 + i * 0.5, -0.5 + i * 1.2]], { w: lw / k * 0.4, color: env.lineC, alpha: 0.4 });
   } else {
     const spread = shape === 'wave' ? 0.22 : shape === 'open' ? 0.1 : 0.05;
     const curl = shape === 'relax' ? 0.5 : shape === 'pinch' ? 0.9 : shape === 'point' ? 0.9 : 0.08;
@@ -325,7 +329,7 @@ function drawHead(ctx, ch, P, env, lw, pal, detail = 1) {
   for (const s of [-1, 1]) {
     const c = feat(s * eyeLam, eyePhi);
     if (c.v < 0.08) continue;
-    const ew = (isG ? 1.35 : 1.15) * (0.25 + 0.75 * c.fx), eh = isG ? 1.75 : 1.0;
+    const ew = (isG ? 1.35 : 1.2) * (0.25 + 0.75 * c.fx), eh = isG ? 1.75 : 1.15;
     const cx = c.x + look[0] * 0.55 * c.fx, cy = c.y - look[1] * 0.5;
     if (open < 0.2 || smileEye > 0.6) {
       // closed / smiling eye arc
@@ -344,7 +348,8 @@ function drawHead(ctx, ch, P, env, lw, pal, detail = 1) {
     const b = feat(s * (eyeLam + 0.03), eyePhi + (isG ? 0.3 : 0.27) + (f.brow || 0) * 0.07);
     if (b.v > 0.08) {
       const bw2 = (isG ? 1.6 : 2.0) * (0.3 + 0.7 * b.fx), tilt = (f.browTilt || 0) * s * (yawW >= 0 ? 1 : 1);
-      ink(ctx, [[b.x - bw2, b.y + 0.25 + tilt * 0.4], [b.x, b.y - 0.25], [b.x + bw2, b.y + 0.15 - tilt * 0.4]], { w: lw * (isG ? 0.8 : 1.5), color: isG ? pal.eye : rgb(hex('#8d8a86')), taper: [0.3, 0.4] });
+      ink(ctx, [[b.x - bw2, b.y + 0.25 + tilt * 0.4], [b.x, b.y - 0.3], [b.x + bw2, b.y + 0.2 - tilt * 0.4]], { w: lw * (isG ? 0.8 : 2.3), color: isG ? pal.eye : rgb(hex('#7d7a77')), taper: [0.2, 0.5] });
+      if (!isG && detail >= 1) ink(ctx, quadPts([c.x - ew * 1.1, c.y + eh * 0.95], [c.x, c.y + eh * 1.45], [c.x + ew * 1.1, c.y + eh * 0.9], 5), { w: lw * 0.45, color: env.lineC, alpha: 0.5, taper: [0.4, 0.4] });
     }
     if (!isG && detail >= 1) { // crow's feet
       const cf = feat(s * (eyeLam + 0.28), eyePhi - 0.02);
@@ -355,6 +360,7 @@ function drawHead(ctx, ch, P, env, lw, pal, detail = 1) {
   const n = feat(0, isG ? -0.24 : -0.22);
   if (n.v > 0) {
     if (Math.abs(sy) < 0.55) ink(ctx, [[n.x - sgn * 0.4, n.y - (isG ? 0.6 : 1.8)], [n.x + sgn * 0.3, n.y + 0.2], [n.x - sgn * 0.5, n.y + 0.6]], { w: lw * 0.7, color: env.lineC, taper: [0.5, 0.2] });
+    if (!isG) ink(ctx, quadPts([n.x - sgn * 1.6, n.y + 0.2], [n.x - sgn * 1.1, n.y + 1.1], [n.x - sgn * 0.2, n.y + 0.8], 5), { w: lw * 0.6, color: env.lineC, alpha: 0.8, taper: [0.3, 0.3] });
     else ink(ctx, [[n.x - sgn * 0.6, n.y + 0.5], [n.x - sgn * 0.1, n.y + 0.7]], { w: lw * 0.6, color: env.lineC, taper: [0.2, 0.4] });
   }
   if (!isG) { // nasolabial folds & forehead lines
@@ -404,13 +410,27 @@ function drawHead(ctx, ch, P, env, lw, pal, detail = 1) {
   // strands / texture
   ctx.save(); ctx.beginPath(); tracePoly(ctx, hl.poly); ctx.clip(); ctx.beginPath(); tracePoly(ctx, hairShape); ctx.clip();
   const sr = mulberry32(isG ? 11 : 12);
-  for (let i = 0; i < (isG ? 7 : 12); i++) {
+  for (let i = 0; i < (isG ? 7 : (detail >= 2 ? 26 : 12)); i++) {
     const lam = (sr() - .5) * 2.6, q0 = projF(th, lam, isG ? 0.95 : 0.9, R, pitch), q1 = projF(th, lam * 1.05, isG ? 0.35 : 0.55, R, pitch);
     if (q0.v < 0.1 && q1.v < 0.1) continue;
     ink(ctx, quadPts([q0.x, q0.y], [(q0.x + q1.x) / 2 + 0.6, (q0.y + q1.y) / 2], [q1.x, q1.y], 5), { w: lw * 0.45, color: isG ? pal.hairHi : rgb(hex('#9c9ca6')), alpha: 0.55, taper: [0.4, 0.4] });
   }
   if (isG) { ctx.globalAlpha = 0.5; ink(ctx, quadPts([-R * 0.5 - sy * 2.2, -R * 0.66], [-sy * 2.2, -R * 0.84], [R * 0.4 - sy * 2.2, -R * 0.7], 8), { w: 1.0, color: pal.hairHi, taper: [0.4, 0.4] }); ctx.globalAlpha = 1; }
+  if (!isG && detail >= 2) { // fine forehead lines, cheek fold, temple shading
+    ctx.globalAlpha = 0.35;
+    for (let k = 0; k < 3; k++) { const a = projF(th, -0.3, 0.42 + k * 0.07, R, pitch), b = projF(th, 0.3, 0.42 + k * 0.07, R, pitch); if (a.v > 0.05 || b.v > 0.05) ink(ctx, quadPts([a.x, a.y], [(a.x + b.x) / 2, (a.y + b.y) / 2 - 0.4], [b.x, b.y], 6), { w: lw * 0.4, color: env.lineC, taper: [0.4, 0.4] }); }
+    ctx.globalAlpha = 1;
+  }
   ctx.restore();
+  if (isG && hw > 0.15) { // a few loose strands lifted by the wind (wind blows towards +x in world space)
+    const wd = P.windDir ?? 1;
+    for (let i = 0; i < 7; i++) {
+      const lam = -0.9 + i * 0.3, q = projF(th, lam, 0.62 + (i % 3) * 0.08, R * 1.05, pitch);
+      if (q.v < -0.4) continue;
+      const len = R * (0.35 + 0.25 * (i % 2)) * hw, wav = Math.sin(t * 13 + i * 1.7) * 0.6;
+      ink(ctx, quadPts([q.x, q.y], [q.x + wd * len * 0.5, q.y - len * 0.25 + wav], [q.x + wd * len, q.y + wav * 1.5], 6), { w: lw * 0.9, color: rgb(hex('#2b2224')), taper: [0.1, 0.9], min: 0.15 });
+    }
+  }
   if (isG) {
     // red plastic hair clip on her right side
     const c = projF(th, -0.78, 0.4, R * 1.03, pitch);
@@ -429,7 +449,7 @@ function hairline(ch, th, R, pitch, hw, t) {
   const phiAt = lam => {
     const a = Math.abs(lam);
     if (isG) {
-      const lift = hw * (0.1 + 0.05 * Math.sin(t * 11 + lam * 3));
+      const lift = hw * (0.16 + 0.07 * Math.sin(t * 11 + lam * 3));
       if (a < 1.0) { const z = (lam * 4.1 + 20.3) % 1, tip = Math.pow(Math.abs(z - 0.5) * 2, 1.6); return 0.17 + 0.09 * tip + 0.025 * Math.sin(lam * 13.7) + lift; }
       if (a < 1.32) return lerp(0.2 + lift, -0.48, smooth((a - 1.0) / 0.32));
       return -0.56 + 0.03 * Math.sin(lam * 7);
@@ -487,8 +507,9 @@ function drawChar(ctx, ch, P, o) {
   // head, unmirrored
   const hcLocal = add2(hb, rot2([P.head.fwd ?? (ch.id === 'girl' ? 1.0 : 1.4), -(ch.headR * 0.72)], (P.lean || 0) * 0.6 + (P.head.roll || 0)));
   const hx = o.x + hcLocal[0] * s * facing, hy = o.y + hcLocal[1] * s;
-  ctx.save(); ctx.translate(hx, hy); ctx.rotate(((P.head.roll || 0) + (P.lean || 0) * 0.35) * facing); ctx.scale(s, s);
-  const e3 = Object.assign({}, e2, { Ll: rot2(env.L, -((P.head.roll || 0) + (P.lean || 0) * 0.35) * facing) });
+  const yawW0 = clamp((P.head.yaw ?? 0.5) * facing, -2, 2), headRot = ((P.head.roll || 0) + (P.lean || 0) * 0.35) * facing - (P.head.pitch || 0) * 0.4 * Math.sin(yawW0 * Math.PI / 2);
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(headRot); ctx.scale(s, s);
+  const e3 = Object.assign({}, e2, { Ll: rot2(env.L, -headRot) });
   drawHead(ctx, ch, P, e3, lw, pal, o.detail ?? 1);
   ctx.restore();
   if (P.propFront) { ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * facing, s); P.propFront(ctx, r); ctx.restore(); }
