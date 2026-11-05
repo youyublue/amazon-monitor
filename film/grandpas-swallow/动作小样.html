@@ -762,9 +762,17 @@ function solveRig(ch, P) {
   const armPole = (sh, code, custom) => add2(sh, custom || (code === 1 ? [34, 6] : code === 2 ? [22, -30] : code === 3 ? [4, 40] : [-30, 26]));
   // a raised arm lifts its shoulder a little
   const lift = (sh, hand) => { const u = clamp((sh[1] - hand[1]) / (ch.upperArm + ch.foreArm)); return add2(sh, [0, -u * ch.torso * 0.07]); };
-  r.shN = lift(r.shN, P.handN); r.shF = lift(r.shF, P.handF);
-  let a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t;
-  a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t;
+  if (!P.armFK) { r.shN = lift(r.shN, P.handN); r.shF = lift(r.shF, P.handF); }
+  let a;
+  if (P.armFK) {
+    // forward kinematics: the arm swings from the shoulder like a pendulum, the forearm follows.
+    // angles in radians from hanging straight down, + = forward; elbow bend is added on top.
+    const fk = (sh, [as, ae]) => { const a1 = as + lean * 0.5, el = add2(sh, [Math.sin(a1) * ch.upperArm, Math.cos(a1) * ch.upperArm]), a2 = a1 + ae; return [el, add2(el, [Math.sin(a2) * ch.foreArm, Math.cos(a2) * ch.foreArm])]; };
+    [r.elN, r.wrN] = fk(r.shN, P.armFK.N); [r.elF, r.wrF] = fk(r.shF, P.armFK.F);
+  } else {
+    a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t;
+    a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t;
+  }
   const anN = [P.footN[0] - ch.foot * 0.12, P.footN[1] - ch.ankle - (P.toeN || 0) * ch.foot * 0.36];
   const anF = [P.footF[0] - ch.foot * 0.12, P.footF[1] - ch.ankle - (P.toeF || 0) * ch.foot * 0.36];
   const kp = h => add2(h, P.kneeBack ? [-60, 10] : [70, -6]);
@@ -1211,15 +1219,19 @@ function gait2(ch, p, o = {}) {
   // walking: highest at mid-stance; running: lowest at mid-stance, up in flight
   const c = Math.cos(4 * Math.PI * (p - duty / 2));
   const hipY = -leg + (run ? 6 : 1.1) + (run ? 1 : -1) * (run ? 3.0 : 1.1) * c;
-  const sh = hipY - ch.torso * 0.86, armL = ch.upperArm + ch.foreArm;
-  const swing = run ? 0.75 : (girl ? 0.6 : 0.75);
-  const hand = (fx, side) => run
-    ? [-fx / (L * duty / 2) * armL * 0.42 + 6, sh + armL * 0.55 + Math.abs(fx) / L * 6]
-    : [-fx / (L * duty / 2) * armL * swing * 0.55 + (side ? 2 : -3), sh + armL * 0.95 - Math.abs(fx) / L * 5];
+  // each arm is most forward when the OPPOSITE foot is most forward (near foot leads at p = 0), trailing the legs a touch
+  const lag = run ? 0.03 : 0.05;
+  const arm = ph => {
+    const c = Math.cos(2 * Math.PI * (ph - lag));           // +1 = this arm fully back
+    if (run) { const sw = -0.7 * c - 0.1, fwd = Math.max(0, -c); return [sw, 1.75 + 0.2 * fwd]; }
+    // walking: the upper arm does the swinging; the elbow only softens a little on the forward swing
+    const A = (girl ? 0.38 : 0.44) * (o.armK ?? 1), sw = -A * c, fwd = Math.max(0, -c);
+    return [sw, 0.12 + 0.12 * fwd];
+  };
   return {
-    hip: [run ? 5 : 1.5, hipY], lean: (run ? 0.2 : 0.05) + (o.lean || 0),
+    hip: [run ? 5 : 1.5, hipY], lean: (run ? 0.2 : 0.05) + (o.lean || 0), turn: o.turn ?? 0.12,
     footN: [fN.x, fN.y], footF: [fF.x, fF.y], toeN: fN.toe, toeF: fF.toe,
-    handN: hand(fN.x, 0), handF: hand(fF.x, 1), elbowN: 0, elbowF: 0,
+    armFK: { N: arm(p), F: arm(p + 0.5) }, handN: [0, hipY], handF: [0, hipY],
     hsN: run ? 'grip' : 'relax', hsF: run ? 'grip' : 'relax',
     headBob: c
   };
