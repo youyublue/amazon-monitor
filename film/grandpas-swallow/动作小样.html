@@ -677,7 +677,7 @@ function drawSwallow(ctx, x, y, s, ang, phase, tint) {
 // so asymmetric details (the girl's red hair clip, the knee scratch) stay on the correct side.
 
 const GIRL = {
-  id: 'girl', headR: 9.4, neck: 2.6, neckW: 5.0, torso: 32, shoulderW: 24, chestD: 13.5, waistW: 19, hipW: 21, hipD: 14.5,
+  id: 'girl', headR: 9.4, neck: 4.4, neckW: 5.0, torso: 32, shoulderW: 24, chestD: 13.5, waistW: 19, hipW: 21, hipD: 14.5,
   upperArm: 19.5, foreArm: 17.5, hand: 10, thigh: 30, shin: 29, foot: 16.5, ankle: 5,
   armW: [6.6, 5.0, 4.3], legW: [11.4, 7.6, 5.7],
   col: {
@@ -687,7 +687,7 @@ const GIRL = {
   }
 };
 const GRANDPA = {
-  id: 'grandpa', headR: 10.2, neck: 4.2, neckW: 7.2, torso: 48, shoulderW: 36, chestD: 19.5, waistW: 31, hipW: 31, hipD: 20,
+  id: 'grandpa', headR: 10.2, neck: 6.2, neckW: 7.2, torso: 48, shoulderW: 36, chestD: 19.5, waistW: 31, hipW: 31, hipD: 20,
   upperArm: 29, foreArm: 26, hand: 17, thigh: 43, shin: 41.5, foot: 25, ankle: 7,
   armW: [9.4, 7.2, 5.8], legW: [18.5, 14, 12.6],
   col: {
@@ -745,7 +745,7 @@ function solveRig(ch, P) {
   r.chestC = add2(P.hip, rot2([0, -ch.torso * 0.55], lean));
   r.neck = add2(P.hip, rot2([0, -ch.torso], lean + (P.chest || 0) * 0.5));
   const sw = ch.shoulderW * 0.5 * lerp(0.18, 1, tn);
-  const shoulderDrop = ch.torso * 0.12;
+  const shoulderDrop = ch.torso * 0.17;
   const sDir = rot2([1, 0], lean);
   const sBase = add2(r.neck, rot2([0, shoulderDrop], lean));
   r.shN = add2(sBase, mul2(sDir, -sw * 0.8));   // near shoulder sits back (towards -x)
@@ -816,13 +816,22 @@ function drawHandM(ctx, ch, pal, env, lw, wr, dir, shape, o = {}) {
 }
 
 // ── arm (upper arm, forearm, sleeve, hand) ──
+function farPal(pal) {
+  if (pal._far) return pal._far;
+  const d = c => typeof c === 'string' ? c : c;
+  const dk = col => ({ base: rgb(mixc(hex2rgbStr(col.base), hex2rgbStr(col.sh), 0.45)), sh: rgb(mulc(hex2rgbStr(col.sh), [228, 228, 236])), rim: col.rim });
+  const f = Object.assign({}, pal, { skin: dk(pal.skin), shirt: dk(pal.shirt), shorts: pal.shorts && dk(pal.shorts), trousers: pal.trousers && dk(pal.trousers), sandal: pal.sandal && dk(pal.sandal), shoe: pal.shoe && dk(pal.shoe) });
+  return (pal._far = f);
+}
+function hex2rgbStr(s) { const m = /rgba?\((\d+),(\d+),(\d+)/.exec(s.replace(/\s/g, '')); return m ? [+m[1], +m[2], +m[3]] : [128, 128, 128]; }
 function drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist) {
   const isG = ch.id === 'girl';
+  if (!near) pal = farPal(pal);
   const ctr = limbCenter(sh, el, wr);
   const shape = tube(ctr, limbWidths(ch.armW));
   drawPart(ctx, shape, pal.skin, E, lw, { d: ch.armW[0] * 0.28, seed: near ? 41 : 43 });
   const sl = isG ? 0.42 : 0.5, sp = quadPts(sh, lerp2(sh, el, sl * 0.5), lerp2(sh, el, sl), 5);
-  const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 2.2))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.3 : 1.4), ch.armW[0] * (isG ? 1.42 : 1.5), t));
+  const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 0.8))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.15 : 1.2), ch.armW[0] * (isG ? 1.35 : 1.4), t));
   drawPart(ctx, sleeve, pal.shirt, E, lw, { d: ch.armW[0] * 0.35, seed: near ? 45 : 47, line: pal.shirtLine });
   if (!isG) {
     const cb = lerp2(sh, el, sl), d = norm2(sub2(el, sh)), n = perp(d), w = ch.armW[0] * 0.8;
@@ -839,6 +848,8 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
   const leg = isG ? pal.shorts : pal.trousers;
   const arm = (sh, el, wr, near, hs, wrist) => drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist);
   const legDraw = (hp, kn, an, near, toe) => {
+    const pal0 = pal; if (!near) pal = farPal(pal0);
+    const leg = isG ? pal.shorts : pal.trousers;
     // foot
     const fdir = toe ? 0.62 * toe : 0;
     const ctrF = [an, add2(an, rot2([ch.foot * 0.85, ch.ankle * 0.7], fdir))];
@@ -883,6 +894,7 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
       const kd = norm2(sub2(an, hp));
       ink(ctx, [add2(kn, mul2(perp(kd), -3)), add2(kn, add2(mul2(perp(kd), 2), mul2(kd, 2)))], { w: lw * 0.6, color: pal.legLine, taper: [0.4, 0.4] });
     }
+    pal = pal0;
   };
 
   // far side first
@@ -895,9 +907,9 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
   const T = ch.torso, cw = P.clothWind || 0, tt = F.t;
   const flap = cw * Math.sin(tt * 9) * 0.8;
   const tl = [ // torso-local (x forward, y up from hip), then rotated by lean
-    [-bw * 0.55, -T], [bw * 0.25, -T * 1.0], [fw * 0.9, -T * 0.9], [fw * 1.02, -T * 0.68], [fw * 0.98, -T * 0.4],
+    [-ch.neckW * 0.6, -T], [ch.neckW * 0.55, -T * 1.0], [fw * 0.62, -T * 0.92], [fw * 0.92, -T * 0.82], [fw * 1.0, -T * 0.64], [fw * 0.98, -T * 0.4],
     [fw * (isG ? 0.95 : 1.06), -T * 0.18], [hipF * 1.06 + flap * 0.5, T * (isG ? 0.12 : 0.17)], [-hipB * 0.2, T * (isG ? 0.16 : 0.2) + flap],
-    [-hipB * 1.05 - cw * 1.6, T * (isG ? 0.1 : 0.15)], [-hipB * 0.98, -T * 0.25], [-bw * 1.0, -T * 0.6], [-bw * 0.95, -T * 0.86]];
+    [-hipB * 1.05 - cw * 1.6, T * (isG ? 0.1 : 0.15)], [-hipB * 0.98, -T * 0.25], [-bw * 1.0, -T * 0.6], [-bw * 0.95, -T * 0.8], [-bw * 0.7, -T * 0.9]];
   const torso = catmull(tl.map(p => add2(P.hip, rot2(p, lean + (p[1] < -T * 0.5 ? (P.chest || 0) * 0.5 : 0)))), true, 3);
   // shorts / trousers seat under the shirt
   const seat = catmull([[-hipB * 0.9, -2], [hipF * 0.95, -2], [hipF * 0.9, T * 0.2], [0, T * 0.26], [-hipB * 0.92, T * 0.2]].map(p => add2(P.hip, rot2(p, lean * 0.4))), true, 3);
@@ -1200,7 +1212,7 @@ function gait2(ch, p, o = {}) {
   const c = Math.cos(4 * Math.PI * (p - duty / 2));
   const hipY = -leg + (run ? 6 : 1.1) + (run ? 1 : -1) * (run ? 3.0 : 1.1) * c;
   const sh = hipY - ch.torso * 0.86, armL = ch.upperArm + ch.foreArm;
-  const swing = run ? 0.75 : 0.6;
+  const swing = run ? 0.75 : (girl ? 0.6 : 0.75);
   const hand = (fx, side) => run
     ? [-fx / (L * duty / 2) * armL * 0.42 + 6, sh + armL * 0.55 + Math.abs(fx) / L * 6]
     : [-fx / (L * duty / 2) * armL * swing * 0.55 + (side ? 2 : -3), sh + armL * 0.95 - Math.abs(fx) / L * 5];
