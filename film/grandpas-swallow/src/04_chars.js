@@ -82,19 +82,22 @@ function solveRig(ch, P) {
   const hDir = rot2([1, 0], lean * 0.3);
   r.hipN = add2(P.hip, mul2(hDir, -hw * 0.6));
   r.hipF = add2(P.hip, mul2(hDir, hw * 0.45));
-  const pick = (a, t, l1, l2, pref) => {
+  // pole-vector IK: of the two possible joints, take the one nearer a pole point (stable, interpolatable)
+  const pick = (a, t, l1, l2, pole) => {
     const s1 = ik(a, t, l1, l2, 1), s2 = ik(a, t, l1, l2, -1);
-    const mid = lerp2(a, s1.t, 0.5);
-    return (dotp(sub2(s1.j, mid), pref) >= dotp(sub2(s2.j, mid), pref)) ? s1 : s2;
+    return len2(sub2(s1.j, pole)) <= len2(sub2(s2.j, pole)) ? s1 : s2;
   };
-  const armPref = e => e === 1 ? [1, 0.2] : e === 2 ? [0, -1] : e === 3 ? [0, 1] : [-1, 0.5];
-  let a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPref(P.elbowN)); r.elN = a.j; r.wrN = a.t;
-  a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPref(P.elbowF)); r.elF = a.j; r.wrF = a.t;
+  const armPole = (sh, code, custom) => add2(sh, custom || (code === 1 ? [34, 6] : code === 2 ? [22, -30] : code === 3 ? [4, 40] : [-30, 26]));
+  // a raised arm lifts its shoulder a little
+  const lift = (sh, hand) => { const u = clamp((sh[1] - hand[1]) / (ch.upperArm + ch.foreArm)); return add2(sh, [0, -u * ch.torso * 0.07]); };
+  r.shN = lift(r.shN, P.handN); r.shF = lift(r.shF, P.handF);
+  let a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t;
+  a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t;
   const anN = [P.footN[0] - ch.foot * 0.12, P.footN[1] - ch.ankle - (P.toeN || 0) * ch.foot * 0.36];
   const anF = [P.footF[0] - ch.foot * 0.12, P.footF[1] - ch.ankle - (P.toeF || 0) * ch.foot * 0.36];
-  const kneePref = P.kneeBack ? [-1, 0] : [1, -0.15];
-  a = pick(r.hipN, anN, ch.thigh, ch.shin, kneePref); r.knN = a.j; r.anN = a.t;
-  a = pick(r.hipF, anF, ch.thigh, ch.shin, kneePref); r.knF = a.j; r.anF = a.t;
+  const kp = h => add2(h, P.kneeBack ? [-60, 10] : [70, -6]);
+  a = pick(r.hipN, anN, ch.thigh, ch.shin, kp(r.hipN)); r.knN = a.j; r.anN = a.t;
+  a = pick(r.hipF, anF, ch.thigh, ch.shin, kp(r.hipF)); r.knF = a.j; r.anF = a.t;
   r.headBase = add2(r.neck, rot2([0, -ch.neck], lean + (P.head.roll || 0) * 0.5));
   return r;
 }
@@ -114,68 +117,55 @@ function drawPart(ctx, pts, col, env, lw, o = {}) {
   if (lw > 0) inkClosed(ctx, boilPts(pts, o.boil ?? 0.06, F.draw * 7 + (o.seed || 1)), { w: lw * (o.lw ?? 1), color: o.line || env.lineC, seed: (o.seed || 1) + F.draw * 3, parts: o.parts ?? 2 });
 }
 
-// medium-scale hand: wrist point, direction angle, length, shape
+// medium-scale hand: wrist point, direction angle, shape. Drawn as a clean mitten (fingers suggested by
+// separation lines) so small hands read as hands, not claws.
+const HAND_SHAPES = {
+  relax: { m: [[0, -2.0], [3.4, -2.45], [6.3, -2.35], [8.3, -1.7], [9.3, -0.3], [9.0, 1.3], [7.6, 2.3], [4.6, 2.6], [1.2, 2.35], [0, 2.0]], th: [[1.2, -1.9], [3.4, -3.2], [5.3, -3.1], [5.0, -2.2]], lines: [[6.4, -1.1, 8.6, -0.9], [6.6, 0.1, 8.9, 0.4], [6.3, 1.2, 8.3, 1.5]] },
+  open: { m: [[0, -2.0], [3.6, -2.3], [6.6, -2.1], [9.6, -1.6], [10.4, -0.3], [10.1, 1.1], [7.0, 2.2], [4.0, 2.5], [1.2, 2.3], [0, 2.0]], th: [[1.4, -1.9], [4.0, -4.2], [5.6, -4.3], [4.8, -2.3]], lines: [[6.6, -1.0, 9.8, -0.9], [6.8, 0.2, 10.1, 0.3], [6.6, 1.3, 9.5, 1.3]] },
+  wave: { m: [[0, -2.0], [3.6, -2.4], [6.0, -2.6], [9.4, -3.4], [10.3, -1.4], [10.4, 0.6], [9.6, 2.6], [6.2, 2.5], [4.0, 2.6], [1.2, 2.3], [0, 2.0]], th: [[1.4, -1.9], [4.0, -4.6], [5.6, -4.8], [4.8, -2.3]], lines: [[6.2, -1.2, 9.8, -1.9], [6.4, 0.1, 10.2, -0.2], [6.3, 1.3, 9.9, 1.6]] },
+  grip: { m: [[0, -2.2], [3.2, -2.6], [5.8, -2.6], [7.4, -2.0], [7.9, -0.4], [7.6, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [3.9, -3.2], [6.6, -2.8], [6.8, -2.0], [4.3, -1.6]], lines: [[5.6, -1.4, 7.3, -1.2], [5.7, 0, 7.6, 0.1], [5.6, 1.3, 7.2, 1.5]] },
+  point: { m: [[0, -2.2], [3.2, -2.6], [5.8, -2.6], [7.0, -1.4], [10.6, -1.3], [10.9, -0.5], [7.2, -0.2], [7.6, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [3.9, -3.0], [6.0, -2.5], [4.3, -1.6]], lines: [[5.7, 0.8, 7.4, 1.0]] },
+  pinch: { m: [[0, -2.2], [3.2, -2.6], [6.0, -2.4], [8.2, -1.6], [8.6, -0.4], [7.8, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [4.2, -3.0], [7.8, -2.0], [8.0, -1.2], [4.6, -1.5]], lines: [[5.8, 0.2, 7.6, 0.3], [5.7, 1.4, 7.2, 1.6]] }
+};
+HAND_SHAPES.fist = HAND_SHAPES.grip;
 function drawHandM(ctx, ch, pal, env, lw, wr, dir, shape, o = {}) {
-  const L = ch.hand, k = L / 10 * ((shape === 'grip' || shape === 'fist') ? 0.68 : 0.92);
+  const H = HAND_SHAPES[shape] || HAND_SHAPES.relax, k = ch.hand / 10;
   ctx.save(); ctx.translate(wr[0], wr[1]); ctx.rotate(dir); ctx.scale(k, k * (o.flip ? -1 : 1));
   const Ll = rot2(env.Ll, -dir); if (o.flip) Ll[1] = -Ll[1];
   const envl = Object.assign({}, env, { Ll });
-  let pts, fingers = [];
-  const palm = catmull([[0, -2.2], [3.2, -2.6], [5.6, -2.2], [6.2, 0], [5.6, 2.3], [3, 2.6], [0, 2.1]], true, 3);
-  if (shape === 'grip' || shape === 'fist') {
-    // back of the hand, then four curled fingers as stacked rounded knuckles, thumb over the top
-    pts = catmull([[0, -2.3], [3.2, -2.7], [5.6, -2.5], [6.0, 0], [5.6, 2.5], [3.0, 2.8], [0, 2.1]], true, 3);
-    drawPart(ctx, pts, pal.skin, envl, lw / k, { d: 0.8, seed: 21 });
-    for (let i = 3; i >= 0; i--) {
-      const y = -1.9 + i * 1.3, f = catmull([[5.0, y - 0.68], [7.3, y - 0.62], [7.9, y], [7.3, y + 0.66], [5.0, y + 0.66]], true, 2);
-      drawPart(ctx, f, pal.skin, envl, lw / k * 0.7, { d: 0.35, seed: 24 + i, parts: 1 });
-    }
-    const th = catmull([[1.4, -2.0], [3.8, -3.3], [6.4, -2.9], [6.9, -2.1], [4.2, -1.6]], true, 3);
-    drawPart(ctx, th, pal.skin, envl, lw / k * 0.8, { d: 0.45, seed: 23 });
-    if (ch.id === 'grandpa') for (let i = 0; i < 3; i++) ink(ctx, [[3.4 + i * 0.5, -0.8 + i * 1.2], [4.4 + i * 0.5, -0.5 + i * 1.2]], { w: lw / k * 0.4, color: env.lineC, alpha: 0.4 });
-  } else {
-    const spread = shape === 'wave' ? 0.22 : shape === 'open' ? 0.1 : 0.05;
-    const curl = shape === 'relax' ? 0.5 : shape === 'pinch' ? 0.9 : shape === 'point' ? 0.9 : 0.08;
-    drawPart(ctx, palm, pal.skin, envl, lw / k, { d: 0.8, seed: 25 });
-    const base = [[5.6, -1.9], [6.1, -0.6], [6.0, 0.7], [5.5, 1.8]], lens = [3.6, 4.1, 3.8, 3.0];
-    for (let i = 0; i < 4; i++) {
-      const c = (shape === 'point' && i === 0) ? 0.05 : curl;
-      const a0 = (i - 1.5) * spread;
-      const p0 = base[i], p1 = add2(p0, rot2([lens[i] * 0.5, 0], a0 + c * 0.8)), p2 = add2(p1, rot2([lens[i] * 0.5, 0], a0 + c * 1.9));
-      fingers.push([p0, p1, p2]);
-    }
-    for (let i = 3; i >= 0; i--) {
-      const f = fingers[i], ctr = quadPts(f[0], f[1], f[2], 6);
-      drawPart(ctx, tube(ctr, t => lerp(1.25, 1.0, t)), pal.skin, envl, lw / k * 0.75, { d: 0.35, seed: 30 + i, parts: 1 });
-    }
-    const tc = quadPts([1.2, -1.8], [3.0, -3.8], [4.6, -4.2 + (shape === 'pinch' ? 2.2 : 0)], 6);
-    drawPart(ctx, tube(tc, t => lerp(1.6, 1.1, t)), pal.skin, envl, lw / k * 0.75, { d: 0.4, seed: 37, parts: 1 });
-  }
+  const th = catmull(H.th, true, 3), m = catmull(H.m, true, 3);
+  // the thumb sits on the far side of the palm for the far hand, in front for the near hand
+  if (o.flip) drawPart(ctx, th, pal.skin, envl, lw / k * 0.85, { d: 0.5, seed: 23 });
+  drawPart(ctx, m, pal.skin, envl, lw / k, { d: 0.9, seed: 21 });
+  for (const [x0, y0, x1, y1] of H.lines) ink(ctx, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2 + 0.1], [x1, y1]], { w: lw / k * 0.55, color: env.lineC, alpha: 0.75, taper: [0.5, 0.2] });
+  if (!o.flip) drawPart(ctx, th, pal.skin, envl, lw / k * 0.85, { d: 0.5, seed: 23 });
+  if (ch.id === 'grandpa' && (shape === 'grip' || shape === 'fist')) for (let i = 0; i < 3; i++) ink(ctx, [[3.4 + i * 0.5, -0.6 + i * 1.1], [4.3 + i * 0.5, -0.3 + i * 1.1]], { w: lw / k * 0.4, color: env.lineC, alpha: 0.4 });
   ctx.restore();
 }
 
+// ── arm (upper arm, forearm, sleeve, hand) ──
+function drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist) {
+  const isG = ch.id === 'girl';
+  const ctr = limbCenter(sh, el, wr);
+  const shape = tube(ctr, limbWidths(ch.armW));
+  drawPart(ctx, shape, pal.skin, E, lw, { d: ch.armW[0] * 0.28, seed: near ? 41 : 43 });
+  const sl = isG ? 0.42 : 0.5, sp = quadPts(sh, lerp2(sh, el, sl * 0.5), lerp2(sh, el, sl), 5);
+  const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 2.2))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.3 : 1.4), ch.armW[0] * (isG ? 1.42 : 1.5), t));
+  drawPart(ctx, sleeve, pal.shirt, E, lw, { d: ch.armW[0] * 0.35, seed: near ? 45 : 47, line: pal.shirtLine });
+  if (!isG) {
+    const cb = lerp2(sh, el, sl), d = norm2(sub2(el, sh)), n = perp(d), w = ch.armW[0] * 0.8;
+    const band = [add2(cb, mul2(n, w)), add2(add2(cb, mul2(n, w)), mul2(d, -3.2)), add2(add2(cb, mul2(n, -w)), mul2(d, -3.2)), add2(cb, mul2(n, -w))];
+    drawPart(ctx, catmull(band, true, 2), { base: pal.cuff, sh: pal.shirt.base, rim: pal.shirt.rim }, E, lw * 0.8, { d: 1, seed: near ? 48 : 49, line: pal.shirtLine });
+  }
+  const dir = Math.atan2(wr[1] - el[1], wr[0] - el[0]) + (wrist || 0);
+  drawHandM(ctx, ch, pal, E, lw, wr, dir, hs, { flip: !near });
+}
 // ── body ──
 function drawBody(ctx, ch, P, env, lw, pal, r) {
   const E = env;
   const isG = ch.id === 'girl';
   const leg = isG ? pal.shorts : pal.trousers;
-  // ARMS
-  const arm = (sh, el, wr, near, hs, wrist) => {
-    const ctr = limbCenter(sh, el, wr);
-    const shape = tube(ctr, limbWidths(ch.armW));
-    drawPart(ctx, shape, pal.skin, E, lw, { d: ch.armW[0] * 0.28, seed: near ? 41 : 43 });
-    // sleeve over the upper arm
-    const sl = isG ? 0.42 : 0.5, sp = quadPts(sh, lerp2(sh, el, sl * 0.5), lerp2(sh, el, sl), 5);
-    const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 2.2))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.3 : 1.4), ch.armW[0] * (isG ? 1.42 : 1.5), t));
-    drawPart(ctx, sleeve, pal.shirt, E, lw, { d: ch.armW[0] * 0.35, seed: near ? 45 : 47, line: pal.shirtLine });
-    if (!isG) { // rolled cuff band
-      const cb = lerp2(sh, el, sl), d = norm2(sub2(el, sh)), n = perp(d), w = ch.armW[0] * 0.8;
-      const band = [add2(cb, mul2(n, w)), add2(add2(cb, mul2(n, w)), mul2(d, -3.2)), add2(add2(cb, mul2(n, -w)), mul2(d, -3.2)), add2(cb, mul2(n, -w))];
-      drawPart(ctx, catmull(band, true, 2), { base: pal.cuff, sh: pal.shirt.base, rim: pal.shirt.rim }, E, lw * 0.8, { d: 1, seed: near ? 48 : 49, line: pal.shirtLine });
-    }
-    const dir = Math.atan2(wr[1] - el[1], wr[0] - el[0]) + (wrist || 0);
-    drawHandM(ctx, ch, pal, E, lw, wr, dir, hs, { flip: !near });
-  };
+  const arm = (sh, el, wr, near, hs, wrist) => drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist);
   const legDraw = (hp, kn, an, near, toe) => {
     // foot
     const fdir = toe ? 0.62 * toe : 0;
@@ -259,8 +249,6 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
   }
   // near arm (near leg drawn before the shirt unless the pose asks for it in front)
   if (P.nearLegFront) legDraw(r.hipN, r.knN, r.anN, true, P.toeN);
-  if (P.propBeforeNearArm) P.propBeforeNearArm(ctx);
-  arm(r.shN, r.elN, r.wrN, true, P.hsN, P.wristN);
 }
 
 // ── head (drawn unmirrored; yawW = world yaw in -1..1, + faces screen right) ──
@@ -512,6 +500,43 @@ function drawChar(ctx, ch, P, o) {
   const e3 = Object.assign({}, e2, { Ll: rot2(env.L, -headRot) });
   drawHead(ctx, ch, P, e3, lw, pal, o.detail ?? 1);
   ctx.restore();
-  if (P.propFront) { ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * facing, s); P.propFront(ctx, r); ctx.restore(); }
+  // near arm last: it is the nearest thing to the camera, so a raised arm passes in front of the face, never through it
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * facing, s);
+  if (P.propBeforeNearArm) P.propBeforeNearArm(ctx);
+  drawArm(ctx, ch, e2, lw, pal, r.shN, r.elN, r.wrN, true, P.hsN, P.wristN);
+  if (P.propFront) P.propFront(ctx, r);
+  ctx.restore();
   return { r, toScreen: p => [o.x + p[0] * s * facing, o.y + p[1] * s] };
+}
+
+// ── planted-foot locomotion ──
+// p = phase in cycles. The root must advance gait2Stride(ch, o) cm per cycle; then the stance foot stays fixed
+// on the ground (no sliding). Returns pose fields in character-local space (facing +x).
+function gait2Stride(ch, o = {}) { return o.stride ?? (o.run ? 76 : 42) * (ch.id === 'girl' ? 1 : 1.25); }
+function gait2(ch, p, o = {}) {
+  const run = !!o.run, L = gait2Stride(ch, o), duty = run ? 0.36 : 0.62, girl = ch.id === 'girl';
+  const lift = (run ? 13 : 6.5) * (girl ? 1 : 1.15) * (o.liftK ?? 1);
+  const foot = ph => {
+    ph = ((ph % 1) + 1) % 1;
+    if (ph < duty) { const u = ph / duty; return { x: lerp(L * duty / 2, -L * duty / 2, u), y: 0, toe: u > 0.72 ? (u - 0.72) / 0.28 * 0.55 : 0 }; }
+    const u = (ph - duty) / (1 - duty), e = smooth(u);
+    return { x: lerp(-L * duty / 2, L * duty / 2, e), y: -Math.sin(u * Math.PI) * lift, toe: u < 0.4 ? 0.45 * (1 - u / 0.4) : 0 };
+  };
+  const fN = foot(p), fF = foot(p + 0.5);
+  const leg = ch.ankle + ch.shin + ch.thigh;
+  // walking: highest at mid-stance; running: lowest at mid-stance, up in flight
+  const c = Math.cos(4 * Math.PI * (p - duty / 2));
+  const hipY = -leg + (run ? 6 : 1.1) + (run ? 1 : -1) * (run ? 3.0 : 1.1) * c;
+  const sh = hipY - ch.torso * 0.86, armL = ch.upperArm + ch.foreArm;
+  const swing = run ? 0.75 : 0.6;
+  const hand = (fx, side) => run
+    ? [-fx / (L * duty / 2) * armL * 0.42 + 6, sh + armL * 0.55 + Math.abs(fx) / L * 6]
+    : [-fx / (L * duty / 2) * armL * swing * 0.55 + (side ? 2 : -3), sh + armL * 0.95 - Math.abs(fx) / L * 5];
+  return {
+    hip: [run ? 5 : 1.5, hipY], lean: (run ? 0.2 : 0.05) + (o.lean || 0),
+    footN: [fN.x, fN.y], footF: [fF.x, fF.y], toeN: fN.toe, toeF: fF.toe,
+    handN: hand(fN.x, 0), handF: hand(fF.x, 1), elbowN: 0, elbowF: 0,
+    hsN: run ? 'grip' : 'relax', hsF: run ? 'grip' : 'relax',
+    headBob: c
+  };
 }

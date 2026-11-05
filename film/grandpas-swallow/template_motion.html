@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人物动作小样</title>
+<style>
+  :root { --bg: #f4efe6; --fg: #2c2620; --dim: #7a6e60; --line: #d9cfbf; --accent: #b4442f; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #171513; --fg: #ece5d8; --dim: #a39886; --line: #3a342c; --accent: #e07a5f; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } .sub { color: var(--dim); margin: 0 0 16px; font-size: 13px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button[aria-current="true"], button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  #list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  #title { font-weight: 600; margin: 12px 0 2px; } #note { color: var(--dim); margin: 0; }
+  #time { color: var(--dim); font: 12px ui-monospace, Menlo, monospace; margin-left: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>《爷爷的燕子》人物动作小样</h1>
+  <p class="sub">只看人物表演，背景是素色舞台。确认动作没问题后再回到正片。</p>
+  <canvas id="film" width="1920" height="1080"></canvas>
+  <div class="bar">
+    <button id="play">暂停</button><button id="step">下一帧</button>
+    <button data-speed="1" aria-pressed="true">1×</button><button data-speed="0.5">0.5×</button><button data-speed="0.25">0.25×</button>
+    <span id="time"></span>
+  </div>
+  <p id="title"></p><p id="note"></p>
+  <div id="list"></div>
+</main>
+<script>
+/*__SCRIPT__*/
+</script>
+</body>
+</html>
