@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accessConfig, allowedRequestOrigin, privateIPv4 } from '../server/access.ts';
+import { accessConfig, allowedRequestOrigin, loginClientIp, privateIPv4 } from '../server/access.ts';
 
 test('LAN mode requires a private Wi-Fi IPv4 address (sign-in is by account)', () => {
   assert.deepEqual(accessConfig({}), { host: '127.0.0.1', lan: false, names: [] });
@@ -36,4 +36,15 @@ test('LAN mode also accepts this Mac\'s own Bonjour name, and only that name', (
   assert.equal(allowedRequestOrigin(accessConfig({}, 'YGP-MacBook-Air'), 'ygp-macbook-air.local:4317', undefined, 'GET', 4317), false);
   // names that are not plain host labels are ignored
   assert.deepEqual(accessConfig({ MONITOR_LAN_HOST: '192.168.5.115' }, 'bad name.example').names, []);
+});
+
+test('CF-Connecting-IP counts only for the public address arriving through cloudflared on loopback', () => {
+  // cloudflared on this Mac connects to the loopback listener
+  assert.equal(loginClientIp(true, '203.0.113.9', '127.0.0.1', '127.0.0.1'), '203.0.113.9');
+  // a Wi-Fi device sending the public Host and a made-up header to the Wi-Fi listener keeps its own address
+  assert.equal(loginClientIp(true, '198.51.100.1', '192.168.5.115', '192.168.5.77'), '192.168.5.77');
+  // not the public address: the header is ignored
+  assert.equal(loginClientIp(false, '198.51.100.1', '127.0.0.1', '127.0.0.1'), '127.0.0.1');
+  assert.equal(loginClientIp(true, ['a', 'b'], '127.0.0.1', '127.0.0.1'), '127.0.0.1');
+  assert.equal(loginClientIp(true, undefined, '127.0.0.1', undefined), '');
 });

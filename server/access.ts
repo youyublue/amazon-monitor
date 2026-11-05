@@ -32,3 +32,13 @@ export function allowedRequestOrigin(access: AccessConfig, hostHeader: string | 
   if (origin && !allowedOrigins.includes(origin)) return false;
   return !(access.lan && !['GET', 'HEAD', 'OPTIONS'].includes(method) && origin !== `http://${host}:${port}`);
 }
+
+// The listener a request arrived on is this Mac's loopback (127.0.0.1), not the Wi-Fi address.
+export const loopbackAddress = (address: string | undefined) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address || '');
+
+// The address a sign-in is counted against. Cloudflare's CF-Connecting-IP is believed only for the public
+// address arriving on loopback, where cloudflared on this Mac connects; on the Wi-Fi listener anyone could
+// send that header (with the public Host) and change it every try to escape the per-address lockout.
+export function loginClientIp(publicRequest: boolean, forwarded: string | string[] | undefined, localAddress: string | undefined, remoteAddress: string | undefined): string {
+  return publicRequest && loopbackAddress(localAddress) && typeof forwarded === 'string' && forwarded ? forwarded : remoteAddress || '';
+}

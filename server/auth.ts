@@ -18,17 +18,19 @@ const isRole = (value: unknown): value is Role => roles.includes(value as Role);
 
 // The permission a request needs (null: any signed-in account). Unknown writes need 'unknown',
 // which only a super admin has, so a new endpoint is never open by accident.
+// Express routes ignore letter case and a trailing slash (/API/Export/ reaches /api/export), so the
+// path is compared the same way; otherwise such a spelling would skip the permission of its route.
 export function permissionFor(method: string, urlPath: string, body: Record<string, unknown> | undefined): Permission | 'unknown' | null {
-  const p = urlPath.split('?')[0];
+  const p = urlPath.split('?')[0].toLowerCase().replace(/(.)\/$/, '$1');
   // Collection settings and the LingXing config (even reading it) are for the super admin only.
   if (p === '/api/settings' && method !== 'GET' || p === '/api/sales/rules' && method !== 'GET' || p === '/api/sales/lingxing') return 'unknown';
   if (method === 'GET' || method === 'HEAD') return p === '/api/export' ? 'export' : null;
   if (p === '/api/login' || p === '/api/logout' || p === '/api/account/password') return null;
   if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
-  if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
-  if (/^\/api\/reviews\/targets\/[A-Z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
+  if (/^\/api\/products\/[a-z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
+  if (/^\/api\/reviews\/targets\/[a-z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
   if (p === '/api/sales/refresh') return 'collect';
-  if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
+  if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[a-z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';
   if (p === '/api/accounts' || p.startsWith('/api/accounts/') || p === '/api/roles') return 'accounts';
   return 'unknown';
@@ -113,8 +115,18 @@ export class Accounts {
 
   // Failed and successful logins are kept, so lockouts survive a restart and can be reviewed.
   logLogin(username: string, ip: string, success: boolean, now = Date.now()) {
-    this.db.prepare('INSERT INTO login_log(at,username,ip,success) VALUES (?,?,?,?)').run(new Date(now).toISOString(), username.slice(0, 64), ip.slice(0, 64), Number(success));
+    const id = this.db.prepare('INSERT INTO login_log(at,username,ip,success) VALUES (?,?,?,?)').run(new Date(now).toISOString(), username.slice(0, 64), ip.slice(0, 64), Number(success)).lastInsertRowid;
     this.db.prepare('DELETE FROM login_log WHERE at<?').run(new Date(now - 90 * 86400000).toISOString());
+    return Number(id);
+  }
+  // One sign-in attempt. It is written down as a failure before the password is checked (and corrected
+  // when it succeeds), so attempts sent at the same moment already count against each other's lockout.
+  async attempt(username: string, password: string, ip: string, now = Date.now()): Promise<{ blocked: boolean; account: Account | null }> {
+    if (this.blocked(ip, username, now)) return { blocked: true, account: null };
+    const id = this.logLogin(username || '(空)', ip, false, now);
+    const account = await this.login(username, password);
+    if (account) this.db.prepare('UPDATE login_log SET success=1 WHERE id=?').run(id);
+    return { blocked: false, account };
   }
   // Five failures within 15 minutes lock both the address and the username for 15 minutes.
   blocked(ip: string, username: string, now = Date.now()) {

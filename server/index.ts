@@ -10,7 +10,7 @@ import { EgoCollector, LookupRouter, MarketRouter, handedOffMessage } from './eg
 import { Queue } from './queue.ts';
 import { dayInShanghai, parseProductInput } from './domain.ts';
 import { exportWorkbook } from './export.ts';
-import { accessConfig, allowedRequestOrigin } from './access.ts';
+import { accessConfig, allowedRequestOrigin, loginClientIp, loopbackAddress } from './access.ts';
 import { evidenceImagePattern } from './screenshot-store.ts';
 import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
 import { Accounts, permissionFor, permissionLabels, roleLabels, type Account } from './auth.ts';
@@ -68,8 +68,8 @@ const cookie = (req: express.Request, name: string) => req.headers.cookie?.split
 const isPublic = (req: express.Request) => Boolean(publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost);
 // Opened on this Mac itself (loopback listener, loopback address, not through Cloudflare): the owner, no sign-in.
 const isOwner = (req: express.Request) => !req.headers['cf-connecting-ip'] && !req.headers['cf-ray']
-  && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.localAddress || '') && /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host || '');
-const clientIp = (req: express.Request) => { const forwarded = req.headers['cf-connecting-ip']; return typeof forwarded === 'string' && isPublic(req) ? forwarded : req.socket.remoteAddress || ''; };
+  && loopbackAddress(req.socket.localAddress) && /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host || '');
+const clientIp = (req: express.Request) => loginClientIp(isPublic(req), req.headers['cf-connecting-ip'], req.socket.localAddress, req.socket.remoteAddress);
 const sessionCookieFor = (req: express.Request, value: string, maxAge: number) => `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isPublic(req) ? '; Secure' : ''}`;
 // Own-brand products added on either list also go onto the other one (see catalog-sync.ts).
 function syncCatalog() {
@@ -121,9 +121,8 @@ app.post('/api/login', async (req, res) => {
   const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase().slice(0, 64) : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const ip = clientIp(req);
-  if (accounts.blocked(ip, username)) { res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试' }); return; }
-  const account = await accounts.login(username, password);
-  accounts.logLogin(username || '(空)', ip, Boolean(account));
+  const { blocked, account } = await accounts.attempt(username, password, ip);
+  if (blocked) { res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试' }); return; }
   if (!account) {
     // Many failures across accounts within an hour: tell the super admin once every 6 hours.
     const failures = accounts.recentFailures(60);

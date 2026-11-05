@@ -126,3 +126,39 @@ test('admins with account rights manage members only; the last super admin canno
     assert.throws(() => accounts.setDisabled('boss', true), /最后一个超级管理员/);
   } finally { store.close(); }
 });
+
+test('sign-in attempts sent at the same moment still stop after five failures', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    await accounts.add('team', 'viewer123', 'member');
+    const guesses = [...Array.from({ length: 19 }, (_, i) => `wrong-guess-${i}`), 'viewer123'];
+    const results = await Promise.all(guesses.map(password => accounts.attempt('team', password, '1.2.3.4')));
+    assert.equal(results.filter(r => !r.blocked).length, 5);
+    assert.equal(results.filter(r => r.account).length, 0);
+    assert.equal((await accounts.attempt('team', 'viewer123', '5.6.7.8')).blocked, true);
+    assert.equal(accounts.loginLog(10).filter(l => !l.success).length, 5);
+  } finally { store.close(); }
+});
+
+test('a successful sign-in is logged as one success, not as a failure', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    await accounts.add('team', 'viewer123', 'member');
+    assert.equal((await accounts.attempt('team', 'viewer123', '1.2.3.4')).account?.username, 'team');
+    assert.equal((await accounts.attempt('', 'whatever1', '1.2.3.4')).account, null);
+    assert.deepEqual(accounts.loginLog(10).map(l => [l.username, l.success]), [['(空)', false], ['team', true]]);
+    assert.equal(accounts.recentFailures(60), 1);
+  } finally { store.close(); }
+});
+
+test('letter case and a trailing slash, which Express routing ignores, do not change the permission needed', () => {
+  for (const path of ['/api/export/', '/API/EXPORT', '/Api/Export/']) assert.equal(permissionFor('GET', path, {}), 'export');
+  for (const path of ['/api/sales/lingxing/', '/API/Sales/LingXing']) assert.equal(permissionFor('GET', path, {}), 'unknown');
+  assert.equal(permissionFor('PUT', '/API/SETTINGS/', {}), 'unknown');
+  assert.equal(permissionFor('POST', '/API/Products/', {}), 'add');
+  assert.equal(permissionFor('PATCH', '/api/products/B0ABCDEFGH/', { removed: true }), 'remove');
+  assert.equal(permissionFor('PATCH', '/API/PRODUCTS/B0ABCDEFGH', {}), 'edit');
+  assert.equal(permissionFor('DELETE', '/api/reviews/targets/B0ABCDEFGH/', {}), 'remove');
+  assert.equal(permissionFor('POST', '/API/RUNS/', {}), 'collect');
+  assert.equal(permissionFor('GET', '/', {}), null);
+});
