@@ -21,23 +21,10 @@ function girlSquat(o) {
   return G(deepMerge({ hip: [-3, -29], lean: 0.62, footN: [-3, 0], footF: [5, 0], handN: [24, -16], handF: [22, -20], hsN: 'pinch', hsF: 'relax',
     head: { yaw: 0.7, pitch: -0.45 }, face: { look: [0.5, -0.6] }, turn: 0.4 }, o || {}));
 }
-// walk / run cycle in character-local space (facing +x). p = phase in cycles.
-function gait(ch, p, o = {}) {
-  const run = o.run ?? 0, str = o.stride ?? (run ? 38 : 26) * (ch.id === 'girl' ? 1 : 1.35), a = p * TAU;
-  const leg = ch.ankle + ch.shin + ch.thigh, lift = (run ? 14 : 6) * (ch.id === 'girl' ? 1 : 1.2);
-  const fN = Math.cos(a) * str / 2, fF = Math.cos(a + Math.PI) * str / 2;
-  const lN = Math.max(0, -Math.sin(a)) * lift, lF = Math.max(0, -Math.sin(a + Math.PI)) * lift;
-  const bob = (run ? 4 : 1.6) * Math.abs(Math.sin(a));
-  const hipY = -leg + 1.5 + (run ? 6 : 2.2) - bob;
-  const sw = (run ? 0.9 : 0.5);
-  const shoulderY = hipY - ch.torso * 0.9, armL = ch.upperArm + ch.foreArm;
-  const swing = s => [Math.sin(s) * armL * 0.5 * sw, shoulderY + armL * (run ? 0.72 : 0.92) - Math.abs(Math.sin(s)) * armL * 0.12 * sw];
-  return {
-    hip: [run ? 4 : 1, hipY], lean: (run ? 0.22 : 0.05) + (o.lean || 0),
-    footN: [fN, -lN], footF: [fF, -lF], toeN: lN > 1 ? 0.25 : 0, toeF: lF > 1 ? 0.25 : 0,
-    handN: swing(-a), handF: swing(-a + Math.PI), elbowN: run ? 3 : 0, elbowF: run ? 3 : 0
-  };
-}
+// walk / run: planted-foot cycle with shoulder-driven arms (see gait2). o.stride is half the distance the root
+// travels per cycle (kept for the older call sites); gaitAdv gives that distance in cm.
+function gait(ch, p, o = {}) { return gait2(ch, p, { run: o.run, stride: o.stride ? o.stride * 2 : undefined, lean: o.lean }); }
+function gaitAdv(ch, o = {}) { return gait2Stride(ch, { run: o.run, stride: o.stride ? o.stride * 2 : undefined }); }
 // cast a long evening shadow of whatever drawFn draws, sheared along the ground
 let SHADOW_CAN = null;
 // box = [x0, y0, w, h] screen region that contains the character
@@ -267,14 +254,15 @@ shot({ id: 'takeDown', dur: 2.2,
     const gp = K([
       [0, gpSit(42, { lean: 0.15, turn: 0.55, head: { yaw: 0.35, pitch: 0.2 }, face: { look: [0.3, 0.2], smile: 0.05 } })],
       [0.45, gpSit(42, { lean: 0.12, turn: 0.55, head: { yaw: 0.45, pitch: 0.55 }, face: { look: [0.4, 0.7], smile: 0.55, brow: 0.3 } })],
-      [0.8, gpSit(42, { lean: -0.05, hip: [-2, -50], turn: 0.6, handN: [26, -128], handF: [30, -60], elbowN: 2, hsN: 'open', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
-      [1.15, gpSit(42, { lean: -0.12, hip: [0, -58], turn: 0.6, handN: [kl[0] - 2, kl[1] + 22], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.75 }, face: { look: [0.4, 0.9], smile: 0.55 } })],
-      [1.45, gpSit(42, { lean: -0.1, hip: [0, -56], turn: 0.6, handN: [kl[0] - 2, kl[1] + 16], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
-      [2.2, gpSit(42, { lean: 0.2, hip: [0, -48], turn: 0.55, handN: [52, -96], handF: [34, -60], elbowN: 0, hsN: 'grip', head: { yaw: 0.55, pitch: 0.1 }, face: { look: [0.6, 0], smile: 0.65 } })]], tc);
+      [0.65, gpSit(42, { lean: 0.02, hip: [-1, -49], turn: 0.6, handF: [40, -98], elbowF: 1, hsF: 'open', head: { yaw: 0.5, pitch: 0.65 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
+      [0.9, gpSit(42, { lean: -0.05, hip: [-2, -51], turn: 0.6, handF: [32, -132], elbowF: 2, hsF: 'open', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.85], smile: 0.6 } })],
+      [1.15, gpSit(42, { lean: -0.12, hip: [0, -58], turn: 0.6, handF: [kl[0] - 2, kl[1] + 22], elbowF: 2, hsF: 'grip', head: { yaw: 0.5, pitch: 0.75 }, face: { look: [0.4, 0.9], smile: 0.55 } })],
+      [1.45, gpSit(42, { lean: -0.1, hip: [0, -56], turn: 0.6, handF: [kl[0] - 2, kl[1] + 16], elbowF: 2, hsF: 'grip', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
+      [2.2, gpSit(42, { lean: 0.2, hip: [0, -48], turn: 0.55, handF: [54, -96], elbowF: 1, hsF: 'grip', handN: [44, -84], hsN: 'grip', head: { yaw: 0.55, pitch: 0.1 }, face: { look: [0.6, 0], smile: 0.65 } })]], tc);
     const gsp = toScr(cam, ch);
     // the kite hangs on the nail until his hand closes on it, then travels with his hand
     gp.facing = 1;
-    const rig = solveRig(GRANDPA, gp), hw = [ch[0] + rig.wrN[0], ch[1] + rig.wrN[1]];
+    const rig = solveRig(GRANDPA, gp), hw = [ch[0] + rig.wrF[0], ch[1] + rig.wrF[1]];
     const held = tc >= 1.15, kc = held ? [hw[0] + 2, hw[1] - 16] : kHang;
     const kst = Object.assign(hangingKite(ST.kite, held ? 0.6 : 0.3, { tint: hex('#c8d8d8') }), { x: kc[0], y: kc[1], rot: held ? smooth(remap(tc, 1.45, 2.2)) * -0.3 : 0 });
     if (!held) drawKite(ctx, kiteOnScreen(cam, kst));
@@ -373,14 +361,14 @@ shot({ id: 'finger', dur: 2.0,
   draw(ctx, lt) {
     const env = ENV_SHADE(), tc = twos(lt), s = 11.5;
     ctx.drawImage(this.bg, 0, 0);
-    const base = girlSquat({ lean: 0.25, hip: [-6, -31], turn: 0.75, handF: [16, -50], hsF: 'relax' });
+    const base = girlSquat({ lean: 0.25, hip: [-6, -31], turn: 0.75, handF: [18, -30], hsF: 'relax' });
     const g = K([
-      [0, deepMerge(base, { handN: [14, -82], hsN: 'point', head: { yaw: 0.35, pitch: -0.15 }, face: { look: [0.4, -0.3], mouth: 'neutral', open: 0.25 } })],
-      [0.55, deepMerge(base, { handN: [12, -80], hsN: 'point', head: { yaw: 0.35, pitch: -0.2 }, face: { look: [0.4, -0.35], mouth: 'neutral', open: 0.3, brow: 0.3 } })],
-      [0.95, deepMerge(base, { handN: [6, -62], hsN: 'point', wristN: 0.6, head: { yaw: 0.3, pitch: -0.45 }, face: { look: [0.2, -0.7], open: 0 } })],
-      [1.15, deepMerge(base, { handN: [7, -63], hsN: 'point', wristN: 0.6, head: { yaw: 0.25, pitch: -0.4 }, face: { look: [0.2, -0.6], mouth: 'press', brow: 0.6 } })],
-      [1.45, deepMerge(base, { handN: [16, -76], hsN: 'point', head: { yaw: 0.45, pitch: -0.05 }, face: { look: [0.7, 0], mouth: 'press', brow: 0.4 } })],
-      [2.0, deepMerge(base, { handN: [22, -66], hsN: 'point', lean: 0.38, head: { yaw: 0.6, pitch: -0.35 }, face: { look: [0.6, -0.5], mouth: 'neutral', smile: 0.2 } })]], tc);
+      [0, deepMerge(base, { handN: [24, -50], hsN: 'point', head: { yaw: 0.35, pitch: -0.15 }, face: { look: [0.4, -0.3], mouth: 'neutral', open: 0.25 } })],
+      [0.55, deepMerge(base, { handN: [23, -49], hsN: 'point', head: { yaw: 0.35, pitch: -0.2 }, face: { look: [0.4, -0.35], mouth: 'neutral', open: 0.3, brow: 0.3 } })],
+      [0.95, deepMerge(base, { handN: [10, -40], hsN: 'point', wristN: 0.6, head: { yaw: 0.3, pitch: -0.45 }, face: { look: [0.2, -0.7], open: 0 } })],
+      [1.15, deepMerge(base, { handN: [11, -41], hsN: 'point', wristN: 0.6, head: { yaw: 0.25, pitch: -0.4 }, face: { look: [0.2, -0.6], mouth: 'press', brow: 0.6 } })],
+      [1.45, deepMerge(base, { handN: [24, -47], hsN: 'point', head: { yaw: 0.45, pitch: -0.05 }, face: { look: [0.7, 0], mouth: 'press', brow: 0.4 } })],
+      [2.0, deepMerge(base, { handN: [26, -45], hsN: 'point', lean: 0.38, head: { yaw: 0.6, pitch: -0.35 }, face: { look: [0.6, -0.5], mouth: 'neutral', smile: 0.2 } })]], tc);
     const info = drawChar(ctx, GIRL, g, { x: 860, y: 1330, s, facing: 1, env, shadow: false, detail: 2 });
     // the white dab of paste on the fingertip
     const wr = info.toScreen(info.r.wrN), el = info.toScreen(info.r.elN), d = norm2(sub2(wr, el));
@@ -441,7 +429,7 @@ shot({ id: 'inspect', dur: 2.7,
     softSpot(ctx, 1500, 160, 520, [255, 240, 200], 0.35 + raise * 0.3);
     const s = 6.6, root = [700, 1290];
     const look = gpSit(42, { lean: 0.35, turn: 0.6, handN: [44, -96], handF: [50, -92], hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: -0.25, roll: 0.05 }, face: { look: [0.6, -0.2], brow: -0.6, smile: 0, eyes: 0.75 } });
-    const up = gpSit(42, { lean: 0.02, turn: 0.6, handN: [46, -150], handF: [54, -146], elbowN: 2, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: 0.7, roll: 0 }, face: { look: [0.6, 0.6], brow: 0.3, smile: 0.35, eyes: 0.85 } });
+    const up = gpSit(42, { lean: 0.02, turn: 0.6, handN: [48, -104], handF: [54, -146], elbowN: 1, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: 0.7, roll: 0 }, face: { look: [0.6, 0.6], brow: 0.3, smile: 0.35, eyes: 0.85 } });
     const gp = K([[0, look], [0.5, deepMerge(look, { head: { pitch: -0.32, roll: 0.1 }, face: { look: [0.5, -0.3] } })], [0.95, deepMerge(look, { head: { pitch: -0.28, roll: -0.04 }, face: { look: [0.7, -0.25] } })], [1.15, look], [1.85, up], [2.2, deepMerge(up, { head: { pitch: 0.55 } })], [2.45, deepMerge(up, { head: { pitch: 0.72 }, face: { smile: 0.5 } })], [2.7, deepMerge(up, { face: { smile: 0.5 } })]], tc);
     gp.facing = 1;
     const rig = solveRig(GRANDPA, gp), hm = lerp2(rig.wrN, rig.wrF, 0.5);
@@ -464,9 +452,9 @@ shot({ id: 'laugh', dur: 1.1,
     const base = girlSquat({ lean: 0.15, hip: [-6, -31], turn: 0.85, handN: [12, -40], handF: [16, -42], hsN: 'relax' });
     const g = K([[0, deepMerge(base, { head: { yaw: -0.3, pitch: 0.2 }, face: { look: [-0.45, 0.8], mouth: 'press', brow: 0.4 } })],
       [0.25, deepMerge(base, { head: { yaw: -0.3, pitch: 0.22, roll: 0.05 }, face: { look: [-0.45, 0.8], mouth: 'neutral', smile: 0.7, brow: 0.2 } })],
-      [0.5, deepMerge(base, { hip: [-6, -32], head: { yaw: -0.2, pitch: 0.1, roll: 0.12 }, face: { smileEye: 1, mouth: 'open', open: 0.85, smile: 0.9, brow: 0.3 }, handN: [10, -66], hsN: 'fist' })],
-      [0.8, deepMerge(base, { hip: [-6, -30], head: { yaw: -0.25, pitch: 0.15, roll: 0.06 }, face: { smileEye: 1, mouth: 'open', open: 0.65, smile: 0.9, brow: 0.3 }, handN: [10, -70], hsN: 'fist' })],
-      [1.1, deepMerge(base, { hip: [-6, -31.5], head: { yaw: -0.22, pitch: 0.12, roll: 0.1 }, face: { smileEye: 1, mouth: 'open', open: 0.8, smile: 0.9, brow: 0.3 }, handN: [10, -68], hsN: 'fist' })]], tc);
+      [0.5, deepMerge(base, { hip: [-6, -32], head: { yaw: -0.2, pitch: 0.1, roll: 0.12 }, face: { smileEye: 1, mouth: 'open', open: 0.85, smile: 0.9, brow: 0.3 }, handN: [16, -50], hsN: 'fist' })],
+      [0.8, deepMerge(base, { hip: [-6, -30], head: { yaw: -0.25, pitch: 0.15, roll: 0.06 }, face: { smileEye: 1, mouth: 'open', open: 0.65, smile: 0.9, brow: 0.3 }, handN: [16, -52], hsN: 'fist' })],
+      [1.1, deepMerge(base, { hip: [-6, -31.5], head: { yaw: -0.22, pitch: 0.12, roll: 0.1 }, face: { smileEye: 1, mouth: 'open', open: 0.8, smile: 0.9, brow: 0.3 }, handN: [16, -51], hsN: 'fist' })]], tc);
     drawChar(ctx, GIRL, g, { x: 1000, y: 1520, s: 15, facing: 1, env, shadow: false, detail: 2 });
   }
 });
@@ -489,8 +477,8 @@ shot({ id: 'stand', dur: 4.3,
     let gx = ST.chair[0] - 0;
     if (tc > 3.7) { // slow walk towards her
       const p = (tc - 3.7) * 0.8, wk = gait(GRANDPA, p, { stride: 30 });
-      gp = deepMerge(up, deepMerge(wk, { handN: [30, -84], hsN: 'grip', handF: wk.handF, head: { yaw: 0.6, pitch: 0.05 }, face: { smile: 0.35, mouth: 'neutral' } }));
-      gx -= (tc - 3.7) * 30 * 0.8 * 2 * 0.95;
+      gp = deepMerge(up, deepMerge(wk, { handN: [30, -84], hsN: 'grip', armFK: { N: null }, head: { yaw: 0.6, pitch: 0.05 }, face: { smile: 0.35, mouth: 'neutral' } }));
+      gx -= p * gaitAdv(GRANDPA, { stride: 30 });
     }
     const gsp = toScr(cam, [gx, ST.chair[1]]);
     if (tc <= 2.2) {
@@ -504,8 +492,8 @@ shot({ id: 'stand', dur: 4.3,
     const kiteHeld = (pose) => pose;
     if (tc < 1.05) {
       const p = tc * 2.4, rn = gait(GIRL, p, { run: 1 });
-      g = G(deepMerge(rn, { handN: rn.handN, handF: [10, -140], elbowN: 3, elbowF: 2, hsN: 'relax', hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
-      gxW = -20 - tc * 230;
+      g = G(deepMerge(rn, { armFK: { F: null }, handF: [10, -140], elbowF: 2, hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
+      gxW = -20 - tc * 2.4 * gaitAdv(GIRL, { run: 1 });
     } else {
       const wave = smooth(remap(tc, 1.35, 1.6)) * (1 - smooth(remap(tc, 2.55, 2.85)));
       const wv = Math.sin((tc - 1.35) * 13) * wave;
@@ -514,11 +502,11 @@ shot({ id: 'stand', dur: 4.3,
       g = G({ hip: [0, -62.5], turn: lerp(0.4, 0.8, turn), handF: [8, -138], hsF: 'grip', elbowF: 2,
         handN: [lerp(4, -6 + wv * 4, wave), lerp(-55, -142, wave)], elbowN: wave > 0.3 ? 2 : 0, hsN: wave > 0.3 ? 'wave' : 'relax',
         head: { yaw: lerp(0.6, 0.65, turn), pitch: lerp(0.05, -0.05, notice), roll: notice * 0.12 }, face: { look: [0.7, -notice * 0.2], smile: lerp(0.8, 0.1, notice), open: wave * 0.35, brow: notice * 0.35, mouth: 'neutral' } });
-      gxW = -20 - 1.05 * 230;
+      gxW = -20 - 1.05 * 2.4 * gaitAdv(GIRL, { run: 1 });
       if (tc > 3.25) { // slow, small steps back towards him
         const p = (tc - 3.25) * 0.75, wk = gait(GIRL, p, { stride: 16 });
-        g = deepMerge(g, deepMerge(wk, { handN: wk.handN, hsN: 'relax', handF: [8, -138], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
-        gxW += (tc - 3.25) * 16 * 0.75 * 2;
+        g = deepMerge(g, deepMerge(wk, { armFK: { F: null }, hsN: 'relax', handF: [8, -138], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
+        gxW += p * gaitAdv(GIRL, { stride: 16 });
       }
     }
     const facingG = tc < 1.2 ? -1 : 1;

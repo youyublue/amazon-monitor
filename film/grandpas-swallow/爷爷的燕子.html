@@ -692,7 +692,7 @@ function drawSwallow(ctx, x, y, s, ang, phase, tint) {
 // so asymmetric details (the girl's red hair clip, the knee scratch) stay on the correct side.
 
 const GIRL = {
-  id: 'girl', headR: 9.4, neck: 2.6, neckW: 5.0, torso: 32, shoulderW: 24, chestD: 13.5, waistW: 19, hipW: 21, hipD: 14.5,
+  id: 'girl', headR: 9.4, neck: 4.4, neckW: 5.0, torso: 32, shoulderW: 24, chestD: 13.5, waistW: 19, hipW: 21, hipD: 14.5,
   upperArm: 19.5, foreArm: 17.5, hand: 10, thigh: 30, shin: 29, foot: 16.5, ankle: 5,
   armW: [6.6, 5.0, 4.3], legW: [11.4, 7.6, 5.7],
   col: {
@@ -702,7 +702,7 @@ const GIRL = {
   }
 };
 const GRANDPA = {
-  id: 'grandpa', headR: 10.2, neck: 4.2, neckW: 7.2, torso: 48, shoulderW: 36, chestD: 19.5, waistW: 31, hipW: 31, hipD: 20,
+  id: 'grandpa', headR: 10.2, neck: 6.2, neckW: 7.2, torso: 48, shoulderW: 36, chestD: 19.5, waistW: 31, hipW: 31, hipD: 20,
   upperArm: 29, foreArm: 26, hand: 17, thigh: 43, shin: 41.5, foot: 25, ankle: 7,
   armW: [9.4, 7.2, 5.8], legW: [18.5, 14, 12.6],
   col: {
@@ -760,7 +760,7 @@ function solveRig(ch, P) {
   r.chestC = add2(P.hip, rot2([0, -ch.torso * 0.55], lean));
   r.neck = add2(P.hip, rot2([0, -ch.torso], lean + (P.chest || 0) * 0.5));
   const sw = ch.shoulderW * 0.5 * lerp(0.18, 1, tn);
-  const shoulderDrop = ch.torso * 0.12;
+  const shoulderDrop = ch.torso * 0.17;
   const sDir = rot2([1, 0], lean);
   const sBase = add2(r.neck, rot2([0, shoulderDrop], lean));
   r.shN = add2(sBase, mul2(sDir, -sw * 0.8));   // near shoulder sits back (towards -x)
@@ -769,19 +769,33 @@ function solveRig(ch, P) {
   const hDir = rot2([1, 0], lean * 0.3);
   r.hipN = add2(P.hip, mul2(hDir, -hw * 0.6));
   r.hipF = add2(P.hip, mul2(hDir, hw * 0.45));
-  const pick = (a, t, l1, l2, pref) => {
+  // pole-vector IK: of the two possible joints, take the one nearer a pole point (stable, interpolatable)
+  const pick = (a, t, l1, l2, pole) => {
     const s1 = ik(a, t, l1, l2, 1), s2 = ik(a, t, l1, l2, -1);
-    const mid = lerp2(a, s1.t, 0.5);
-    return (dotp(sub2(s1.j, mid), pref) >= dotp(sub2(s2.j, mid), pref)) ? s1 : s2;
+    return len2(sub2(s1.j, pole)) <= len2(sub2(s2.j, pole)) ? s1 : s2;
   };
-  const armPref = e => e === 1 ? [1, 0.2] : e === 2 ? [0, -1] : e === 3 ? [0, 1] : [-1, 0.5];
-  let a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPref(P.elbowN)); r.elN = a.j; r.wrN = a.t;
-  a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPref(P.elbowF)); r.elF = a.j; r.wrF = a.t;
+  const armPole = (sh, code, custom) => add2(sh, custom || (code === 1 ? [34, 6] : code === 2 ? [22, -30] : code === 3 ? [4, 40] : [-30, 26]));
+  // a raised arm lifts its shoulder a little
+  const lift = (sh, hand) => { const u = clamp((sh[1] - hand[1]) / (ch.upperArm + ch.foreArm)); return add2(sh, [0, -u * ch.torso * 0.07]); };
+  if (!P.armFK) { r.shN = lift(r.shN, P.handN); r.shF = lift(r.shF, P.handF); }
+  let a;
+  if (P.armFK) {
+    // forward kinematics: the arm swings from the shoulder like a pendulum, the forearm follows.
+    // angles in radians from hanging straight down, + = forward; elbow bend is added on top.
+    const fk = (sh, [as, ae]) => { const a1 = as + lean * 0.5, el = add2(sh, [Math.sin(a1) * ch.upperArm, Math.cos(a1) * ch.upperArm]), a2 = a1 + ae; return [el, add2(el, [Math.sin(a2) * ch.foreArm, Math.cos(a2) * ch.foreArm])]; };
+    if (P.armFK.N) [r.elN, r.wrN] = fk(r.shN, P.armFK.N);
+    else { r.shN = lift(r.shN, P.handN); a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t; }
+    if (P.armFK.F) [r.elF, r.wrF] = fk(r.shF, P.armFK.F);
+    else { r.shF = lift(r.shF, P.handF); a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t; }
+  } else {
+    a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t;
+    a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t;
+  }
   const anN = [P.footN[0] - ch.foot * 0.12, P.footN[1] - ch.ankle - (P.toeN || 0) * ch.foot * 0.36];
   const anF = [P.footF[0] - ch.foot * 0.12, P.footF[1] - ch.ankle - (P.toeF || 0) * ch.foot * 0.36];
-  const kneePref = P.kneeBack ? [-1, 0] : [1, -0.15];
-  a = pick(r.hipN, anN, ch.thigh, ch.shin, kneePref); r.knN = a.j; r.anN = a.t;
-  a = pick(r.hipF, anF, ch.thigh, ch.shin, kneePref); r.knF = a.j; r.anF = a.t;
+  const kp = h => add2(h, P.kneeBack ? [-60, 10] : [70, -6]);
+  a = pick(r.hipN, anN, ch.thigh, ch.shin, kp(r.hipN)); r.knN = a.j; r.anN = a.t;
+  a = pick(r.hipF, anF, ch.thigh, ch.shin, kp(r.hipF)); r.knF = a.j; r.anF = a.t;
   r.headBase = add2(r.neck, rot2([0, -ch.neck], lean + (P.head.roll || 0) * 0.5));
   return r;
 }
@@ -801,69 +815,67 @@ function drawPart(ctx, pts, col, env, lw, o = {}) {
   if (lw > 0) inkClosed(ctx, boilPts(pts, o.boil ?? 0.06, F.draw * 7 + (o.seed || 1)), { w: lw * (o.lw ?? 1), color: o.line || env.lineC, seed: (o.seed || 1) + F.draw * 3, parts: o.parts ?? 2 });
 }
 
-// medium-scale hand: wrist point, direction angle, length, shape
+// medium-scale hand: wrist point, direction angle, shape. Drawn as a clean mitten (fingers suggested by
+// separation lines) so small hands read as hands, not claws.
+const HAND_SHAPES = {
+  relax: { m: [[0, -2.0], [3.4, -2.45], [6.3, -2.35], [8.3, -1.7], [9.3, -0.3], [9.0, 1.3], [7.6, 2.3], [4.6, 2.6], [1.2, 2.35], [0, 2.0]], th: [[1.2, -1.9], [3.4, -3.2], [5.3, -3.1], [5.0, -2.2]], lines: [[6.4, -1.1, 8.6, -0.9], [6.6, 0.1, 8.9, 0.4], [6.3, 1.2, 8.3, 1.5]] },
+  open: { m: [[0, -2.0], [3.6, -2.3], [6.6, -2.1], [9.6, -1.6], [10.4, -0.3], [10.1, 1.1], [7.0, 2.2], [4.0, 2.5], [1.2, 2.3], [0, 2.0]], th: [[1.4, -1.9], [4.0, -4.2], [5.6, -4.3], [4.8, -2.3]], lines: [[6.6, -1.0, 9.8, -0.9], [6.8, 0.2, 10.1, 0.3], [6.6, 1.3, 9.5, 1.3]] },
+  wave: { m: [[0, -2.0], [3.6, -2.4], [6.0, -2.6], [9.4, -3.4], [10.3, -1.4], [10.4, 0.6], [9.6, 2.6], [6.2, 2.5], [4.0, 2.6], [1.2, 2.3], [0, 2.0]], th: [[1.4, -1.9], [4.0, -4.6], [5.6, -4.8], [4.8, -2.3]], lines: [[6.2, -1.2, 9.8, -1.9], [6.4, 0.1, 10.2, -0.2], [6.3, 1.3, 9.9, 1.6]] },
+  grip: { m: [[0, -2.2], [3.2, -2.6], [5.8, -2.6], [7.4, -2.0], [7.9, -0.4], [7.6, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [3.9, -3.2], [6.6, -2.8], [6.8, -2.0], [4.3, -1.6]], lines: [[5.6, -1.4, 7.3, -1.2], [5.7, 0, 7.6, 0.1], [5.6, 1.3, 7.2, 1.5]] },
+  point: { m: [[0, -2.2], [3.2, -2.6], [5.8, -2.6], [7.0, -1.4], [10.6, -1.3], [10.9, -0.5], [7.2, -0.2], [7.6, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [3.9, -3.0], [6.0, -2.5], [4.3, -1.6]], lines: [[5.7, 0.8, 7.4, 1.0]] },
+  pinch: { m: [[0, -2.2], [3.2, -2.6], [6.0, -2.4], [8.2, -1.6], [8.6, -0.4], [7.8, 1.4], [6.4, 2.5], [3.4, 2.8], [0.8, 2.4], [0, 2.0]], th: [[1.4, -2.0], [4.2, -3.0], [7.8, -2.0], [8.0, -1.2], [4.6, -1.5]], lines: [[5.8, 0.2, 7.6, 0.3], [5.7, 1.4, 7.2, 1.6]] }
+};
+HAND_SHAPES.fist = HAND_SHAPES.grip;
 function drawHandM(ctx, ch, pal, env, lw, wr, dir, shape, o = {}) {
-  const L = ch.hand, k = L / 10 * ((shape === 'grip' || shape === 'fist') ? 0.68 : 0.92);
+  const H = HAND_SHAPES[shape] || HAND_SHAPES.relax, k = ch.hand / 10;
   ctx.save(); ctx.translate(wr[0], wr[1]); ctx.rotate(dir); ctx.scale(k, k * (o.flip ? -1 : 1));
   const Ll = rot2(env.Ll, -dir); if (o.flip) Ll[1] = -Ll[1];
   const envl = Object.assign({}, env, { Ll });
-  let pts, fingers = [];
-  const palm = catmull([[0, -2.2], [3.2, -2.6], [5.6, -2.2], [6.2, 0], [5.6, 2.3], [3, 2.6], [0, 2.1]], true, 3);
-  if (shape === 'grip' || shape === 'fist') {
-    // back of the hand, then four curled fingers as stacked rounded knuckles, thumb over the top
-    pts = catmull([[0, -2.3], [3.2, -2.7], [5.6, -2.5], [6.0, 0], [5.6, 2.5], [3.0, 2.8], [0, 2.1]], true, 3);
-    drawPart(ctx, pts, pal.skin, envl, lw / k, { d: 0.8, seed: 21 });
-    for (let i = 3; i >= 0; i--) {
-      const y = -1.9 + i * 1.3, f = catmull([[5.0, y - 0.68], [7.3, y - 0.62], [7.9, y], [7.3, y + 0.66], [5.0, y + 0.66]], true, 2);
-      drawPart(ctx, f, pal.skin, envl, lw / k * 0.7, { d: 0.35, seed: 24 + i, parts: 1 });
-    }
-    const th = catmull([[1.4, -2.0], [3.8, -3.3], [6.4, -2.9], [6.9, -2.1], [4.2, -1.6]], true, 3);
-    drawPart(ctx, th, pal.skin, envl, lw / k * 0.8, { d: 0.45, seed: 23 });
-    if (ch.id === 'grandpa') for (let i = 0; i < 3; i++) ink(ctx, [[3.4 + i * 0.5, -0.8 + i * 1.2], [4.4 + i * 0.5, -0.5 + i * 1.2]], { w: lw / k * 0.4, color: env.lineC, alpha: 0.4 });
-  } else {
-    const spread = shape === 'wave' ? 0.22 : shape === 'open' ? 0.1 : 0.05;
-    const curl = shape === 'relax' ? 0.5 : shape === 'pinch' ? 0.9 : shape === 'point' ? 0.9 : 0.08;
-    drawPart(ctx, palm, pal.skin, envl, lw / k, { d: 0.8, seed: 25 });
-    const base = [[5.6, -1.9], [6.1, -0.6], [6.0, 0.7], [5.5, 1.8]], lens = [3.6, 4.1, 3.8, 3.0];
-    for (let i = 0; i < 4; i++) {
-      const c = (shape === 'point' && i === 0) ? 0.05 : curl;
-      const a0 = (i - 1.5) * spread;
-      const p0 = base[i], p1 = add2(p0, rot2([lens[i] * 0.5, 0], a0 + c * 0.8)), p2 = add2(p1, rot2([lens[i] * 0.5, 0], a0 + c * 1.9));
-      fingers.push([p0, p1, p2]);
-    }
-    for (let i = 3; i >= 0; i--) {
-      const f = fingers[i], ctr = quadPts(f[0], f[1], f[2], 6);
-      drawPart(ctx, tube(ctr, t => lerp(1.25, 1.0, t)), pal.skin, envl, lw / k * 0.75, { d: 0.35, seed: 30 + i, parts: 1 });
-    }
-    const tc = quadPts([1.2, -1.8], [3.0, -3.8], [4.6, -4.2 + (shape === 'pinch' ? 2.2 : 0)], 6);
-    drawPart(ctx, tube(tc, t => lerp(1.6, 1.1, t)), pal.skin, envl, lw / k * 0.75, { d: 0.4, seed: 37, parts: 1 });
-  }
+  const th = catmull(H.th, true, 3), m = catmull(H.m, true, 3);
+  // the thumb sits on the far side of the palm for the far hand, in front for the near hand
+  if (o.flip) drawPart(ctx, th, pal.skin, envl, lw / k * 0.85, { d: 0.5, seed: 23 });
+  drawPart(ctx, m, pal.skin, envl, lw / k, { d: 0.9, seed: 21 });
+  for (const [x0, y0, x1, y1] of H.lines) ink(ctx, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2 + 0.1], [x1, y1]], { w: lw / k * 0.55, color: env.lineC, alpha: 0.75, taper: [0.5, 0.2] });
+  if (!o.flip) drawPart(ctx, th, pal.skin, envl, lw / k * 0.85, { d: 0.5, seed: 23 });
+  if (ch.id === 'grandpa' && (shape === 'grip' || shape === 'fist')) for (let i = 0; i < 3; i++) ink(ctx, [[3.4 + i * 0.5, -0.6 + i * 1.1], [4.3 + i * 0.5, -0.3 + i * 1.1]], { w: lw / k * 0.4, color: env.lineC, alpha: 0.4 });
   ctx.restore();
 }
 
+// ── arm (upper arm, forearm, sleeve, hand) ──
+function farPal(pal) {
+  if (pal._far) return pal._far;
+  const d = c => typeof c === 'string' ? c : c;
+  const dk = col => ({ base: rgb(mixc(hex2rgbStr(col.base), hex2rgbStr(col.sh), 0.45)), sh: rgb(mulc(hex2rgbStr(col.sh), [228, 228, 236])), rim: col.rim });
+  const f = Object.assign({}, pal, { skin: dk(pal.skin), shirt: dk(pal.shirt), shorts: pal.shorts && dk(pal.shorts), trousers: pal.trousers && dk(pal.trousers), sandal: pal.sandal && dk(pal.sandal), shoe: pal.shoe && dk(pal.shoe) });
+  return (pal._far = f);
+}
+function hex2rgbStr(s) { const m = /rgba?\((\d+),(\d+),(\d+)/.exec(s.replace(/\s/g, '')); return m ? [+m[1], +m[2], +m[3]] : [128, 128, 128]; }
+function drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist) {
+  const isG = ch.id === 'girl';
+  if (!near) pal = farPal(pal);
+  const ctr = limbCenter(sh, el, wr);
+  const shape = tube(ctr, limbWidths(ch.armW));
+  drawPart(ctx, shape, pal.skin, E, lw, { d: ch.armW[0] * 0.28, seed: near ? 41 : 43 });
+  const sl = isG ? 0.42 : 0.5, sp = quadPts(sh, lerp2(sh, el, sl * 0.5), lerp2(sh, el, sl), 5);
+  const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 0.8))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.15 : 1.2), ch.armW[0] * (isG ? 1.35 : 1.4), t));
+  drawPart(ctx, sleeve, pal.shirt, E, lw, { d: ch.armW[0] * 0.35, seed: near ? 45 : 47, line: pal.shirtLine });
+  if (!isG) {
+    const cb = lerp2(sh, el, sl), d = norm2(sub2(el, sh)), n = perp(d), w = ch.armW[0] * 0.8;
+    const band = [add2(cb, mul2(n, w)), add2(add2(cb, mul2(n, w)), mul2(d, -3.2)), add2(add2(cb, mul2(n, -w)), mul2(d, -3.2)), add2(cb, mul2(n, -w))];
+    drawPart(ctx, catmull(band, true, 2), { base: pal.cuff, sh: pal.shirt.base, rim: pal.shirt.rim }, E, lw * 0.8, { d: 1, seed: near ? 48 : 49, line: pal.shirtLine });
+  }
+  const dir = Math.atan2(wr[1] - el[1], wr[0] - el[0]) + (wrist || 0);
+  drawHandM(ctx, ch, pal, E, lw, wr, dir, hs, { flip: !near });
+}
 // ── body ──
 function drawBody(ctx, ch, P, env, lw, pal, r) {
   const E = env;
   const isG = ch.id === 'girl';
   const leg = isG ? pal.shorts : pal.trousers;
-  // ARMS
-  const arm = (sh, el, wr, near, hs, wrist) => {
-    const ctr = limbCenter(sh, el, wr);
-    const shape = tube(ctr, limbWidths(ch.armW));
-    drawPart(ctx, shape, pal.skin, E, lw, { d: ch.armW[0] * 0.28, seed: near ? 41 : 43 });
-    // sleeve over the upper arm
-    const sl = isG ? 0.42 : 0.5, sp = quadPts(sh, lerp2(sh, el, sl * 0.5), lerp2(sh, el, sl), 5);
-    const sleeve = tube([add2(sp[0], mul2(norm2(sub2(sh, el)), 2.2))].concat(sp), t => lerp(ch.armW[0] * (isG ? 1.3 : 1.4), ch.armW[0] * (isG ? 1.42 : 1.5), t));
-    drawPart(ctx, sleeve, pal.shirt, E, lw, { d: ch.armW[0] * 0.35, seed: near ? 45 : 47, line: pal.shirtLine });
-    if (!isG) { // rolled cuff band
-      const cb = lerp2(sh, el, sl), d = norm2(sub2(el, sh)), n = perp(d), w = ch.armW[0] * 0.8;
-      const band = [add2(cb, mul2(n, w)), add2(add2(cb, mul2(n, w)), mul2(d, -3.2)), add2(add2(cb, mul2(n, -w)), mul2(d, -3.2)), add2(cb, mul2(n, -w))];
-      drawPart(ctx, catmull(band, true, 2), { base: pal.cuff, sh: pal.shirt.base, rim: pal.shirt.rim }, E, lw * 0.8, { d: 1, seed: near ? 48 : 49, line: pal.shirtLine });
-    }
-    const dir = Math.atan2(wr[1] - el[1], wr[0] - el[0]) + (wrist || 0);
-    drawHandM(ctx, ch, pal, E, lw, wr, dir, hs, { flip: !near });
-  };
+  const arm = (sh, el, wr, near, hs, wrist) => drawArm(ctx, ch, E, lw, pal, sh, el, wr, near, hs, wrist);
   const legDraw = (hp, kn, an, near, toe) => {
+    const pal0 = pal; if (!near) pal = farPal(pal0);
+    const leg = isG ? pal.shorts : pal.trousers;
     // foot
     const fdir = toe ? 0.62 * toe : 0;
     const ctrF = [an, add2(an, rot2([ch.foot * 0.85, ch.ankle * 0.7], fdir))];
@@ -908,6 +920,7 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
       const kd = norm2(sub2(an, hp));
       ink(ctx, [add2(kn, mul2(perp(kd), -3)), add2(kn, add2(mul2(perp(kd), 2), mul2(kd, 2)))], { w: lw * 0.6, color: pal.legLine, taper: [0.4, 0.4] });
     }
+    pal = pal0;
   };
 
   // far side first
@@ -920,9 +933,9 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
   const T = ch.torso, cw = P.clothWind || 0, tt = F.t;
   const flap = cw * Math.sin(tt * 9) * 0.8;
   const tl = [ // torso-local (x forward, y up from hip), then rotated by lean
-    [-bw * 0.55, -T], [bw * 0.25, -T * 1.0], [fw * 0.9, -T * 0.9], [fw * 1.02, -T * 0.68], [fw * 0.98, -T * 0.4],
+    [-ch.neckW * 0.6, -T], [ch.neckW * 0.55, -T * 1.0], [fw * 0.62, -T * 0.92], [fw * 0.92, -T * 0.82], [fw * 1.0, -T * 0.64], [fw * 0.98, -T * 0.4],
     [fw * (isG ? 0.95 : 1.06), -T * 0.18], [hipF * 1.06 + flap * 0.5, T * (isG ? 0.12 : 0.17)], [-hipB * 0.2, T * (isG ? 0.16 : 0.2) + flap],
-    [-hipB * 1.05 - cw * 1.6, T * (isG ? 0.1 : 0.15)], [-hipB * 0.98, -T * 0.25], [-bw * 1.0, -T * 0.6], [-bw * 0.95, -T * 0.86]];
+    [-hipB * 1.05 - cw * 1.6, T * (isG ? 0.1 : 0.15)], [-hipB * 0.98, -T * 0.25], [-bw * 1.0, -T * 0.6], [-bw * 0.95, -T * 0.8], [-bw * 0.7, -T * 0.9]];
   const torso = catmull(tl.map(p => add2(P.hip, rot2(p, lean + (p[1] < -T * 0.5 ? (P.chest || 0) * 0.5 : 0)))), true, 3);
   // shorts / trousers seat under the shirt
   const seat = catmull([[-hipB * 0.9, -2], [hipF * 0.95, -2], [hipF * 0.9, T * 0.2], [0, T * 0.26], [-hipB * 0.92, T * 0.2]].map(p => add2(P.hip, rot2(p, lean * 0.4))), true, 3);
@@ -946,8 +959,6 @@ function drawBody(ctx, ch, P, env, lw, pal, r) {
   }
   // near arm (near leg drawn before the shirt unless the pose asks for it in front)
   if (P.nearLegFront) legDraw(r.hipN, r.knN, r.anN, true, P.toeN);
-  if (P.propBeforeNearArm) P.propBeforeNearArm(ctx);
-  arm(r.shN, r.elN, r.wrN, true, P.hsN, P.wristN);
 }
 
 // ── head (drawn unmirrored; yawW = world yaw in -1..1, + faces screen right) ──
@@ -1199,8 +1210,49 @@ function drawChar(ctx, ch, P, o) {
   const e3 = Object.assign({}, e2, { Ll: rot2(env.L, -headRot) });
   drawHead(ctx, ch, P, e3, lw, pal, o.detail ?? 1);
   ctx.restore();
-  if (P.propFront) { ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * facing, s); P.propFront(ctx, r); ctx.restore(); }
+  // near arm last: it is the nearest thing to the camera, so a raised arm passes in front of the face, never through it
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * facing, s);
+  if (P.propBeforeNearArm) P.propBeforeNearArm(ctx);
+  drawArm(ctx, ch, e2, lw, pal, r.shN, r.elN, r.wrN, true, P.hsN, P.wristN);
+  if (P.propFront) P.propFront(ctx, r);
+  ctx.restore();
   return { r, toScreen: p => [o.x + p[0] * s * facing, o.y + p[1] * s] };
+}
+
+// ── planted-foot locomotion ──
+// p = phase in cycles. The root must advance gait2Stride(ch, o) cm per cycle; then the stance foot stays fixed
+// on the ground (no sliding). Returns pose fields in character-local space (facing +x).
+function gait2Stride(ch, o = {}) { return o.stride ?? (o.run ? 76 : 42) * (ch.id === 'girl' ? 1 : 1.25); }
+function gait2(ch, p, o = {}) {
+  const run = !!o.run, L = gait2Stride(ch, o), duty = run ? 0.36 : 0.62, girl = ch.id === 'girl';
+  const lift = (run ? 13 : 6.5) * (girl ? 1 : 1.15) * (o.liftK ?? 1);
+  const foot = ph => {
+    ph = ((ph % 1) + 1) % 1;
+    if (ph < duty) { const u = ph / duty; return { x: lerp(L * duty / 2, -L * duty / 2, u), y: 0, toe: u > 0.72 ? (u - 0.72) / 0.28 * 0.55 : 0 }; }
+    const u = (ph - duty) / (1 - duty), e = smooth(u);
+    return { x: lerp(-L * duty / 2, L * duty / 2, e), y: -Math.sin(u * Math.PI) * lift, toe: u < 0.4 ? 0.45 * (1 - u / 0.4) : 0 };
+  };
+  const fN = foot(p), fF = foot(p + 0.5);
+  const leg = ch.ankle + ch.shin + ch.thigh;
+  // walking: highest at mid-stance; running: lowest at mid-stance, up in flight
+  const c = Math.cos(4 * Math.PI * (p - duty / 2));
+  const hipY = -leg + (run ? 6 : 1.1) + (run ? 1 : -1) * (run ? 3.0 : 1.1) * c;
+  // each arm is most forward when the OPPOSITE foot is most forward (near foot leads at p = 0), trailing the legs a touch
+  const lag = run ? 0.03 : 0.05;
+  const arm = ph => {
+    const c = Math.cos(2 * Math.PI * (ph - lag));           // +1 = this arm fully back
+    if (run) { const sw = -0.7 * c - 0.1, fwd = Math.max(0, -c); return [sw, 1.75 + 0.2 * fwd]; }
+    // walking: the upper arm does the swinging; the elbow only softens a little on the forward swing
+    const A = (girl ? 0.38 : 0.44) * (o.armK ?? 1), sw = -A * c, fwd = Math.max(0, -c);
+    return [sw, 0.12 + 0.12 * fwd];
+  };
+  return {
+    hip: [run ? 5 : 1.5, hipY], lean: (run ? 0.2 : 0.05) + (o.lean || 0), turn: o.turn ?? 0.12,
+    footN: [fN.x, fN.y], footF: [fF.x, fF.y], toeN: fN.toe, toeF: fF.toe,
+    armFK: { N: arm(p), F: arm(p + 0.5) }, handN: [0, hipY], handF: [0, hipY],
+    hsN: run ? 'grip' : 'relax', hsF: run ? 'grip' : 'relax',
+    headBob: c
+  };
 }
 
 // ── 05_street.js ──
@@ -2226,23 +2278,10 @@ function girlSquat(o) {
   return G(deepMerge({ hip: [-3, -29], lean: 0.62, footN: [-3, 0], footF: [5, 0], handN: [24, -16], handF: [22, -20], hsN: 'pinch', hsF: 'relax',
     head: { yaw: 0.7, pitch: -0.45 }, face: { look: [0.5, -0.6] }, turn: 0.4 }, o || {}));
 }
-// walk / run cycle in character-local space (facing +x). p = phase in cycles.
-function gait(ch, p, o = {}) {
-  const run = o.run ?? 0, str = o.stride ?? (run ? 38 : 26) * (ch.id === 'girl' ? 1 : 1.35), a = p * TAU;
-  const leg = ch.ankle + ch.shin + ch.thigh, lift = (run ? 14 : 6) * (ch.id === 'girl' ? 1 : 1.2);
-  const fN = Math.cos(a) * str / 2, fF = Math.cos(a + Math.PI) * str / 2;
-  const lN = Math.max(0, -Math.sin(a)) * lift, lF = Math.max(0, -Math.sin(a + Math.PI)) * lift;
-  const bob = (run ? 4 : 1.6) * Math.abs(Math.sin(a));
-  const hipY = -leg + 1.5 + (run ? 6 : 2.2) - bob;
-  const sw = (run ? 0.9 : 0.5);
-  const shoulderY = hipY - ch.torso * 0.9, armL = ch.upperArm + ch.foreArm;
-  const swing = s => [Math.sin(s) * armL * 0.5 * sw, shoulderY + armL * (run ? 0.72 : 0.92) - Math.abs(Math.sin(s)) * armL * 0.12 * sw];
-  return {
-    hip: [run ? 4 : 1, hipY], lean: (run ? 0.22 : 0.05) + (o.lean || 0),
-    footN: [fN, -lN], footF: [fF, -lF], toeN: lN > 1 ? 0.25 : 0, toeF: lF > 1 ? 0.25 : 0,
-    handN: swing(-a), handF: swing(-a + Math.PI), elbowN: run ? 3 : 0, elbowF: run ? 3 : 0
-  };
-}
+// walk / run: planted-foot cycle with shoulder-driven arms (see gait2). o.stride is half the distance the root
+// travels per cycle (kept for the older call sites); gaitAdv gives that distance in cm.
+function gait(ch, p, o = {}) { return gait2(ch, p, { run: o.run, stride: o.stride ? o.stride * 2 : undefined, lean: o.lean }); }
+function gaitAdv(ch, o = {}) { return gait2Stride(ch, { run: o.run, stride: o.stride ? o.stride * 2 : undefined }); }
 // cast a long evening shadow of whatever drawFn draws, sheared along the ground
 let SHADOW_CAN = null;
 // box = [x0, y0, w, h] screen region that contains the character
@@ -2472,14 +2511,15 @@ shot({ id: 'takeDown', dur: 2.2,
     const gp = K([
       [0, gpSit(42, { lean: 0.15, turn: 0.55, head: { yaw: 0.35, pitch: 0.2 }, face: { look: [0.3, 0.2], smile: 0.05 } })],
       [0.45, gpSit(42, { lean: 0.12, turn: 0.55, head: { yaw: 0.45, pitch: 0.55 }, face: { look: [0.4, 0.7], smile: 0.55, brow: 0.3 } })],
-      [0.8, gpSit(42, { lean: -0.05, hip: [-2, -50], turn: 0.6, handN: [26, -128], handF: [30, -60], elbowN: 2, hsN: 'open', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
-      [1.15, gpSit(42, { lean: -0.12, hip: [0, -58], turn: 0.6, handN: [kl[0] - 2, kl[1] + 22], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.75 }, face: { look: [0.4, 0.9], smile: 0.55 } })],
-      [1.45, gpSit(42, { lean: -0.1, hip: [0, -56], turn: 0.6, handN: [kl[0] - 2, kl[1] + 16], handF: [32, -62], elbowN: 2, hsN: 'grip', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
-      [2.2, gpSit(42, { lean: 0.2, hip: [0, -48], turn: 0.55, handN: [52, -96], handF: [34, -60], elbowN: 0, hsN: 'grip', head: { yaw: 0.55, pitch: 0.1 }, face: { look: [0.6, 0], smile: 0.65 } })]], tc);
+      [0.65, gpSit(42, { lean: 0.02, hip: [-1, -49], turn: 0.6, handF: [40, -98], elbowF: 1, hsF: 'open', head: { yaw: 0.5, pitch: 0.65 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
+      [0.9, gpSit(42, { lean: -0.05, hip: [-2, -51], turn: 0.6, handF: [32, -132], elbowF: 2, hsF: 'open', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.85], smile: 0.6 } })],
+      [1.15, gpSit(42, { lean: -0.12, hip: [0, -58], turn: 0.6, handF: [kl[0] - 2, kl[1] + 22], elbowF: 2, hsF: 'grip', head: { yaw: 0.5, pitch: 0.75 }, face: { look: [0.4, 0.9], smile: 0.55 } })],
+      [1.45, gpSit(42, { lean: -0.1, hip: [0, -56], turn: 0.6, handF: [kl[0] - 2, kl[1] + 16], elbowF: 2, hsF: 'grip', head: { yaw: 0.5, pitch: 0.7 }, face: { look: [0.4, 0.8], smile: 0.6 } })],
+      [2.2, gpSit(42, { lean: 0.2, hip: [0, -48], turn: 0.55, handF: [54, -96], elbowF: 1, hsF: 'grip', handN: [44, -84], hsN: 'grip', head: { yaw: 0.55, pitch: 0.1 }, face: { look: [0.6, 0], smile: 0.65 } })]], tc);
     const gsp = toScr(cam, ch);
     // the kite hangs on the nail until his hand closes on it, then travels with his hand
     gp.facing = 1;
-    const rig = solveRig(GRANDPA, gp), hw = [ch[0] + rig.wrN[0], ch[1] + rig.wrN[1]];
+    const rig = solveRig(GRANDPA, gp), hw = [ch[0] + rig.wrF[0], ch[1] + rig.wrF[1]];
     const held = tc >= 1.15, kc = held ? [hw[0] + 2, hw[1] - 16] : kHang;
     const kst = Object.assign(hangingKite(ST.kite, held ? 0.6 : 0.3, { tint: hex('#c8d8d8') }), { x: kc[0], y: kc[1], rot: held ? smooth(remap(tc, 1.45, 2.2)) * -0.3 : 0 });
     if (!held) drawKite(ctx, kiteOnScreen(cam, kst));
@@ -2578,14 +2618,14 @@ shot({ id: 'finger', dur: 2.0,
   draw(ctx, lt) {
     const env = ENV_SHADE(), tc = twos(lt), s = 11.5;
     ctx.drawImage(this.bg, 0, 0);
-    const base = girlSquat({ lean: 0.25, hip: [-6, -31], turn: 0.75, handF: [16, -50], hsF: 'relax' });
+    const base = girlSquat({ lean: 0.25, hip: [-6, -31], turn: 0.75, handF: [18, -30], hsF: 'relax' });
     const g = K([
-      [0, deepMerge(base, { handN: [14, -82], hsN: 'point', head: { yaw: 0.35, pitch: -0.15 }, face: { look: [0.4, -0.3], mouth: 'neutral', open: 0.25 } })],
-      [0.55, deepMerge(base, { handN: [12, -80], hsN: 'point', head: { yaw: 0.35, pitch: -0.2 }, face: { look: [0.4, -0.35], mouth: 'neutral', open: 0.3, brow: 0.3 } })],
-      [0.95, deepMerge(base, { handN: [6, -62], hsN: 'point', wristN: 0.6, head: { yaw: 0.3, pitch: -0.45 }, face: { look: [0.2, -0.7], open: 0 } })],
-      [1.15, deepMerge(base, { handN: [7, -63], hsN: 'point', wristN: 0.6, head: { yaw: 0.25, pitch: -0.4 }, face: { look: [0.2, -0.6], mouth: 'press', brow: 0.6 } })],
-      [1.45, deepMerge(base, { handN: [16, -76], hsN: 'point', head: { yaw: 0.45, pitch: -0.05 }, face: { look: [0.7, 0], mouth: 'press', brow: 0.4 } })],
-      [2.0, deepMerge(base, { handN: [22, -66], hsN: 'point', lean: 0.38, head: { yaw: 0.6, pitch: -0.35 }, face: { look: [0.6, -0.5], mouth: 'neutral', smile: 0.2 } })]], tc);
+      [0, deepMerge(base, { handN: [24, -50], hsN: 'point', head: { yaw: 0.35, pitch: -0.15 }, face: { look: [0.4, -0.3], mouth: 'neutral', open: 0.25 } })],
+      [0.55, deepMerge(base, { handN: [23, -49], hsN: 'point', head: { yaw: 0.35, pitch: -0.2 }, face: { look: [0.4, -0.35], mouth: 'neutral', open: 0.3, brow: 0.3 } })],
+      [0.95, deepMerge(base, { handN: [10, -40], hsN: 'point', wristN: 0.6, head: { yaw: 0.3, pitch: -0.45 }, face: { look: [0.2, -0.7], open: 0 } })],
+      [1.15, deepMerge(base, { handN: [11, -41], hsN: 'point', wristN: 0.6, head: { yaw: 0.25, pitch: -0.4 }, face: { look: [0.2, -0.6], mouth: 'press', brow: 0.6 } })],
+      [1.45, deepMerge(base, { handN: [24, -47], hsN: 'point', head: { yaw: 0.45, pitch: -0.05 }, face: { look: [0.7, 0], mouth: 'press', brow: 0.4 } })],
+      [2.0, deepMerge(base, { handN: [26, -45], hsN: 'point', lean: 0.38, head: { yaw: 0.6, pitch: -0.35 }, face: { look: [0.6, -0.5], mouth: 'neutral', smile: 0.2 } })]], tc);
     const info = drawChar(ctx, GIRL, g, { x: 860, y: 1330, s, facing: 1, env, shadow: false, detail: 2 });
     // the white dab of paste on the fingertip
     const wr = info.toScreen(info.r.wrN), el = info.toScreen(info.r.elN), d = norm2(sub2(wr, el));
@@ -2646,7 +2686,7 @@ shot({ id: 'inspect', dur: 2.7,
     softSpot(ctx, 1500, 160, 520, [255, 240, 200], 0.35 + raise * 0.3);
     const s = 6.6, root = [700, 1290];
     const look = gpSit(42, { lean: 0.35, turn: 0.6, handN: [44, -96], handF: [50, -92], hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: -0.25, roll: 0.05 }, face: { look: [0.6, -0.2], brow: -0.6, smile: 0, eyes: 0.75 } });
-    const up = gpSit(42, { lean: 0.02, turn: 0.6, handN: [46, -150], handF: [54, -146], elbowN: 2, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: 0.7, roll: 0 }, face: { look: [0.6, 0.6], brow: 0.3, smile: 0.35, eyes: 0.85 } });
+    const up = gpSit(42, { lean: 0.02, turn: 0.6, handN: [48, -104], handF: [54, -146], elbowN: 1, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.7, pitch: 0.7, roll: 0 }, face: { look: [0.6, 0.6], brow: 0.3, smile: 0.35, eyes: 0.85 } });
     const gp = K([[0, look], [0.5, deepMerge(look, { head: { pitch: -0.32, roll: 0.1 }, face: { look: [0.5, -0.3] } })], [0.95, deepMerge(look, { head: { pitch: -0.28, roll: -0.04 }, face: { look: [0.7, -0.25] } })], [1.15, look], [1.85, up], [2.2, deepMerge(up, { head: { pitch: 0.55 } })], [2.45, deepMerge(up, { head: { pitch: 0.72 }, face: { smile: 0.5 } })], [2.7, deepMerge(up, { face: { smile: 0.5 } })]], tc);
     gp.facing = 1;
     const rig = solveRig(GRANDPA, gp), hm = lerp2(rig.wrN, rig.wrF, 0.5);
@@ -2669,9 +2709,9 @@ shot({ id: 'laugh', dur: 1.1,
     const base = girlSquat({ lean: 0.15, hip: [-6, -31], turn: 0.85, handN: [12, -40], handF: [16, -42], hsN: 'relax' });
     const g = K([[0, deepMerge(base, { head: { yaw: -0.3, pitch: 0.2 }, face: { look: [-0.45, 0.8], mouth: 'press', brow: 0.4 } })],
       [0.25, deepMerge(base, { head: { yaw: -0.3, pitch: 0.22, roll: 0.05 }, face: { look: [-0.45, 0.8], mouth: 'neutral', smile: 0.7, brow: 0.2 } })],
-      [0.5, deepMerge(base, { hip: [-6, -32], head: { yaw: -0.2, pitch: 0.1, roll: 0.12 }, face: { smileEye: 1, mouth: 'open', open: 0.85, smile: 0.9, brow: 0.3 }, handN: [10, -66], hsN: 'fist' })],
-      [0.8, deepMerge(base, { hip: [-6, -30], head: { yaw: -0.25, pitch: 0.15, roll: 0.06 }, face: { smileEye: 1, mouth: 'open', open: 0.65, smile: 0.9, brow: 0.3 }, handN: [10, -70], hsN: 'fist' })],
-      [1.1, deepMerge(base, { hip: [-6, -31.5], head: { yaw: -0.22, pitch: 0.12, roll: 0.1 }, face: { smileEye: 1, mouth: 'open', open: 0.8, smile: 0.9, brow: 0.3 }, handN: [10, -68], hsN: 'fist' })]], tc);
+      [0.5, deepMerge(base, { hip: [-6, -32], head: { yaw: -0.2, pitch: 0.1, roll: 0.12 }, face: { smileEye: 1, mouth: 'open', open: 0.85, smile: 0.9, brow: 0.3 }, handN: [16, -50], hsN: 'fist' })],
+      [0.8, deepMerge(base, { hip: [-6, -30], head: { yaw: -0.25, pitch: 0.15, roll: 0.06 }, face: { smileEye: 1, mouth: 'open', open: 0.65, smile: 0.9, brow: 0.3 }, handN: [16, -52], hsN: 'fist' })],
+      [1.1, deepMerge(base, { hip: [-6, -31.5], head: { yaw: -0.22, pitch: 0.12, roll: 0.1 }, face: { smileEye: 1, mouth: 'open', open: 0.8, smile: 0.9, brow: 0.3 }, handN: [16, -51], hsN: 'fist' })]], tc);
     drawChar(ctx, GIRL, g, { x: 1000, y: 1520, s: 15, facing: 1, env, shadow: false, detail: 2 });
   }
 });
@@ -2694,8 +2734,8 @@ shot({ id: 'stand', dur: 4.3,
     let gx = ST.chair[0] - 0;
     if (tc > 3.7) { // slow walk towards her
       const p = (tc - 3.7) * 0.8, wk = gait(GRANDPA, p, { stride: 30 });
-      gp = deepMerge(up, deepMerge(wk, { handN: [30, -84], hsN: 'grip', handF: wk.handF, head: { yaw: 0.6, pitch: 0.05 }, face: { smile: 0.35, mouth: 'neutral' } }));
-      gx -= (tc - 3.7) * 30 * 0.8 * 2 * 0.95;
+      gp = deepMerge(up, deepMerge(wk, { handN: [30, -84], hsN: 'grip', armFK: { N: null }, head: { yaw: 0.6, pitch: 0.05 }, face: { smile: 0.35, mouth: 'neutral' } }));
+      gx -= p * gaitAdv(GRANDPA, { stride: 30 });
     }
     const gsp = toScr(cam, [gx, ST.chair[1]]);
     if (tc <= 2.2) {
@@ -2709,8 +2749,8 @@ shot({ id: 'stand', dur: 4.3,
     const kiteHeld = (pose) => pose;
     if (tc < 1.05) {
       const p = tc * 2.4, rn = gait(GIRL, p, { run: 1 });
-      g = G(deepMerge(rn, { handN: rn.handN, handF: [10, -140], elbowN: 3, elbowF: 2, hsN: 'relax', hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
-      gxW = -20 - tc * 230;
+      g = G(deepMerge(rn, { armFK: { F: null }, handF: [10, -140], elbowF: 2, hsF: 'grip', head: { yaw: 0.75, pitch: 0.05 }, face: { look: [0.5, 0], smile: 0.6, open: 0.2 }, hairWind: 0.5, clothWind: 0.6 }));
+      gxW = -20 - tc * 2.4 * gaitAdv(GIRL, { run: 1 });
     } else {
       const wave = smooth(remap(tc, 1.35, 1.6)) * (1 - smooth(remap(tc, 2.55, 2.85)));
       const wv = Math.sin((tc - 1.35) * 13) * wave;
@@ -2719,11 +2759,11 @@ shot({ id: 'stand', dur: 4.3,
       g = G({ hip: [0, -62.5], turn: lerp(0.4, 0.8, turn), handF: [8, -138], hsF: 'grip', elbowF: 2,
         handN: [lerp(4, -6 + wv * 4, wave), lerp(-55, -142, wave)], elbowN: wave > 0.3 ? 2 : 0, hsN: wave > 0.3 ? 'wave' : 'relax',
         head: { yaw: lerp(0.6, 0.65, turn), pitch: lerp(0.05, -0.05, notice), roll: notice * 0.12 }, face: { look: [0.7, -notice * 0.2], smile: lerp(0.8, 0.1, notice), open: wave * 0.35, brow: notice * 0.35, mouth: 'neutral' } });
-      gxW = -20 - 1.05 * 230;
+      gxW = -20 - 1.05 * 2.4 * gaitAdv(GIRL, { run: 1 });
       if (tc > 3.25) { // slow, small steps back towards him
         const p = (tc - 3.25) * 0.75, wk = gait(GIRL, p, { stride: 16 });
-        g = deepMerge(g, deepMerge(wk, { handN: wk.handN, hsN: 'relax', handF: [8, -138], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
-        gxW += (tc - 3.25) * 16 * 0.75 * 2;
+        g = deepMerge(g, deepMerge(wk, { armFK: { F: null }, hsN: 'relax', handF: [8, -138], hsF: 'grip', head: { yaw: 0.65, pitch: 0, roll: 0.05 }, face: { look: [0.7, 0], smile: 0.3, brow: 0.15 } }));
+        gxW += p * gaitAdv(GIRL, { stride: 16 });
       }
     }
     const facingG = tc < 1.2 ? -1 : 1;
@@ -2768,8 +2808,8 @@ shot({ id: 'arrive', dur: 2.3,
     riverDrawBase(ctx, this, wind, lt);
     // grandpa: slow walk, stool in one hand, reel in the other
     const gw = gait(GRANDPA, tc * 0.85, { stride: 34 });
-    const gpP = GP(deepMerge(gw, { handN: [10, -86], hsN: 'grip', handF: [-6, -82], hsF: 'grip', elbowF: 0, head: { yaw: 0.7, pitch: 0.05 }, face: { smile: 0.3, look: [0.6, 0] } }));
-    const gx = -60 + tc * 0.85 * 34 * 2 * s * 0.98;
+    const gpP = GP(deepMerge(gw, { armFK: null, handN: [10, -86], hsN: 'grip', handF: [-6, -82], hsF: 'grip', elbowF: 0, head: { yaw: 0.7, pitch: 0.05 }, face: { smile: 0.3, look: [0.6, 0] } }));
+    const gx = -60 + tc * 0.85 * gaitAdv(GRANDPA, { stride: 34 }) * s;
     const gi = drawChar(ctx, GRANDPA, gpP, { x: gx, y: 960, s, facing: 1, env, shadowA: 0.2 });
     const st = gi.toScreen(gi.r.wrF);
     // small wooden stool
@@ -2778,8 +2818,8 @@ shot({ id: 'arrive', dur: 2.3,
     drawReelSmall(ctx, add2(gi.toScreen(gi.r.wrN), [4, 4]), s * 0.85, 0, env, 0.2);
     // the girl running ahead, kite held up in both hands
     const rn = gait(GIRL, tc * 2.3, { run: 1 });
-    const gP = G(deepMerge(rn, { handN: [16, -118], handF: [12, -122], elbowN: 2, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.6, pitch: 0.1 }, face: { smile: 0.8, open: 0.3, look: [0.5, 0.1] }, hairWind: 0.5, clothWind: 0.5 }));
-    const x = 140 + tc * 400;
+    const gP = G(deepMerge(rn, { armFK: null, handN: [16, -118], handF: [12, -122], elbowN: 2, elbowF: 2, hsN: 'grip', hsF: 'grip', head: { yaw: 0.6, pitch: 0.1 }, face: { smile: 0.8, open: 0.3, look: [0.5, 0.1] }, hairWind: 0.5, clothWind: 0.5 }));
+    const x = 140 + tc * 2.3 * gaitAdv(GIRL, { run: 1 }) * s;
     const info = drawChar(ctx, GIRL, gP, { x, y: 905, s, facing: 1, env, shadowA: 0.2 });
     const h = lerp2(info.toScreen(info.r.wrN), info.toScreen(info.r.wrF), 0.5);
     drawKite(ctx, { x: h[0] + 6, y: h[1] - 24, s: s * 0.95, rot: -0.15 + Math.sin(F.t * 9) * 0.04, sx: 0.7, patch: 1, sun: 1, billow: 0.7, flutter: 0.4, line: 1.1, tint: env.tint });
@@ -2802,8 +2842,9 @@ shot({ id: 'try1', dur: 3.3,
     let gx, P;
     if (tc < 1.75) {
       const sp = tc < 1.3 ? 1 : 1 - (tc - 1.3) / 0.6;
-      const rn = gait(GIRL, tc * 2.2, { run: 1 });
-      P = G(deepMerge(rn, { handN: [20, -90], hsN: 'grip', head: { yaw: 0.6, pitch: 0.05 }, face: { look: [0.6, 0], mouth: 'press', smile: 0.1 }, hairWind: 0.5, clothWind: 0.5 }));
+      const dist = (tc < 1.3 ? tc * 520 : 1.3 * 520 + (tc - 1.3) * 520 * (1 - (tc - 1.3) / 0.9));
+      const rn = gait(GIRL, dist / (gaitAdv(GIRL, { run: 1 }) * s), { run: 1 });
+      P = G(deepMerge(rn, { armFK: { N: null }, handN: [24, -76], elbowN: 3, hsN: 'grip', head: { yaw: 0.6, pitch: 0.05 }, face: { look: [0.6, 0], mouth: 'press', smile: 0.1 }, hairWind: 0.5, clothWind: 0.5 }));
       gx = 520 + (tc < 1.3 ? tc * 520 : 1.3 * 520 + (tc - 1.3) * 520 * (1 - (tc - 1.3) / 0.9));
     } else {
       const turn = smooth(remap(tc, 1.85, 2.35)), drop = smooth(remap(tc, 2.55, 2.95));
@@ -2842,7 +2883,7 @@ shot({ id: 'try2', dur: 3.2,
       const bend = smooth(remap(tc, 0.35, 0.8)) * (1 - smooth(remap(tc, 1.0, 1.3)));
       const shake = tc > 1.05 && tc < 1.55 ? Math.sin((tc - 1.05) * 40) : 0;
       gx = lerp(1180, 980, smooth(remap(tc, 0, 0.5)));
-      const walk = tc < 0.5 ? gait(GIRL, tc * 1.6, { stride: 22 }) : {};
+      const walk = tc < 0.5 ? Object.assign(gait(GIRL, (1180 - gx) / (gaitAdv(GIRL, { stride: 22 }) * s), { stride: 22 }), { armFK: null }) : {};
       P = G(deepMerge({ hip: [-bend * 6, -62.5 + bend * 20], lean: bend * 1.0, turn: 0.55, handN: [lerp(8, 34, bend), lerp(-60, -14, bend)], handF: [lerp(4, 30, bend), lerp(-58, -12, bend)], hsN: 'grip', hsF: 'grip',
         head: { yaw: 0.6, pitch: -0.35 - bend * 0.2 }, face: { look: [0.5, -0.6], mouth: 'press', brow: 0.3 } }, walk));
       if (tc > 1.0) P = deepMerge(P, { handN: [22 + shake * 2, -80 + shake * 3], handF: [18 + shake * 2, -84 + shake * 3], elbowN: 1, elbowF: 1, head: { pitch: -0.1 }, face: { look: [0.4, 0.1] } });
@@ -2861,10 +2902,10 @@ shot({ id: 'try2', dur: 3.2,
       // turn and run right; kite pops up and flops behind her
       facing = 1;
       const rt = tc - 1.6, stop = smooth(remap(rt, 0.75, 1.0));
-      const rn = gait(GIRL, rt * 2.2 * (1 - stop * 0.8), { run: 1 });
       gx = 980 + Math.min(rt, 0.85) * 520;
+      const rn = Object.assign(gait(GIRL, (gx - 980) / (gaitAdv(GIRL, { run: 1 }) * s), { run: 1 }), { armFK: { N: null } });
       const sigh = Math.sin(clamp((rt - 1.1) / 0.6) * Math.PI);
-      P = stop < 0.5 ? G(deepMerge(rn, { handN: [24, -92], hsN: 'grip', head: { yaw: 0.6 }, face: { mouth: 'press', look: [0.6, 0] }, hairWind: 0.4, clothWind: 0.4 }))
+      P = stop < 0.5 ? G(deepMerge(rn, { handN: [26, -78], elbowN: 3, hsN: 'grip', head: { yaw: 0.6 }, face: { mouth: 'press', look: [0.6, 0] }, hairWind: 0.4, clothWind: 0.4 }))
         : G({ hip: [0, -62.5 + sigh], lean: 0.05, turn: 0.6, handN: [10, -62 + sigh * 2], hsN: 'relax', handF: [4, -58 + sigh * 2], head: { yaw: -0.55, pitch: -0.25, roll: -0.06 }, face: { look: [-0.7, -0.4], mouth: 'press', brow: 0.5, eyes: 1 - sigh * 0.4 } });
       const info = drawChar(ctx, GIRL, P, { x: gx, y: 975, s, facing, env, shadowA: 0.2 });
       hand = info.toScreen(info.r.wrN);
@@ -3035,7 +3076,7 @@ const windLaunch = (x, t) => 0.45 + 0.18 * Math.sin(t * 1.7 + x * 0.003) + 0.08 
 function drawLaunchGrandpa(ctx, tc, env, reelRot, o = {}) {
   const look = o.look ?? [0.7, 0.2], lean = o.lean ?? 0.08;
   const crank = o.crank ? Math.sin(reelRot) * 2 : 0;
-  const gp = gpSit(24, { lean, turn: 0.55, footN: [42, 0], footF: [50, 0], handN: [44 + crank, -46 + Math.cos(reelRot) * 2 * (o.crank ? 1 : 0)], handF: [50, -50], hsN: 'grip', hsF: 'grip',
+  const gp = gpSit(24, { lean, turn: 0.55, footN: [40, 0], footF: [48, 0], handN: [31 + crank, -47 + Math.cos(reelRot) * 2 * (o.crank ? 1 : 0)], handF: [22, -46], hsN: 'grip', hsF: 'grip', elbowN: 3, elbowF: 3,
     head: { yaw: 0.65, pitch: o.pitch ?? 0.15 }, face: { look, smile: o.smile ?? 0.3 } });
   const draw = c => drawChar(c, GRANDPA, gp, { x: LAUNCH.gp[0], y: LAUNCH.gp[1], s: LAUNCH.s, facing: 1, env, shadow: false });
   longShadow(ctx, c => { drawStool(c, LAUNCH.gp[0], LAUNCH.gp[1], LAUNCH.s, env); draw(c); }, LAUNCH.gp[1], 2.6, 0.1, 'rgb(50,46,100)', 0.35, [LAUNCH.gp[0] - 200, LAUNCH.gp[1] - 380, 520, 400]);
@@ -3055,9 +3096,9 @@ shot({ id: 'lift', dur: 3.1,
     const walkEnd = 1.6, turn = smooth(remap(tc, 1.6, 2.0)), raise = smooth(remap(tc, 2.0, 2.7));
     let P, gx;
     if (tc < walkEnd) {
-      const wk = gait(GIRL, tc * 1.25, { stride: 30 });
-      P = G(deepMerge(wk, { handF: [14, -86], hsF: 'grip', elbowF: 1, head: { yaw: 0.6 }, face: { smile: 0.5, look: [0.6, 0] }, hairWind: 0.7, clothWind: 0.7 }));
-      gx = lerp(560, LAUNCH.girl[0], tc / walkEnd);
+      const wk = gait(GIRL, (lerp(900, LAUNCH.girl[0], tc / walkEnd) - 900) / (gaitAdv(GIRL, { stride: 30 }) * s), { stride: 30 });
+      P = G(deepMerge(wk, { armFK: { F: null }, handF: [14, -86], hsF: 'grip', elbowF: 1, head: { yaw: 0.6 }, face: { smile: 0.5, look: [0.6, 0] }, hairWind: 0.7, clothWind: 0.7 }));
+      gx = lerp(900, LAUNCH.girl[0], tc / walkEnd);
     } else {
       gx = LAUNCH.girl[0];
       P = G({ hip: [0, -62.5], turn: lerp(0.5, 0.75, turn), handN: [lerp(6, 6, raise), lerp(-80, -152, raise)], handF: [lerp(12, 12, raise), lerp(-86, -150, raise)], elbowN: raise > 0.2 ? 2 : 1, elbowF: raise > 0.2 ? 2 : 1, hsN: 'grip', hsF: 'grip',
@@ -3123,7 +3164,7 @@ shot({ id: 'nod', dur: 0.95,
   draw(ctx, lt) {
     const g = 0.68, env = envRiver(g), tc = twos(lt);
     ctx.drawImage(this.bg, 0, 0);
-    const P = gpSit(24, { lean: 0.15, turn: 0.6, handN: [44, -46], handF: [50, -50], hsN: 'grip', hsF: 'grip', head: { yaw: 0.6, pitch: K([[0, 0.12], [0.3, 0.12], [0.5, -0.22], [0.75, 0.12]], tc) }, face: { look: [0.7, 0.1], smile: 0.4, brow: 0.2 } });
+    const P = gpSit(24, { lean: 0.15, turn: 0.6, handN: [30, -48], handF: [22, -47], elbowN: 3, elbowF: 3, hsN: 'grip', hsF: 'grip', head: { yaw: 0.6, pitch: K([[0, 0.12], [0.3, 0.12], [0.5, -0.22], [0.75, 0.12]], tc) }, face: { look: [0.7, 0.1], smile: 0.4, brow: 0.2 } });
     drawChar(ctx, GRANDPA, P, { x: 820, y: 1500, s: 11, facing: 1, env, shadow: false, detail: 2 });
   }
 });
@@ -3149,8 +3190,8 @@ shot({ id: 'launch', dur: 6.4,
     } else {
       facing = 1;
       const rt = tc - 1.0, stop = smooth(remap(rt, 1.15, 1.45));
-      const rn = gait(GIRL, rt * 2.2 * (1 - stop), { run: 1, lean: -0.1 });
       gx = LAUNCH.girl[0] + Math.min(rt, 1.3) * 140 - Math.max(0, Math.min(rt, 1.3) - 1.0) * 60;
+      const rn = gait(GIRL, (gx - LAUNCH.girl[0]) / (gaitAdv(GIRL, { run: 1, stride: 18 }) * s), { run: 1, stride: 18, lean: -0.1 });
       const lookUp = smooth(remap(rt, 1.2, 1.8));
       P = stop < 0.5 ? G(deepMerge(rn, { head: { yaw: 0.4, pitch: 0.5 }, face: { look: [0.3, 0.7], smile: 0.7, open: 0.35 }, hairWind: 0.9, clothWind: 0.9 }))
         : G({ hip: [0, -62.5], lean: -0.06 * lookUp, turn: 0.5, handN: [4, -60], handF: [8, -62], head: { yaw: 0.35, pitch: lerp(0.5, 0.95, lookUp) }, face: { look: [0.3, 0.9], smile: 0.6, open: 0.25 }, hairWind: 0.9, clothWind: 0.9 });
@@ -3200,7 +3241,7 @@ shot({ id: 'gpClose', dur: 3.2,
     ctx.drawImage(this.bg, 0, 0);
     softSpot(ctx, 1900, 300, 600, [255, 196, 120], 0.3);
     const relax = smooth(remap(tc, 1.2, 2.2)), smile = smooth(remap(tc, 1.8, 3.0));
-    const P = gpSit(24, { lean: lerp(0.0, 0.08, relax), turn: 0.6, handN: [44, -lerp(60, 52, relax)], handF: [50, -lerp(62, 54, relax)], hsN: relax > 0.5 ? 'relax' : 'grip', hsF: 'grip',
+    const P = gpSit(24, { lean: lerp(0.0, 0.08, relax), turn: 0.6, elbowN: 3, elbowF: 3, handN: [30, -lerp(52, 48, relax)], handF: [22, -lerp(51, 47, relax)], hsN: relax > 0.5 ? 'relax' : 'grip', hsF: 'grip',
       head: { yaw: 0.42, pitch: lerp(0.75, 0.7, relax), roll: -0.03 * smile }, face: { look: [0.5, 0.85], smile: lerp(0.15, 0.55, smile), brow: 0.15 * smile, eyes: lerp(0.95, 0.75, smile) } });
     const info = drawChar(ctx, GRANDPA, P, { x: 700, y: 1780, s: 14, facing: 1, env, shadow: false, detail: 2 });
     const rc = lerp2(info.toScreen(info.r.wrN), info.toScreen(info.r.wrF), 0.5);
@@ -3214,31 +3255,41 @@ shot({ id: 'share', dur: 3.7,
   draw(ctx, lt) {
     const g = 0.88, env = envRiver(g), tc = twos(lt), s = 5;
     riverDrawBase(ctx, this, windLaunch, lt);
-    const share = smooth(remap(tc, 2.15, 2.75));
-    const root = [700, 1040];
-    const gp = gpSit(24, { lean: 0.06, turn: 0.6, handN: [lerp(44, 52, share), lerp(-50, -46, share)], handF: [lerp(50, 50, share), -50], hsN: 'grip', hsF: share > 0.5 ? 'relax' : 'grip',
-      head: { yaw: lerp(0.6, 0.35, smooth(remap(tc, 1.4, 2.0))), pitch: lerp(0.5, 0.05, smooth(remap(tc, 1.4, 2.0))) + smooth(remap(tc, 3.0, 3.6)) * 0.4 }, face: { look: [0.6, 0.2], smile: 0.5 } });
+    const share = smooth(remap(tc, 2.3, 2.8)), lookUp = smooth(remap(tc, 2.95, 3.5));
+    const root = [700, 1040], reel = [26, -47], dy = 40;
+    const gp = gpSit(24, { lean: 0.08, turn: 0.55, elbowN: 3, elbowF: 3, handF: [reel[0] - 7, reel[1] + 1], hsF: 'grip',
+      handN: [lerp(reel[0] + 6, reel[0] - 2, share), lerp(reel[1], reel[1] + 14, share)], hsN: share > 0.5 ? 'relax' : 'grip',
+      head: { yaw: lerp(0.6, 0.3, smooth(remap(tc, 1.2, 1.7))) + lookUp * 0.3, pitch: lerp(0.5, -0.05, smooth(remap(tc, 1.2, 1.7))) + lookUp * 0.55 }, face: { look: [0.5, 0.2], smile: 0.5 } });
+    gp.propBeforeNearArm = c => drawReel(c, reel, 0.85, 0, env, { axle: 5 });
     drawStool(ctx, root[0], root[1], s, env);
     const gi = drawChar(ctx, GRANDPA, gp, { x: root[0], y: root[1], s, facing: 1, env, shadowA: 0.22 });
-    // girl: walks in from the right, turns, sits on the grass at his side
-    const sit = smooth(remap(tc, 1.35, 2.1));
+    const reelEnd = gi.toScreen([reel[0] + 8, reel[1]]);
+    // girl: walks in from the right (nearer the camera), turns, sits down at his side and takes the other end
+    const sitX = root[0] + 10 * s, walkEnd = 1.2, startX = 1420;
     let P, gx, facing = -1;
-    if (tc < 1.35) {
-      const wk = gait(GIRL, tc * 1.3, { stride: 26 });
-      P = G(deepMerge(wk, { head: { yaw: 0.5, pitch: 0.2 }, face: { smile: 0.6, look: [0.5, 0.2] }, hairWind: 0.6, clothWind: 0.5 }));
-      gx = lerp(1560, 1080, tc / 1.35);
+    if (tc < walkEnd) {
+      gx = lerp(startX, sitX + 30, tc / walkEnd);
+      const wk = gait(GIRL, (startX - gx) / (gaitAdv(GIRL, { stride: 24 }) * s), { stride: 24 });
+      P = G(deepMerge(wk, { head: { yaw: 0.5, pitch: 0.15 }, face: { smile: 0.6, look: [0.5, 0.2] }, hairWind: 0.6, clothWind: 0.5 }));
     } else {
-      facing = 1; gx = 1050;
-      P = G({ hip: [lerp(0, -10, sit), lerp(-62.5, -14, sit)], lean: lerp(0, 0.15, sit), turn: 0.55, footN: [lerp(-4, 30, sit), 0], footF: [lerp(4, 36, sit), 0], kneeBack: false,
-        handN: share > 0 ? [lerp(10, 30, smooth(remap(tc, 2.6, 3.1))), lerp(-32, -36, smooth(remap(tc, 2.6, 3.1)))] : [lerp(4, -14, sit), lerp(-58, -10, sit)], hsN: tc > 2.9 ? 'grip' : 'relax', handF: [lerp(8, 18, sit), lerp(-60, -22, sit)],
-        head: { yaw: lerp(-0.4, 0.5, sit), pitch: lerp(0.1, 0.4, sit) + smooth(remap(tc, 3.0, 3.6)) * 0.35 }, face: { look: [0.5, 0.5], smile: 0.6 }, hairWind: 0.6, clothWind: 0.4, nearLegFront: true });
+      gx = lerp(sitX + 30, sitX, smooth(remap(tc, walkEnd, 1.6)));
+      const turn = smooth(remap(tc, walkEnd, 1.55)), sitT = smooth(remap(tc, 1.55, 2.3));
+      const stand = G({ hip: [0, -62.5], turn: 0.5, footN: [-4, 0], footF: [5, 0], handN: [-3, -57], handF: [6, -58], head: { yaw: 0.5 }, face: { smile: 0.55, look: [0.5, 0.1] }, hairWind: 0.6, clothWind: 0.4 });
+      facing = turn < 0.5 ? -1 : 1;
+      const tn = turn < 0.5 ? lerp(0.5, 0.97, turn * 2) : lerp(0.97, 0.5, (turn - 0.5) * 2);
+      const yaw = turn < 0.5 ? lerp(0.5, 0.05, turn * 2) : lerp(-0.05, 0.45, (turn - 0.5) * 2);
+      const rl = [(reelEnd[0] - gx) / s, (reelEnd[1] - (root[1] + dy)) / s];
+      const reach = smooth(remap(tc, 2.45, 2.95));
+      const seated = { hip: [-6, -14], lean: 0.12, turn: 0.55, footN: [30, 0], footF: [36, 0], handF: [-14, -6], hsF: 'open', elbowF: 0, nearLegFront: true,
+        handN: [lerp(14, rl[0], reach), lerp(-24, rl[1], reach)], hsN: reach > 0.6 ? 'grip' : 'relax', elbowN: 3,
+        head: { yaw: lerp(0.45, 0.2, reach) + lookUp * 0.25, pitch: lerp(0.1, -0.15, reach) + lookUp * 0.7 }, face: { smile: 0.6, look: [0.4, lookUp * 0.8] } };
+      const mid = { hip: [-4, -34], lean: 0.5, turn: 0.55, footN: [12, 0], footF: [18, 0], handN: [10, -22], handF: [4, -18], elbowF: 0, head: { yaw: 0.45, pitch: -0.2 }, face: { smile: 0.5 } };
+      P = deepMerge(stand, { turn: tn, head: { yaw } });
+      if (sitT > 0) P = sitT < 0.5 ? interp(deepMerge(stand, { turn: 0.5, head: { yaw: 0.45 } }), deepMerge(stand, mid), sitT * 2) : interp(deepMerge(stand, mid), deepMerge(stand, seated), (sitT - 0.5) * 2);
+      if (tc >= 2.3) P = deepMerge(stand, seated);
     }
-    const info = drawChar(ctx, GIRL, P, { x: gx, y: 1060, s, facing, env, shadowA: 0.22 });
-    // the reel slides between them
-    const rc0 = add2(lerp2(gi.toScreen(gi.r.wrN), gi.toScreen(gi.r.wrF), 0.5), [6, 4]);
-    drawReelSmall(ctx, rc0, s * 0.85, 0, env, 0.1);
-    if (tc > 2.9) { const h = info.toScreen(info.r.wrN); fillPoly(ctx, ellipsePts(h[0] + 4, h[1], 9, 7, 10), rgb(mulc(hex('#f6cfae'), env.tint))); ink(ctx, ellipsePts(h[0] + 4, h[1], 9, 7, 10).concat([[h[0] + 13, h[1]]]), { w: 2, color: '#5b3328' }); }
-    kiteLine(ctx, add2(rc0, [0, -36]), [W + 60, -160], 0.97, { w: 1.3, glint: 0.4 });
+    drawChar(ctx, GIRL, P, { x: gx, y: root[1] + dy, s, facing, env, shadowA: 0.22 });
+    kiteLine(ctx, gi.toScreen([reel[0], reel[1] - 7]), [W + 60, -160], 0.97, { w: 1.3, glint: 0.4 });
     drawBlades(ctx, this.blades, windLaunch, g, F.t);
   }
 });

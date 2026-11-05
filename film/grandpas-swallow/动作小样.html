@@ -768,7 +768,10 @@ function solveRig(ch, P) {
     // forward kinematics: the arm swings from the shoulder like a pendulum, the forearm follows.
     // angles in radians from hanging straight down, + = forward; elbow bend is added on top.
     const fk = (sh, [as, ae]) => { const a1 = as + lean * 0.5, el = add2(sh, [Math.sin(a1) * ch.upperArm, Math.cos(a1) * ch.upperArm]), a2 = a1 + ae; return [el, add2(el, [Math.sin(a2) * ch.foreArm, Math.cos(a2) * ch.foreArm])]; };
-    [r.elN, r.wrN] = fk(r.shN, P.armFK.N); [r.elF, r.wrF] = fk(r.shF, P.armFK.F);
+    if (P.armFK.N) [r.elN, r.wrN] = fk(r.shN, P.armFK.N);
+    else { r.shN = lift(r.shN, P.handN); a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t; }
+    if (P.armFK.F) [r.elF, r.wrF] = fk(r.shF, P.armFK.F);
+    else { r.shF = lift(r.shF, P.handF); a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t; }
   } else {
     a = pick(r.shN, P.handN, ch.upperArm, ch.foreArm, armPole(r.shN, P.elbowN, P.poleN)); r.elN = a.j; r.wrN = a.t;
     a = pick(r.shF, P.handF, ch.upperArm, ch.foreArm, armPole(r.shF, P.elbowF, P.poleF)); r.elF = a.j; r.wrF = a.t;
