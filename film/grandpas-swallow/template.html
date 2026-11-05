@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>爷爷的燕子</title>
+<!--
+  《爷爷的燕子》 — an original 2D animated short (about 80 s, 16:9, 24 fps).
+  Every picture and sound is generated in this file: hand-inked line drawing, cel painting and gouache
+  backgrounds are drawn on a canvas, and the score and sound effects are synthesised with the Web Audio API.
+  No network access is needed. Title lettering: glyph outlines from LXGW WenKai (SIL Open Font License 1.1).
+-->
+<style>
+  :root { --bg: #0b0b0c; --fg: #efe8da; --dim: rgba(239,232,218,.62); }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas#film { display: block; width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; background: #000; }
+  #cover { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  #cover button { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  #cover .ring { width: 78px; height: 78px; border-radius: 50%; border: 1.5px solid var(--dim); display: grid; place-items: center;
+    transition: transform .2s ease, border-color .2s ease; }
+  #cover button:hover .ring, #cover button:focus-visible .ring { transform: scale(1.06); border-color: var(--fg); }
+  #cover .hint { font-size: 13px; letter-spacing: .3em; color: var(--dim); }
+  #cover.loading button { cursor: progress; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 14px 18px 16px;
+    background: linear-gradient(transparent, rgba(0,0,0,.55)); opacity: 0; transition: opacity .35s ease; }
+  #bar.show { opacity: 1; }
+  #bar button { all: unset; cursor: pointer; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; }
+  #bar button:hover, #bar button:focus-visible { background: rgba(255,255,255,.12); }
+  #prog { flex: 1; height: 3px; background: rgba(255,255,255,.18); border-radius: 2px; overflow: hidden; }
+  #prog i { display: block; height: 100%; width: 0; background: var(--fg); opacity: .8; }
+  #time { font: 12px/1 ui-monospace, Menlo, monospace; color: var(--dim); min-width: 74px; text-align: right; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="film" width="1920" height="1080" aria-label="动画短片《爷爷的燕子》"></canvas></div>
+<div id="cover" class="loading">
+  <button id="playBtn" aria-label="播放">
+    <span class="ring"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M8 5 L21 13 L8 21 Z" fill="currentColor"/></svg></span>
+    <span class="hint" id="hint">正在准备画面与声音…</span>
+  </button>
+</div>
+<div id="bar" class="hidden">
+  <button id="pauseBtn" aria-label="暂停"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><g id="icoPause" fill="currentColor"><rect x="3.5" y="3" width="3.6" height="12" rx="1"/><rect x="10.9" y="3" width="3.6" height="12" rx="1"/></g><path id="icoPlay" class="hidden" d="M5 3 L15 9 L5 15 Z" fill="currentColor"/></svg></button>
+  <button id="replayBtn" aria-label="重播"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.2a5.8 5.8 0 1 1-5.5 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2.2 3.4 L3.7 7.6 L7.6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <div id="prog"><i></i></div>
+  <span id="time">0:00 / 1:22</span>
+</div>
+<script>
+/*__SCRIPT__*/
+</script>
+</body>
+</html>
