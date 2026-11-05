@@ -109,7 +109,7 @@ shot({ id: 'try2', dur: 3.2,
       const info = drawChar(ctx, GIRL, P, { x: gx, y: 975, s, facing, env, shadowA: 0.2 });
       hand = lerp2(info.toScreen(info.r.wrN), info.toScreen(info.r.wrF), 0.5);
       const held = tc > 0.95;
-      kst = held ? { x: hand[0] - 8, y: hand[1] - 50 + shake * 8, s: s * 0.95, rot: 0.2 + shake * 0.25, sx: 0.8, sy: 1, patch: 1, sun: 1, billow: 0.4, flutter: Math.abs(shake) * 0.8, line: 1.8, tint: env.tint }
+      kst = held ? { x: hand[0] - 70, y: hand[1] + 10 + shake * 8, s: s * 0.95, rot: 0.2 + shake * 0.25, sx: 0.8, sy: 1, patch: 1, sun: 1, billow: 0.4, flutter: Math.abs(shake) * 0.8, line: 1.8, tint: env.tint }
         : lyingKite(kx0, ky0, s * 0.95, { tint: env.tint, line: 1.8 });
       drawKite(ctx, kst);
       if (!held) bladesOver(ctx, kx0, ky0 + 8, s, 16, g, 11);
@@ -148,10 +148,12 @@ function bridleScene(self, ctx, lt, phase) {
   const root = [640, 1060];
   // grandpa on the low stool, kite across his knees
   const fid = Math.sin(tc * 11) * (phase === 0 ? 1 : 0);
-  const rubT = phase === 0 ? smooth(remap(tc, 0.85, 1.05)) * (1 - smooth(remap(tc, 1.55, 1.75))) : 0;
-  const rub = Math.sin(tc * 16) * rubT;
+  // he sets the kite against his chest with one hand and rubs his near knee with the other, wincing a little
+  const rubT = phase === 0 ? smooth(remap(tc, 0.7, 1.0)) * (1 - smooth(remap(tc, 1.9, 2.2))) : 0;
+  const rub = Math.sin(tc * 15) * rubT;
   let gp = gpSit(24, { lean: 0.32, turn: 0.55, footN: [44, 0], footF: [52, 0], handN: [50 + fid, -50 + Math.abs(fid)], handF: [56 - fid, -52], hsN: 'pinch', hsF: 'pinch', head: { yaw: 0.7, pitch: -0.35 }, face: { look: [0.6, -0.5], brow: -0.3, smile: 0.1, eyes: 0.8 } });
-  if (rubT > 0.01) gp = deepMerge(gp, { handF: [lerp(56, 36 + rub * 3, rubT), lerp(-52, -36 + rub, rubT)], hsF: 'open', head: { pitch: -0.25 }, face: { brow: -0.1 } });
+  if (rubT > 0.01) gp = deepMerge(gp, { lean: lerp(0.32, 0.42, rubT), handN: [lerp(50, 40 + rub * 4, rubT), lerp(-50, -33 + rub * 1.5, rubT)], hsN: rubT > 0.5 ? 'open' : 'pinch', handF: [lerp(56, 18, rubT), lerp(-52, -66, rubT)], hsF: 'grip', elbowF: 0,
+    head: { pitch: lerp(-0.35, -0.5, rubT), yaw: 0.7 }, face: { look: [0.5, -0.8], brow: lerp(-0.3, -0.8, rubT), eyes: lerp(0.8, 0.55, rubT), mouth: rubT > 0.5 ? 'press' : 'neutral', smile: 0 } });
   let kitePos = null;
   if (phase === 1) { // she gives him the reel, takes the kite, points to the far slope
     const give = smooth(remap(tc, 0.55, 1.05)), lookHer = smooth(remap(tc, 0.3, 0.7));
@@ -166,9 +168,10 @@ function bridleScene(self, ctx, lt, phase) {
   const gx = phase === 0 ? 1300 : lerp(1300, 1090, smooth(remap(tc, 0, 0.45))) + smooth(remap(tc, 1.2, 1.6)) * 130;
   let P;
   if (phase === 0) {
-    const lk = K([[0, [-0.6, -0.55]], [1.0, [-0.6, -0.55]], [1.2, [-0.75, -0.85]], [1.8, [-0.75, -0.85]], [2.0, [-0.3, -0.95]], [2.4, [-0.3, -0.95]], [2.6, [-0.2, -0.6]]], tc);
+    const lk = K([[0, [-0.6, -0.45]], [0.9, [-0.6, -0.45]], [1.15, [-0.8, -0.95]], [1.95, [-0.8, -0.95]], [2.1, [-0.35, -1.0]], [2.35, [-0.35, -1.0]], [2.55, [-0.2, -0.5]]], tc);
     const idea = smooth(remap(tc, 2.3, 2.6));
-    P = G({ hip: [0, -62.5], turn: 0.6, handN: [4, -58], handF: [8, -60], head: { yaw: 0.55, pitch: -0.35 + idea * 0.15, roll: idea * 0.1 }, face: { look: lk, brow: idea * 0.8, eyes: 1 + idea * 0.1, mouth: idea > 0.5 ? 'neutral' : 'press', open: idea * 0.3, smile: idea * 0.3 } });
+    const knee = smooth(remap(tc, 1.0, 1.2)) * (1 - smooth(remap(tc, 1.95, 2.1)));
+    P = G({ hip: [0, -62.5], turn: 0.6, lean: knee * 0.08, handN: [4, -58], handF: [8, -60], head: { yaw: 0.55, pitch: -0.3 - knee * 0.25 + idea * 0.25, roll: idea * 0.1 }, face: { look: lk, brow: knee * 0.55 + idea * 0.8, eyes: 1 + idea * 0.1, mouth: idea > 0.5 ? 'neutral' : 'press', open: idea * 0.3, smile: idea * 0.3 } });
   } else {
     const bendT = smooth(remap(tc, 0.2, 0.5)) * (1 - smooth(remap(tc, 0.6, 0.9)));
     const point = smooth(remap(tc, 1.55, 1.85));
@@ -185,8 +188,10 @@ function bridleScene(self, ctx, lt, phase) {
   let rp = reelGround;
   if (phase === 1) rp = tc < 0.45 ? lerp2(reelGround, herHand, smooth(remap(tc, 0.3, 0.45))) : lerp2(herHand, add2(reelHands, [0, 6]), giveT);
   drawReelSmall(ctx, rp, s * 0.85, 0, env, phase === 1 && tc > 0.4 ? 0.1 : 0.9);
-  const kp = takeT > 0 ? lerp2(lap, add2(gi2.toScreen(gi2.r.wrF), [-20, -30]), takeT) : lap;
-  const kst = { x: kp[0], y: kp[1] - 10, s: s * 0.95, rot: lerp(-0.1, 0.35, takeT), sx: lerp(0.9, 0.6, takeT), sy: lerp(0.5, 1, takeT), patch: 1, sun: 1, billow: 0.5, line: 2, tint: env.tint, bridle: true, tow: [lerp(6, 0, takeT), -2] };
+  const chest = add2(lap, [150, 95]);
+  const kp0 = rubT > 0 ? lerp2(lap, chest, rubT) : lap;
+  const kp = takeT > 0 ? lerp2(lap, add2(gi2.toScreen(gi2.r.wrF), [-20, -30]), takeT) : kp0;
+  const kst = { x: kp[0], y: kp[1] - 10, s: s * 0.95, rot: lerp(-0.1, 0.35, Math.max(takeT, rubT * 0.6)), sx: lerp(0.9, takeT > 0 ? 0.6 : 0.42, Math.max(takeT, rubT)), sy: lerp(0.5, 1, Math.max(takeT, rubT)), patch: 1, sun: 1, billow: 0.5, line: 2, tint: env.tint, bridle: true, tow: [lerp(6, 0, takeT), -2] };
   drawKite(ctx, kst);
   // his fingers on the bridle knot (drawn over the kite)
   if (phase === 0 || takeT < 0.1) {
