@@ -165,9 +165,12 @@ export class Store {
   }
   decodeObservation(row: Record<string, unknown>): Observation { return { market: 'US', ...JSON.parse(String(row.payload)), id: Number(row.id), runId: row.runId ? Number(row.runId) : undefined }; }
   observations(asin: string, day: string) { return this.db.prepare('SELECT * FROM observations WHERE asin=? AND day=? ORDER BY capturedAt DESC,id DESC').all(asin, day).map(r => this.decodeObservation(r)); }
-  daily(from: string, to: string): DailyCell[] {
+  // `asins` limits the read to those products (decoding every record of a range is the slow part).
+  daily(from: string, to: string, asins?: string[]): DailyCell[] {
     const groups = new Map<string, Observation[]>();
-    for (const row of this.db.prepare('SELECT * FROM observations WHERE day BETWEEN ? AND ? ORDER BY capturedAt DESC,id DESC').all(from, to)) {
+    if (asins && !asins.length) return [];
+    const only = asins ? ` AND asin IN (${asins.map(() => '?').join(',')})` : '';
+    for (const row of this.db.prepare(`SELECT * FROM observations WHERE day BETWEEN ? AND ?${only} ORDER BY capturedAt DESC,id DESC`).all(from, to, ...(asins ?? []))) {
       const o = this.decodeObservation(row); const key = `${o.asin}:${o.day}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(o);

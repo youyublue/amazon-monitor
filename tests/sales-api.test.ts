@@ -68,6 +68,22 @@ test('alerts carry what else changed in the period', async () => {
   } finally { t.close(); }
 });
 
+test('price records are read only for the products with an alert', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN', 'B0GHWNW6D1']); t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' }); t.store.updateProduct('B0GHWNW6D1', { brand: 'ILIFE' });
+    const reads: (string[] | undefined)[] = []; const daily = t.store.daily.bind(t.store);
+    t.store.daily = (from: string, to: string, asins?: string[]) => { reads.push(asins); return daily(from, to, asins); };
+    const yesterday = shiftDay(localDay('US', t.now), -1);
+    for (let i = 0; i < 29; i++) t.sales.save('US', 'B0GHWNW6D1', shiftDay(yesterday, -i), salesMetrics({ volume: 10 }));
+    await t.call('GET', '/api/sales?market=US');
+    assert.deepEqual(reads, []);
+    for (let i = 0; i < 29; i++) t.sales.save('US', 'B0F4DKGRDN', shiftDay(yesterday, -i), salesMetrics({ volume: i < 3 ? 1 : 10 }));
+    await t.call('GET', '/api/sales?market=US');
+    assert.deepEqual(reads, [['B0F4DKGRDN']]);
+  } finally { t.close(); }
+});
+
 test('stale data ends the alert window at the last refreshed day', async () => {
   const t = await setup();
   try {

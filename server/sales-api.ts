@@ -66,7 +66,9 @@ export function salesView(deps: SalesApiDeps, market: SalesChannel): SalesView {
     });
   const { alerts, yesterday } = alertsFor(deps, market, now);
   const from = shiftDay(yesterday, -16);
-  const cells = deps.store.daily(from, yesterday);
+  // Only the products with an alert need their price records (and none when there is no alert).
+  const alerted = [...new Set(alerts.map(a => a.asin))];
+  const cells = alerted.length ? deps.store.daily(from, yesterday, alerted) : [];
   const negatives = deps.store.db.prepare("SELECT COUNT(*) AS n FROM review_events WHERE type='new_negative' AND asin=? AND day BETWEEN ? AND ?");
   const withContext: SalesAlert[] = alerts.map(a => ({ ...a, context: periodChanges(cells.filter(c => c.asin === a.asin), Number(negatives.get(a.asin, from, yesterday)?.n || 0)) }));
   const channels = channelList(deps); const info = deps.sales.channel(market)!;
