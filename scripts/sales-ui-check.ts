@@ -60,17 +60,37 @@ try {
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);
     assert.match(await page.locator('.sales-heat thead').innerText(), /进行中/);
     await page.getByRole('button', { name: '近30天', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 30);
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 30);
     await page.waitForFunction(() => { const el = document.querySelector('.sales-heat-scroll'); return el && el.scrollWidth > el.clientWidth && el.scrollLeft > 0; });
+    for (const days of [91, 366]) await page.route(`**/api/sales?market=US&days=${days}`, async route => {
+      await new Promise(resolve => setTimeout(resolve, 250)); await route.continue();
+    });
+    const controls = page.locator('.sales-heat-controls'); await controls.scrollIntoViewIfNeeded();
+    const top = () => controls.evaluate(el => el.getBoundingClientRect().top);
+    const before = await top();
     await page.getByRole('button', { name: '近90天·按周', exact: true }).click();
+    await page.locator('.sales-heat-scroll[aria-busy="true"]').waitFor();
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 30);
+    assert.ok(Math.abs((await top()) - before) < 8, `range controls moved while loading 90 days at ${width}px: ${before} → ${await top()}`);
     await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 13);
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 13);
+    assert.ok(Math.abs((await top()) - before) < 8, `range controls moved after loading 90 days at ${width}px: ${before} → ${await top()}`);
     await page.getByRole('button', { name: '近1年·按月', exact: true }).click();
+    await page.locator('.sales-heat-scroll[aria-busy="true"]').waitFor();
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 13);
+    assert.ok(Math.abs((await top()) - before) < 8, `range controls moved while loading one year at ${width}px: ${before} → ${await top()}`);
     await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 12);
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 12);
+    assert.ok(Math.abs((await top()) - before) < 8, `range controls moved after loading one year at ${width}px: ${before} → ${await top()}`);
+    let requests = 0; page.on('request', request => { if (request.url().includes('/api/sales?')) requests++; });
     await page.getByRole('button', { name: '近14天', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 14);
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);
+    await page.getByRole('button', { name: '近90天·按周', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 13);
+    assert.equal(requests, 0, 'loaded history should be reused without another request');
+    await page.getByRole('button', { name: '近14天', exact: true }).click();
     // The total row also sums the last 7 days and compares them with the 7 before.
     const totalCells = await page.locator('.sales-total td').allInnerTexts();
     assert.match(totalCells.at(-2) || '', /^\d[\d,]*$/); assert.match(totalCells.at(-1) || '', /[▲▼—]/);
