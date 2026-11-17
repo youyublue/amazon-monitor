@@ -79,7 +79,7 @@ export function salesMoney(value: number | null, currency: string): string {
 
 export interface SalesAlert { type: SalesAlertType; asin: string; summary: string; context: string[] }
 export interface SalesRow { asin: string; label: string; image: string | null; note?: string | null; days: Record<string, SalesMetrics> }
-// days: the 30 local days ending today (ascending); today is still in progress.
+// days: the requested local days ending today (ascending); today is still in progress.
 export interface SalesView {
   market: SalesChannel; currency: string; today: string; days: string[]; rows: SalesRow[]; alerts: SalesAlert[]; alertCounts: Record<string, number>; traffic: boolean; channels: ChannelView[];
   updatedAt: string | null; lastError: string | null; configured: boolean; rules: SalesRules;

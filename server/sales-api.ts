@@ -49,9 +49,9 @@ function channelList(deps: SalesApiDeps): ChannelView[] {
 }
 const knownChannel = (deps: SalesApiDeps, value: unknown): value is SalesChannel => isSalesChannel(value) && deps.sales.channel(value) != null;
 
-export function salesView(deps: SalesApiDeps, market: SalesChannel): SalesView {
+export function salesView(deps: SalesApiDeps, market: SalesChannel, historyDays = 30): SalesView {
   const now = deps.now?.() ?? new Date(); const today = localDay(market, now);
-  const days = Array.from({ length: 30 }, (_, i) => shiftDay(today, i - 29));
+  const days = Array.from({ length: historyDays }, (_, i) => shiftDay(today, i - historyDays + 1));
   const targets = new Map(deps.reviews.targets().map(t => [t.asin, t]));
   const listed = new Map(deps.store.products(true).map(p => [p.asin, p]));
   const byAsin = new Map<string, Record<string, SalesMetrics>>();
@@ -83,7 +83,9 @@ export function salesApi(app: Express, deps: SalesApiDeps) {
   app.get('/api/sales', (req, res) => {
     const market = req.query.market ?? 'US';
     if (!knownChannel(deps, market)) throw new Error('站点不正确');
-    res.json(salesView(deps, market));
+    const historyDays = req.query.days === undefined ? 30 : Number(req.query.days);
+    if (![30, 91, 366].includes(historyDays)) throw new Error('销量历史范围不正确');
+    res.json(salesView(deps, market, historyDays));
   });
   app.post('/api/sales/refresh', async (req, res) => {
     const market = req.body?.market;

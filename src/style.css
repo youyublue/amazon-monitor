@@ -483,11 +483,16 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .sales-product span{display:flex;flex-direction:column}
 .sales-product strong{font-weight:600}
 .sales-product small{color:var(--faint);font-size:12px}
-.sales-heat th.sales-day{text-align:center}
+.sales-heat{width:max-content;min-width:100%}
+.sales-heat th:first-child,.sales-heat td:first-child{min-width:220px}
+.sales-heat th.sales-day{min-width:96px;text-align:center}
 .sales-heat th.sales-day small{display:block;color:var(--warn);font-size:11px}
-.sales-heat td.sales-cell{min-width:44px;text-align:center}
+.sales-heat td.sales-cell{min-width:96px;text-align:center}
+.sales-heat th:nth-last-child(-n+2),.sales-heat td:nth-last-child(-n+2){min-width:100px}
 .sales-total td{background:var(--hover);font-weight:600}
-.sales-metric{margin-bottom:10px}
+.sales-total td:first-child{background:var(--hover)}
+.sales-heat-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:6px}
+.sales-heat-hint{margin:0 0 10px}
 .sales-gap{margin-bottom:16px}
 .sales-settings{margin-top:24px;padding-top:20px;border-top:1px solid var(--rule)}
 .sales-settings h3{margin-bottom:6px;font-size:15px;font-weight:700}

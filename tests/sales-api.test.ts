@@ -55,6 +55,22 @@ test('today is marked and excluded from alerts', async () => {
   } finally { t.close(); }
 });
 
+test('heatmap can request older history without changing the default 30-day view', async () => {
+  const t = await setup();
+  try {
+    t.store.addProducts(['B0F4DKGRDN']); t.store.updateProduct('B0F4DKGRDN', { brand: 'ILIFE' });
+    const today = localDay('US', t.now), older = shiftDay(today, -350);
+    t.sales.save('US', 'B0F4DKGRDN', older, salesMetrics({ volume: 7 }));
+    const normal = (await t.call('GET', '/api/sales?market=US')).json as SalesView;
+    assert.equal(normal.days.length, 30); assert.equal(normal.rows[0].days[older], undefined);
+    const weeks = (await t.call('GET', '/api/sales?market=US&days=91')).json as SalesView;
+    assert.equal(weeks.days.length, 91); assert.equal(weeks.rows[0].days[older], undefined);
+    const year = (await t.call('GET', '/api/sales?market=US&days=366')).json as SalesView;
+    assert.equal(year.days.length, 366); assert.equal(year.rows[0].days[older].units, 7);
+    assert.equal((await t.call('GET', '/api/sales?market=US&days=1000')).status, 400);
+  } finally { t.close(); }
+});
+
 test('alerts carry what else changed in the period', async () => {
   const t = await setup();
   try {

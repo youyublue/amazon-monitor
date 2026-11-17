@@ -24,6 +24,8 @@ for (let i = 0; i < 30; i++) {
   sales.save('US', 'B0F4DKGRDN', day, salesMetrics({ volume: day >= shiftDay(yesterday, -2) ? 2 : 40, amount: '4000', spend: '400', sessions: 500, available_days: 30, currency_code: 'USD' }));
   sales.save('US', 'B0G5YDVR99', day, salesMetrics({ volume: 20, amount: '2000', spend: '200', sessions: 300, available_days: 12, currency_code: 'USD' }));
 }
+sales.save('US', 'B0F4DKGRDN', shiftDay(today, -65), salesMetrics({ volume: 5, amount: '500', currency_code: 'USD' }));
+sales.save('US', 'B0F4DKGRDN', shiftDay(today, -350), salesMetrics({ volume: 3, amount: '300', currency_code: 'USD' }));
 // The last refresh succeeded today, a later one failed: the header shows both.
 sales.setState({ markets: { US: { lastSuccess: new Date().toISOString(), lastError: '领星接口错误' } }, notified: {} });
 const app = express(); app.use(express.json());
@@ -57,6 +59,18 @@ try {
     await page.getByRole('button', { name: '热力表', exact: true }).click();
     assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);
     assert.match(await page.locator('.sales-heat thead').innerText(), /进行中/);
+    await page.getByRole('button', { name: '近30天', exact: true }).click();
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 30);
+    await page.waitForFunction(() => { const el = document.querySelector('.sales-heat-scroll'); return el && el.scrollWidth > el.clientWidth && el.scrollLeft > 0; });
+    await page.getByRole('button', { name: '近90天·按周', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 13);
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 13);
+    await page.getByRole('button', { name: '近1年·按月', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 12);
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 12);
+    await page.getByRole('button', { name: '近14天', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sales-heat thead th.sales-day').length === 14);
+    assert.equal(await page.locator('.sales-heat thead th.sales-day').count(), 14);
     // The total row also sums the last 7 days and compares them with the 7 before.
     const totalCells = await page.locator('.sales-total td').allInnerTexts();
     assert.match(totalCells.at(-2) || '', /^\d[\d,]*$/); assert.match(totalCells.at(-1) || '', /[▲▼—]/);

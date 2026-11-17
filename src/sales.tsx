@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Market } from '../shared/types';
 import { marketConfig, markets } from '../shared/markets';
 import { isStoreChannel, salesAlertLabels, salesMoney, salesPlatforms, salesSyncChoices, type SalesChannel, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
+import { heatCompare, heatPeriods, heatValues, type HeatRange, type HeatValue } from '../shared/sales-heat';
 import { thumbUrl } from '../shared/thumb';
 
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
@@ -36,22 +37,39 @@ function Change({ now, before }: { now: number; before: number }) {
 export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarket: (m: SalesChannel) => void }) {
   const [view, setView] = useState<SalesView | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table'));
+  const [heatRange, setHeatRange] = useState<HeatRange>(14);
   // The heatmap opens on the latest days (its right end) when it is wider than the screen.
   const heatRef = useRef<HTMLDivElement>(null); const [metric, setMetric] = useState<'units' | 'sales' | 'adSpend'>('units');
+  const historyDays = mode === 'heat' && heatRange === 90 ? 91 : mode === 'heat' && heatRange === 365 ? 366 : 30;
   // A remembered store that is no longer known falls back to the US site.
-  useEffect(() => { let live = true; setError(''); request<SalesView>(`/api/sales?market=${market}`).then(v => { if (live) setView(v); }).catch(e => { if (!live) return; if (isStoreChannel(market) && /站点不正确/.test(e.message)) onMarket('US'); else setError(e.message); }); return () => { live = false; }; }, [market, revision]);
-  const shown = view?.market === market ? view : null;
+  useEffect(() => { let live = true; setError(''); request<SalesView>(`/api/sales?market=${encodeURIComponent(market)}&days=${historyDays}`).then(v => { if (live) setView(v); }).catch(e => { if (!live) return; if (isStoreChannel(market) && /站点不正确/.test(e.message)) onMarket('US'); else setError(e.message); }); return () => { live = false; }; }, [market, revision, historyDays]);
+  const shown = view?.market === market && view.days.length === historyDays ? view : null;
   const complete = shown ? shown.days.slice(0, -1) : []; const last7 = complete.slice(-7), prev7 = complete.slice(-14, -7);
   const names = new Map(shown?.rows.map(r => [r.asin, r]) || []);
   // Best sellers of the last 7 complete days first.
   const rows = shown ? [...shown.rows].sort((a, b) => totals(b, last7).units - totals(a, last7).units) : [];
   const money = (v: number | null) => salesMoney(v, shown?.currency || '');
-  useEffect(() => { const el = heatRef.current; if (el) el.scrollLeft = el.scrollWidth; }, [mode, metric, view]);
+  useEffect(() => { const el = heatRef.current; if (el) el.scrollLeft = el.scrollWidth; }, [mode, metric, view, heatRange]);
   const refresh = async () => { setBusy(true); setError(''); try { await request('/api/sales/refresh', 'POST', { market }); setRevision(v => v + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const jump = (asin: string) => document.getElementById(`sales-row-${asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  const heatDays = shown ? shown.days.slice(-14) : [];
-  const heatMax = shown ? Math.max(1, ...shown.rows.flatMap(r => heatDays.map(d => Number(r.days[d]?.[metric]) || 0))) : 1;
-  const cellValue = (v: number) => metric === 'units' ? v.toLocaleString('en-US') : money(v);
+  const firstSalesDay = shown ? shown.rows.flatMap(r => Object.keys(r.days)).sort()[0] || shown.today : '';
+  const periods = shown ? heatPeriods(shown.today, heatRange, firstSalesDay) : [];
+  const heatRows = rows.map(row => ({ row, values: heatValues(periods, row.days) }));
+  const heatMax = Math.max(1, ...heatRows.flatMap(({ values }) => periods.map(p => values[p.key]?.[metric] ?? 0)));
+  const comparison = heatRange >= 90 ? heatCompare(periods) : null;
+  const heatSummary = (row: SalesRow, values: Record<string, HeatValue>) => {
+    if (comparison) return {
+      now: comparison.now.reduce((n, key) => n + (values[key]?.[metric] ?? 0), 0),
+      before: comparison.before.reduce((n, key) => n + (values[key]?.[metric] ?? 0), 0),
+    };
+    const now = totals(row, last7), before = totals(row, prev7);
+    return { now: metric === 'adSpend' ? now.spend : now[metric], before: metric === 'adSpend' ? before.spend : before[metric] };
+  };
+  const heatTotal = (key: string) => {
+    const values = heatRows.map(({ values }) => values[key]?.[metric]).filter((value): value is number => value !== undefined);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+  };
+  const cellValue = (value: number | null) => value == null ? '' : metric === 'units' ? value.toLocaleString('en-US') : money(value);
   const choose = (m: SalesChannel) => { remember('asin-diary:sales-site', m); onMarket(m); };
   // Tabs come from the server (stores are found in LingXing); the previous list stays up while a tab loads.
   const channels = view?.channels || []; const current = channels.find(c => c.id === market);
@@ -97,13 +115,18 @@ export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarke
               : <td colSpan={columns - 1} className="muted sales-empty">暂无领星数据</td>}</tr>; })}
       </tbody></table></div>}
       {shown.rows.length > 0 && mode === 'heat' && <>
-        <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ...(ads ? [['adSpend', '广告花费']] as const : [])] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
-        <div className="sales-scroll" ref={heatRef}><table className="sales-heat"><thead><tr><th>产品</th>{heatDays.map(d => <th key={d} className="sales-day">{md(d)}{d === shown.today && <small>进行中</small>}</th>)}<th>近 7 天</th><th>环比</th></tr></thead><tbody>
-          {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend';
-            return <tr key={r.asin} id={`sales-row-${r.asin}`}><td><strong>{r.label}</strong></td>{heatDays.map(d => { const v = Number(r.days[d]?.[metric]) || 0; const a = v ? 0.12 + 0.78 * Math.sqrt(v / heatMax) : 0;
-              return <td key={d} className="sales-cell" style={{ background: `rgba(29,95,191,${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : undefined }}>{v ? cellValue(v) : ''}</td>; })}
-              <td><b>{cellValue(t[k])}</b></td><td><Change now={t[k]} before={p[k]}/></td></tr>; })}
-          <tr className="sales-total"><td>合计</td>{heatDays.map(d => <td key={d}>{cellValue(shown.rows.reduce((s, r) => s + (Number(r.days[d]?.[metric]) || 0), 0))}</td>)}{(() => { const k = metric === 'units' ? 'units' : metric === 'sales' ? 'sales' : 'spend'; const sum = (days: string[]) => rows.reduce((n, r) => n + totals(r, days)[k], 0); const now = sum(last7), before = sum(prev7);
+        <div className="sales-heat-controls">
+          <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ...(ads ? [['adSpend', '广告花费']] as const : [])] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
+          <div className="segmented sales-range" role="group" aria-label="热力表日期范围">{([[14, '近14天'], [30, '近30天'], [90, '近90天·按周'], [365, '近1年·按月']] as const).map(([range, label]) => <button key={range} type="button" className={heatRange === range ? 'selected' : ''} aria-pressed={heatRange === range} onClick={() => setHeatRange(range)}>{label}</button>)}</div>
+        </div>
+        <p className="muted small sales-heat-hint">较长区间可左右滑动查看；周、月汇总按最近两个完整周期比较，进行中的周期不参与环比。</p>
+        <div className="sales-scroll sales-heat-scroll" ref={heatRef} tabIndex={0} aria-label="销量热力表，可左右滚动"><table className="sales-heat"><thead><tr><th>产品</th>{periods.map(period => <th key={period.key} className="sales-day" title={`${period.from} 至 ${period.to}`}>
+          {period.label}{period.partial && <small>{period.current ? '进行中' : '数据不完整'}</small>}</th>)}<th>{heatRange === 90 ? '上周' : heatRange === 365 ? '上月' : '近 7 天'}</th><th>环比</th></tr></thead><tbody>
+          {heatRows.map(({ row, values }) => { const summary = heatSummary(row, values);
+            return <tr key={row.asin} id={`sales-row-${row.asin}`}><td><strong>{row.label}</strong></td>{periods.map(period => { const value = values[period.key]?.[metric] ?? null; const intensity = value ? 0.12 + 0.78 * Math.sqrt(value / heatMax) : 0;
+              return <td key={period.key} className="sales-cell" title={`${period.from} 至 ${period.to}：${value == null ? '暂无数据' : cellValue(value)}`} style={{ background: `rgba(29,95,191,${intensity.toFixed(2)})`, color: intensity > 0.5 ? '#fff' : undefined }}>{cellValue(value)}</td>; })}
+              <td><b>{cellValue(summary.now)}</b></td><td><Change now={summary.now} before={summary.before}/></td></tr>; })}
+          <tr className="sales-total"><td>合计</td>{periods.map(period => <td key={period.key}>{cellValue(heatTotal(period.key))}</td>)}{(() => { const summaries = heatRows.map(({ row, values }) => heatSummary(row, values)); const now = summaries.reduce((sum, item) => sum + item.now, 0); const before = summaries.reduce((sum, item) => sum + item.before, 0);
             return <><td><b>{cellValue(now)}</b></td><td><Change now={now} before={before}/></td></>; })()}</tr>
         </tbody></table></div></>}
     </section>}
