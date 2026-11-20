@@ -1,3 +1,4 @@
+import { collectSlickdeals, slickdealsSource } from './offsite-slickdeals.ts';
 import { load } from 'cheerio';
 import { postIdentity, postPlatform, type OffsiteInput } from '../shared/offsite.ts';
 
@@ -100,13 +101,14 @@ async function download(url: string, signal: AbortSignal) {
   }
   return Buffer.concat(blocks).toString('utf8');
 }
-export interface OffsiteSource { name: string; collect(brand: string, signal: AbortSignal): Promise<OffsiteInput[]> }
+export interface OffsiteSource { name: string; timeoutMs?: number; collect(brand: string, signal: AbortSignal): Promise<OffsiteInput[]> }
 function rss(name: string, makeUrl: (brand: string) => string, publisher?: string, usd = false): OffsiteSource {
   return { name, async collect(brand, signal) { return readFeed(await download(makeUrl(brand), signal), brand, name, publisher, usd); } };
 }
 const wpFeed = (host: string, name: string) => rss(name, b => 'https://' + host + '/?feed=rss2&s=' + encodeURIComponent(b), name, true);
 const bing = (brand: string, site = '') => 'https://www.bing.com/search?format=rss&setlang=en-US&mkt=en-US&q=' + encodeURIComponent(site + '"' + brand + '" (deal OR coupon OR "promo code")');
 export const offsiteSources: OffsiteSource[] = [
+  { name: slickdealsSource, timeoutMs: 80_000, collect: collectSlickdeals },
   { name: 'Telegram · DescuentosTech', async collect(brand, signal) {
     return readTelegram(await download('https://t.me/s/DescuentosTech?q=' + encodeURIComponent(brand), signal), brand);
   } },

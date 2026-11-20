@@ -39,6 +39,12 @@ export interface OffsiteView {
   brands: OffsiteBrand[]; brandId: number | null; entries: OffsiteEntry[]; runs: OffsiteRun[]; busy: boolean;
 }
 
+export function slickdealsUrl(brand: string, page = 1) {
+  const url = new URL('https://slickdeals.net/search');
+  url.search = new URLSearchParams({ q: brand, sort: 'recent', 'filters[rating][]': 'all', 'filters[date][]': '1095', page: String(page) }).toString();
+  return url.href;
+}
+
 export function offsiteQueries(brand: string) {
   const b = '"' + brand.replaceAll('"', '') + '"';
   return [

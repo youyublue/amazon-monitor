@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { offsiteQueries, type OffsiteView } from '../shared/offsite';
+import { offsiteQueries, slickdealsUrl, type OffsiteView } from '../shared/offsite';
 import type { Permissions } from '../shared/roles';
 import './offsite.css';
 
@@ -88,7 +88,7 @@ function facebookReference(entry: Entry) {
   return entry.evidence.match(/https:\/\/(?:www\.)?facebook\.com\/(?:permalink\.php\?[^\s]+|[0-9]+\/posts\/[0-9]+)/i)?.[0];
 }
 
-function EntryList({ entries }: { entries: Entry[] }) {
+function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
   const [platform, setPlatform] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(50);
@@ -105,6 +105,7 @@ function EntryList({ entries }: { entries: Entry[] }) {
         <option value="">全部平台</option>{platforms.map(name => <option key={name}>{name}</option>)}
       </select></label>
       <input type="search" aria-label="搜索推广记录" placeholder="搜索标题、折扣码或 ASIN" value={search} onChange={e => { setSearch(e.target.value); setLimit(50); }}/>
+      {platform === 'Slickdeals' && <a className="offsite-inline" href={slickdealsUrl(brand)} target="_blank" rel="noreferrer">查看站内最新 ↗</a>}
       <span className="offsite-count">{filtered.length} 条记录</span>
     </div>
     {!entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
@@ -209,7 +210,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
       <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
       {section === 'entries' && <>
         {permissions?.add && <PostForm key={'post' + brand.id} brandId={brand.id} onSaved={() => setRevision(n => n + 1)}/>}
-        <EntryList key={brand.id} entries={view.entries}/>
+        <EntryList key={brand.id} entries={view.entries} brand={brand.name}/>
       </>}
       {section === 'queries' && <div className="offsite-queries"><p className="muted small">点击搜索词，在 Google 查看公开结果。</p>
         <ul>{offsiteQueries(brand.name).map(item => <li key={item.query}><a href={`https://www.google.com/search?q=${encodeURIComponent(item.query)}`} target="_blank" rel="noreferrer"><b>{item.label}</b><span>{item.query}</span><i aria-hidden="true">↗</i></a></li>)}</ul>

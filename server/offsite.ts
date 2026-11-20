@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express } from 'express';
 import { postIdentity, postPlatform, type OffsiteBrand, type OffsiteEntry, type OffsiteInput, type OffsiteRun, type OffsiteView, type SourceResult } from '../shared/offsite.ts';
+import { slickdealsSource } from './offsite-slickdeals.ts';
 import { offsiteSources, type OffsiteSource } from './offsite-sources.ts';
 import { ropvacnicExamples } from './offsite-ropvacnic.ts';
 
@@ -74,7 +75,11 @@ export class OffsiteMonitor {
     // Keep the excerpt from the primary source on a subsequent search-index hit.
     const isIndex = (name: unknown) => typeof name === 'string' && (name.startsWith('Bing') || name === '公开搜索收录');
     if (data.discovery !== '手动补录' && row.discovery !== data.discovery && (!isIndex(row.discovery) || isIndex(data.discovery))) {
-      this.db.prepare('UPDATE offsite_entries SET lastSeen=? WHERE id=?').run(now, row.id);
+      if (data.discovery === slickdealsSource && row.discovery === '公开网页核验' && item.publishedAt?.endsWith('Z')) {
+        this.db.prepare('UPDATE offsite_entries SET publishedAt=?,lastSeen=? WHERE id=?').run(item.publishedAt, now, row.id);
+      } else {
+        this.db.prepare('UPDATE offsite_entries SET lastSeen=? WHERE id=?').run(now, row.id);
+      }
     } else {
       this.db.prepare(`UPDATE offsite_entries SET platform=$platform,title=$title,evidence=COALESCE(NULLIF($evidence,''),evidence),
         publishedAt=COALESCE($publishedAt,publishedAt), amount=CASE WHEN $priceText IS NULL THEN amount ELSE $amount END,
@@ -114,7 +119,7 @@ export class OffsiteMonitor {
       if (stop.aborted) break;
       const result: SourceResult = { source: source.name, found: 0, added: 0 };
       try {
-        const rows = await source.collect(brand.name, AbortSignal.any([stop, AbortSignal.timeout(18_000)]));
+        const rows = await source.collect(brand.name, AbortSignal.any([stop, AbortSignal.timeout(source.timeoutMs ?? 18_000)]));
         const byPost = new Map(rows.map(row => [postIdentity(row.url), row]));
         this.db.exec('BEGIN');
         try {

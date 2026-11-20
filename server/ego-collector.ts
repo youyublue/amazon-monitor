@@ -156,9 +156,9 @@ export function parseEgoOutput(output: string): EgoResult {
   return JSON.parse(line.slice(marker.length));
 }
 
-export function runEgo(script: string, timeoutMs = 150000): Promise<string> {
+export function runEgo(script: string, timeoutMs = 150000, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn('ego-browser', ['nodejs'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('ego-browser', ['nodejs'], { stdio: ['pipe', 'pipe', 'pipe'], signal });
     let output = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('ego 浏览器采集超时（timed out）')); }, timeoutMs);
     child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
