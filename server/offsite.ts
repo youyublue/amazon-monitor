@@ -1,0 +1,167 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { Express } from 'express';
+import { postIdentity, postPlatform, type OffsiteBrand, type OffsiteEntry, type OffsiteInput, type OffsiteRun, type OffsiteView, type SourceResult } from '../shared/offsite.ts';
+import { offsiteSources, type OffsiteSource } from './offsite-sources.ts';
+import { ropvacnicExamples } from './offsite-ropvacnic.ts';
+
+const sixHours = 6 * 60 * 60 * 1000;
+function str(value: unknown, max: number) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
+function validDay(day: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+}
+export class OffsiteMonitor {
+  private db: DatabaseSync;
+  private sources: OffsiteSource[];
+  private task: Promise<void> | null = null;
+  private timer?: ReturnType<typeof setInterval>;
+  private controller?: AbortController;
+  constructor(db: DatabaseSync, sources = offsiteSources) {
+    this.db = db;
+    this.sources = sources;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS offsite_brands (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, active INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE IF NOT EXISTS offsite_entries (id INTEGER PRIMARY KEY, brandId INTEGER NOT NULL REFERENCES offsite_brands(id), identity TEXT NOT NULL,
+        url TEXT NOT NULL, platform TEXT NOT NULL, title TEXT NOT NULL, evidence TEXT NOT NULL, publishedAt TEXT, priceText TEXT, amount REAL, currency TEXT, code TEXT, asin TEXT,
+        firstSeen TEXT NOT NULL, lastSeen TEXT NOT NULL, discovery TEXT NOT NULL, UNIQUE(brandId,identity));
+      CREATE INDEX IF NOT EXISTS offsite_offer ON offsite_entries(brandId,code,currency,amount);
+      CREATE TABLE IF NOT EXISTS offsite_runs (id INTEGER PRIMARY KEY, brandId INTEGER NOT NULL REFERENCES offsite_brands(id), startedAt TEXT NOT NULL,
+        finishedAt TEXT, status TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]');
+      CREATE INDEX IF NOT EXISTS offsite_runs_brand ON offsite_runs(brandId,id);
+    `);
+    db.prepare("UPDATE offsite_runs SET status='interrupted',finishedAt=? WHERE status='running'").run(new Date().toISOString());
+    db.exec('BEGIN');
+    try {
+      const inserted = db.prepare("INSERT OR IGNORE INTO offsite_brands(name) VALUES ('ROPVACNIC')").run();
+      if (inserted.changes) for (const entry of ropvacnicExamples) this.record(Number(inserted.lastInsertRowid), entry);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  private brands(): OffsiteBrand[] {
+    return this.db.prepare('SELECT * FROM offsite_brands ORDER BY id').all().map(r => ({ id: Number(r.id), name: String(r.name), active: Boolean(r.active) }));
+  }
+  brand(id: number) {
+    const brand = this.brands().find(b => b.id === id);
+    if (!brand) throw new Error('找不到这个监控品牌');
+    return brand;
+  }
+  addBrand(raw: unknown) {
+    const name = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+    if (!name || name.length > 80 || !/^[\p{L}\p{N} .&+'’_-]+$/u.test(name)) throw new Error('请输入 1 到 80 字的品牌名称');
+    const existing = this.brands().find(b => b.name.toLowerCase() === name.toLowerCase());
+    if (existing) return existing.id;
+    return Number(this.db.prepare('INSERT INTO offsite_brands(name) VALUES (?)').run(name).lastInsertRowid);
+  }
+  setActive(id: number, active: unknown) {
+    this.brand(id);
+    if (typeof active !== 'boolean') throw new Error('监控开关无效');
+    this.db.prepare('UPDATE offsite_brands SET active=? WHERE id=?').run(Number(active), id);
+  }
+  record(id: number, item: OffsiteInput) {
+    const key = postIdentity(item.url);
+    const now = new Date().toISOString();
+    const row = this.db.prepare('SELECT id, discovery FROM offsite_entries WHERE brandId=? AND identity=?').get(id, key);
+    const data = {
+      platform: item.platform, title: item.title, evidence: item.evidence, publishedAt: item.publishedAt || null,
+      priceText: item.priceText || null, amount: item.amount ?? null, currency: item.currency || null,
+      code: item.code?.toUpperCase() || null, asin: item.asin || null, discovery: item.discovery || '公开来源', now,
+    };
+    if (!row) {
+      this.db.prepare(`INSERT INTO offsite_entries(brandId,identity,url,platform,title,evidence,publishedAt,priceText,amount,currency,code,asin,discovery,firstSeen,lastSeen)
+        VALUES ($id,$key,$url,$platform,$title,$evidence,$publishedAt,$priceText,$amount,$currency,$code,$asin,$discovery,$now,$now)`)
+        .run({...data, id, key, url: item.url});
+      return true;
+    }
+    // Keep the excerpt from the primary source on a subsequent search-index hit.
+    const isIndex = (name: unknown) => typeof name === 'string' && (name.startsWith('Bing') || name === '公开搜索收录');
+    if (data.discovery !== '手动补录' && row.discovery !== data.discovery && (!isIndex(row.discovery) || isIndex(data.discovery))) {
+      this.db.prepare('UPDATE offsite_entries SET lastSeen=? WHERE id=?').run(now, row.id);
+    } else {
+      this.db.prepare(`UPDATE offsite_entries SET platform=$platform,title=$title,evidence=COALESCE(NULLIF($evidence,''),evidence),
+        publishedAt=COALESCE($publishedAt,publishedAt), amount=CASE WHEN $priceText IS NULL THEN amount ELSE $amount END,
+        currency=CASE WHEN $priceText IS NULL THEN currency ELSE $currency END,priceText=COALESCE($priceText,priceText),
+        code=COALESCE($code,code),asin=COALESCE($asin,asin),discovery=$discovery,lastSeen=$now WHERE id=$id`).run({...data,id:row.id});
+    }
+    return false;
+  }
+  view(requested?: number): OffsiteView {
+    const brands = this.brands();
+    const brandId = requested === undefined ? brands[0]?.id ?? null : this.brand(requested).id;
+    const entries = this.db.prepare(`SELECT a.id,a.url,a.platform,a.title,a.evidence,a.publishedAt,a.priceText,a.amount,a.currency,a.code,a.asin,a.firstSeen,a.lastSeen,a.discovery,
+      (SELECT COUNT(*) FROM offsite_entries b WHERE b.brandId=a.brandId AND b.platform!=a.platform COLLATE NOCASE
+        AND b.code=a.code AND b.currency=a.currency AND b.amount=a.amount
+        AND ((a.asin=b.asin) OR ((a.asin IS NULL OR b.asin IS NULL) AND length(a.code)>=7 AND a.code GLOB '*[0-9]*' AND a.code GLOB '*[A-Z]*'))
+        AND (a.publishedAt IS NULL OR b.publishedAt IS NULL OR abs(julianday(a.publishedAt)-julianday(b.publishedAt))<=30)) AS related
+      FROM offsite_entries a WHERE a.brandId=? ORDER BY a.publishedAt IS NULL, a.publishedAt DESC, a.id DESC`).all(brandId) as unknown as OffsiteEntry[];
+    const runs = this.db.prepare('SELECT id,startedAt,finishedAt,status,details FROM offsite_runs WHERE brandId=? ORDER BY id DESC LIMIT 40').all(brandId)
+      .map(r => ({ ...r, details: JSON.parse(String(r.details)) })) as unknown as OffsiteRun[];
+    return { brands, brandId, entries, runs, busy: Boolean(this.task) };
+  }
+  scan(id: number) {
+    const brand = this.brand(id);
+    if (!brand.active) throw new Error('请先恢复这个品牌的监控');
+    if (this.task) throw new Error('已有站外推广采集在运行');
+    const run = Number(this.db.prepare("INSERT INTO offsite_runs(brandId, startedAt,status) VALUES (?,?,'running')").run(id,new Date().toISOString()).lastInsertRowid);
+    this.controller = new AbortController();
+    this.task = this.collect(run, brand, this.controller.signal).catch(error => {
+      console.error('站外推广保存失败', error instanceof Error ? error.message : error);
+      this.db.prepare("UPDATE offsite_runs SET status='failed',finishedAt=? WHERE id=?").run(new Date().toISOString(),run);
+    }).finally(() => { this.task = null; this.controller = undefined; });
+    return run;
+  }
+  private async collect(run: number, brand: OffsiteBrand, stop: AbortSignal) {
+    const results: SourceResult[] = [];
+    for (const source of this.sources) {
+      if (stop.aborted) break;
+      const result: SourceResult = { source: source.name, found: 0, added: 0 };
+      try {
+        const rows = await source.collect(brand.name, AbortSignal.any([stop, AbortSignal.timeout(18_000)]));
+        const byPost = new Map(rows.map(row => [postIdentity(row.url), row]));
+        this.db.exec('BEGIN');
+        try {
+          for (const row of byPost.values()) if (this.record(brand.id, row)) result.added++;
+          this.db.exec('COMMIT');
+        } catch (error) { this.db.exec('ROLLBACK'); result.added = 0; throw error; }
+        result.found = byPost.size;
+      } catch (error) { result.error = error instanceof Error ? error.message.slice(0,180) : '采集失败'; }
+      results.push(result);
+      this.db.prepare('UPDATE offsite_runs SET details=? WHERE id=?').run(JSON.stringify(results),run);
+    }
+    const errors = results.filter(r => r.error).length;
+    const status = stop.aborted ? 'interrupted' : !errors ? 'completed' : errors === results.length ? 'failed' : 'partial';
+    this.db.prepare('UPDATE offsite_runs SET finishedAt=?, status=? WHERE id=?').run(new Date().toISOString(),status,run);
+  }
+  start() {
+    if (this.timer) return;
+    const tick = () => {
+      if (this.task) return;
+      const due = this.db.prepare(`SELECT b.id, MAX(r.startedAt) AS last FROM offsite_brands b LEFT JOIN offsite_runs r ON r.brandId=b.id
+        WHERE b.active=1 GROUP BY b.id HAVING last IS NULL OR last<=? ORDER BY last,b.id LIMIT 1`).get(new Date(Date.now()-sixHours).toISOString());
+      if (due) this.scan(Number(due.id));
+    };
+    this.timer = setInterval(tick, 60_000); this.timer.unref(); tick();
+  }
+  async idle() { await this.task; }
+  async stop() { clearInterval(this.timer); this.timer = undefined; this.controller?.abort(); await this.idle(); }
+}
+
+export function offsiteApi(app: Express, monitor: OffsiteMonitor) {
+  app.get('/api/offsite',(req,res) => res.json(monitor.view(req.query.brandId === undefined ? undefined : Number(req.query.brandId))));
+  app.post('/api/offsite/brands',(req,res) => res.json({id:monitor.addBrand(req.body?.name)}));
+  app.patch('/api/offsite/brands/:id',(req,res) => { monitor.setActive(Number(req.params.id),req.body?.active); res.json({ok:true}); });
+  app.post('/api/offsite/scan',(req,res) => res.status(202).json({id:monitor.scan(Number(req.body?.brandId))}));
+  app.post('/api/offsite/entries',(req,res) => {
+    const body = req.body || {};
+    const brand = monitor.brand(Number(body.brandId));
+    const url = str(body.url, 4097);
+    postIdentity(url);
+    const title = str(body.title, 300);
+    const publishedAt = str(body.publishedAt, 32);
+    if (!title || (publishedAt && !validDay(publishedAt))) throw new Error('请填写帖子标题并核对发布日期');
+    const priceText = str(body.priceText, 80);
+    const price = priceText.match(/^(USD|CAD|MXN|EUR|GBP|COP|US\$|€|£)\s*[$€£]?\s*(\d+(?:\.\d{1,2})?)$/i);
+    const currency = price && ({'US$':'USD','€':'EUR','£':'GBP'}[price[1]] || price[1].toUpperCase());
+    const added = monitor.record(brand.id,{url,title,platform:postPlatform(url),evidence:str(body.evidence,1200),publishedAt,priceText,
+      currency:currency || undefined,amount:price ? Number(price[2]) : undefined, code:str(body.code,60),discovery:'手动补录'});
+    res.json({added});
+  });
+}

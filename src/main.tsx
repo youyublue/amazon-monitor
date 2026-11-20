@@ -12,6 +12,7 @@ import { roleLabels as roleNames } from '../shared/roles';
 import { AccountsPanel, PasswordDialog } from './accounts';
 import { SalesPanel, SalesSettings } from './sales';
 import { AliExpressPanel } from './aliexpress';
+import { OffsitePanel } from './offsite';
 import { isSalesChannel, type SalesChannel } from '../shared/sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { mergeTodayRefresh } from '../shared/dashboard-refresh';
@@ -104,7 +105,7 @@ function History({ product, day, close }: { product: Product; day: string; close
   </Modal>;
 }
 function App() {
-  const [view, setView] = useState<'overview' | 'reviews' | 'sales' | 'accounts'>('overview');
+  const [view, setView] = useState<'overview' | 'reviews' | 'sales' | 'offsite' | 'accounts'>('overview');
   // The AliExpress tab sits beside the Amazon marketplaces in 前台监控.
   const [aliOpen, setAliOpen] = useState(() => { try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ } }, [aliOpen]);
@@ -303,7 +304,7 @@ function App() {
   // Under the title: the products the last run could not collect, by site; each opens that day's record (with the reason).
   const failedProducts = (data?.products || []).filter(p => retryAsins.includes(p.asin));
   const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { setMarket(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
-  const pages = [['overview', '前台监控'], ['reviews', '评论监控'], ['sales', '销量罗盘']] as const;
+  const pages = [['overview', '前台监控'], ['reviews', '评论监控'], ['sales', '销量罗盘'], ['offsite', '站外推广']] as const;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
       <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>
@@ -323,7 +324,7 @@ function App() {
     </div></>}
     {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
     <main>
-      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
+      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'offsite' ? <OffsitePanel permissions={account?.permissions}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
         <div className="page-heading"><div><h1>前台监控</h1>{(nextRun || finding) && <p className="finding">{nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}{nextRun && finding ? ' · ' : ''}{finding}</p>}</div>
           {!aliOpen && <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}

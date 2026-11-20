@@ -27,6 +27,7 @@ import { EgoReviewCollector, ReviewRouter } from './ego-review-collector.ts';
 import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
+import { OffsiteMonitor, offsiteApi } from './offsite.ts';
 import { SalesStore } from './sales.ts';
 import { SalesSync } from './sales-sync.ts';
 import { salesApi, salesProducts } from './sales-api.ts';
@@ -59,6 +60,7 @@ const reviews = new ReviewStore(store.db); const resumeReviews = reviews.recover
 const reviewQueue = new ReviewQueue(store, reviews, new ReviewRouter(new ReviewCollector(dataDir), new EgoReviewCollector(dataDir, () => store.settings().egoReviewProfile || '星图评论'), (market) => Boolean(store.settings().egoReviewMarkets?.includes(market))), visitGate, () => Boolean(store.activeRun() || queue.processing));
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
+const offsite = new OffsiteMonitor(store.db);
 const sales = new SalesStore(store.db);
 const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => salesProducts(store), rules: () => sales.rules(), client: () => { const config = lingxingConfig(dataDir); return config ? new LingXing(config) : null; } });
 const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
@@ -234,6 +236,7 @@ app.get('/api/export', async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="amazon-monitor-${from}-${to}.xlsx"`); res.send(buffer);
 });
 reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
+offsiteApi(app, offsite);
 salesApi(app, { store, reviews, sales, sync: salesSync, dataDir });
 aliexpressApi(app, aliStore, aliQueue, dataDir);
 app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {
@@ -268,7 +271,7 @@ const onListening = () => {
     // Every newly added product is checked once right away, however it was added.
     try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
   }
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
+  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
 };
 const server = app.listen(port, access.host, onListening);
 const localServer = access.lan ? app.listen(port, '127.0.0.1', onListening) : null;
@@ -279,5 +282,5 @@ const onServerError = (error: Error) => { console.error('启动失败：', error
 server.on('error', onServerError);
 localServer?.on('error', onServerError);
 let exiting = false;
-async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
+async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([offsite.stop(), queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

@@ -14,6 +14,7 @@
     "check": "npm test && npm run build"
   },
   "dependencies": {
+    "cheerio": "1.2.0",
     "compression": "^1.8.2",
     "exceljs": "^4.4.0",
     "express": "^5.1.0",

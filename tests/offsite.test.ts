@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { OffsiteMonitor } from '../server/offsite.ts';
+import { offerPrice, readFeed, readTelegram } from '../server/offsite-sources.ts';
+import { postIdentity } from '../shared/offsite.ts';
+import { permissionFor } from '../server/auth.ts';
+
+test('original post IDs survive tracking and mobile versions; separate publications remain distinct', () => {
+  assert.equal(postIdentity('https://m.facebook.com/permalink.php?id=123&story_fbid=45&fbclid=xy'), postIdentity('https://www.facebook.com/123/posts/45'));
+  assert.equal(postIdentity('https://t.me/s/TestFeed/189?single'),postIdentity('https://t.me/testfeed/189'));
+  assert.equal(postIdentity('https://slickdeals.net/f/123-old?utm_medium=x'),postIdentity('https://slickdeals.net/f/123-new'));
+  assert.notEqual(postIdentity('https://example.com/?p=1'),postIdentity('https://example.com/?p=2'));
+  assert.throws(() => postIdentity('javascript:alert(1)'));
+});
+test('deal prices preserve approximate cents, original currency and exclude code values', () => {
+  assert.deepEqual(offerPrice('Only $69.xx (Reg $140)','USD'),{priceText:'$69.xx',currency:'USD',amount:undefined});
+  assert.deepEqual(offerPrice('✨Por solo✨ USD$69 Código ABCD $10 Descuento'),{priceText:'USD$69',currency:'USD',amount:69});
+  assert.deepEqual(offerPrice('save $60 at checkout'),{});
+  assert.deepEqual(offerPrice('Just $59✅'),{priceText:'$59',currency:undefined,amount:59});
+});
+test('a qualified original offer in the feed takes precedence over the rounded headline', () => {
+  const feed = '<rss><channel><item><title>Robot vacuum only $59</title><link>https://example.com/ropvacnic</link><description>Get a ROPVACNIC for just $59.xx with code FGEQOIYR (Reg. $140)! Shipping is free over $35.</description></item></channel></rss>';
+  const [entry] = readFeed(feed,'ROPVACNIC','Sample','Sample',true);
+  assert.equal(entry.priceText,'$59.xx'); assert.equal(entry.amount,undefined); assert.equal(entry.code,'FGEQOIYR');
+});
+test('extracts Telegram messages separately with original dates, links and codes', () => {
+  const msg = (id: number, brand: string) => `<div data-post="DescuentosTech/${id}" class="tgme_widget_message"><div class="tgme_widget_message_text">Por solo USD$59<br>Código: SAVEDEAL 🏷️ ${brand} S1 👉 https://www.facebook.com/123/posts/45</div><a class="tgme_widget_message_date"><time datetime="2026-08-01T10:00:00+00:00"></time></a></div>`;
+  const rows = readTelegram('<section class="tgme_channel_history">' + msg(1,'ROPVACNIC') + msg(2,'Other') + '</section>', 'ROPVACNIC');
+  assert.equal(rows.length,1); assert.equal(rows[0].code,'SAVEDEAL'); assert.equal(rows[0].priceText,'USD$59');
+  assert.equal(rows[0].publishedAt,'2026-08-01T10:00:00.000Z'); assert.equal(rows[0].url,'https://t.me/DescuentosTech/1');
+  assert.throws(() => readTelegram('<html>Unavailable</html>','ROPVACNIC'));
+});
+test('index dates, store listings and unrelated matches stay out of Facebook search', () => {
+  const item = (link: string, title: string) => `<item><title>${title}</title><link>${link}</link><pubDate>Fri, 20 Nov 2026 23:00:00 GMT</pubDate></item>`;
+  const feed = '<rss><channel>' + item('https://facebook.com/abc/posts/12','Ropvacnic deal just $75') + item('https://www.amazon.com/dp/123','Ropvacnic deal') + item('https://facebook.com/abc/posts/32','Other brand') + '</channel></rss>';
+  const results = readFeed(feed,'ROPVACNIC','Bing · Facebook');
+  assert.equal(results.length,1); assert.equal(results[0].platform,'Facebook'); assert.equal(results[0].publishedAt,undefined);
+  assert.throws(() => readFeed('unavailable','ROPVACNIC','RSS'));
+});
+test('repeat scans, cross-posts, failed source and restart preserve evidence and brand isolation', async () => {
+  const db = new DatabaseSync(':memory:');
+  let item = {url:'https://deals.example.com/post?utm_medium=fb',platform:'Sample',title:'ROPVACNIC deal',evidence:'just $59.99',priceText:'$59.99',currency:'USD',amount:59.99,code:'JPYEM9FK',discovery:'sample'};
+  const monitor = new OffsiteMonitor(db,[{name:'sample',collect:async () => [item,{...item,url:'https://deals.example.com/post'}]},{name:'blocked',collect:async () => {throw new Error('HTTP 403');}}]);
+  monitor.scan(1); assert.throws(() => monitor.scan(1)); await monitor.idle();
+  const view = monitor.view(); assert.equal(view.runs[0].status,'partial'); assert.equal(view.runs[0].details[0].added,1);
+  const entry = view.entries.find(r=>r.platform==='Sample')!; assert.equal(entry.related,2); assert.equal(entry.publishedAt,null);
+  item = {...item,title:'ROPVACNIC coupon'}; monitor.scan(1); await monitor.idle();
+  const again = monitor.view(); assert.equal(again.runs[0].details[0].added,0); assert.equal(again.entries.length,view.entries.length);
+  assert.equal(again.entries.find(r=>r.id===entry.id)?.firstSeen,entry.firstSeen);
+  const other = monitor.addBrand('Other'); assert.equal(monitor.addBrand('OTHER'),other); assert.equal(monitor.view(other).entries.length,0);
+  monitor.setActive(other,false); assert.throws(() => monitor.scan(other)); assert.throws(() => monitor.view(-1));
+  assert.equal(new OffsiteMonitor(db).view().entries.length,view.entries.length);
+  assert.equal(permissionFor('POST','/api/offsite/scan',{}),'collect'); assert.equal(permissionFor('POST','/api/offsite/entries',{}),'add');
+  db.close();
+});
