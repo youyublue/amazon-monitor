@@ -88,17 +88,30 @@ function facebookReference(entry: Entry) {
   return entry.evidence.match(/https:\/\/(?:www\.)?facebook\.com\/(?:permalink\.php\?[^\s]+|[0-9]+\/posts\/[0-9]+)/i)?.[0];
 }
 
+function publicationTime(entry: Entry) {
+  const date = entry.publishedAt;
+  if (!date) return NaN;
+  // Place day-only posts on their displayed calendar day alongside Beijing timestamps.
+  return Date.parse(date.length === 10 ? date + 'T00:00:00+08:00' : date);
+}
+
 function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
   const [platform, setPlatform] = useState('');
+  const [newestFirst, setNewestFirst] = useState(true);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(50);
   const [expanded, setExpanded] = useState<number | null>(null);
   const platforms = useMemo(() => [...new Set(entries.map(entry => entry.platform))].sort(), [entries]);
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return entries.filter(entry => (!platform || entry.platform === platform) && (!query ||
+    const matches = entries.filter(entry => (!platform || entry.platform === platform) && (!query ||
       [entry.title, entry.platform, entry.code, entry.asin, entry.evidence, entry.priceText].some(field => field?.toLowerCase().includes(query))));
-  }, [entries, platform, search]);
+    return matches.sort((a, b) => {
+      const left = publicationTime(a), right = publicationTime(b);
+      if (!Number.isFinite(left) || !Number.isFinite(right)) return Number(Number.isFinite(right)) - Number(Number.isFinite(left));
+      return newestFirst ? right - left : left - right;
+    });
+  }, [entries, platform, search, newestFirst]);
   return <>
     <div className="offsite-filters">
       <label>平台<select value={platform} onChange={e => { setPlatform(e.target.value); setLimit(50); }}>
@@ -111,7 +124,11 @@ function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
     {!entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
       : !filtered.length ? <p className="empty-message">当前筛选没有匹配记录。 <button type="button" className="text-button" onClick={() => { setSearch(''); setPlatform(''); }}>清除筛选</button></p>
       : <div className="offsite-scroll"><table className="offsite-table">
-        <thead><tr><th scope="col">推广平台</th><th scope="col">发布时间</th><th scope="col">推广价</th><th scope="col">帖子与优惠</th></tr></thead>
+        <thead><tr><th scope="col">推广平台</th><th scope="col" aria-sort={newestFirst ? 'descending' : 'ascending'}>
+          <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
+            发布时间 <span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
+          </button>
+        </th><th scope="col">推广价</th><th scope="col">帖子与优惠</th></tr></thead>
         <tbody>{filtered.slice(0, limit).map(entry => <Fragment key={entry.id}>
           <tr>
             <td data-label="平台"><span className="offsite-platform">{entry.platform}</span></td>
