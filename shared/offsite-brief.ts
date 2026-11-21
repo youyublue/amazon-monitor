@@ -1,3 +1,5 @@
+import type { OffsiteActivity, OffsiteEngagement } from './offsite-activity.ts';
+
 export interface BriefPost {
   entryId: number;
   brand: string;
@@ -15,7 +17,8 @@ export interface BriefPost {
   code: string | null;
   eventId: number;
   revision: number;
-  engagement?: { at: string; views?: string; votes?: string; comments?: string }[];
+  activity: OffsiteActivity;
+  engagement: OffsiteEngagement[];
 }
 export interface BriefOffer {
   brand: string;

@@ -66,3 +66,23 @@ test('Telegram stores displayed reach and retains a linked storefront for countr
   const [post]=readTelegram(html,'Lefant');
   assert.equal(post.views,'1.2K');assert.match(post.evidence,/amazon\.com\/dp\/B012345678/);
 });
+
+test('historical expiry evidence and per-post metrics are shared by the morning brief and promotion records',()=>{
+  const db = new DatabaseSync(':memory:');
+  try {
+    const m = new OffsiteMonitor(db,[]);
+    const row = m.view().entries.find(entry=>entry.platform==='DealCatcher')!;
+    assert.equal(row.activity.deadline,'2026-11-05');
+    const item = { url:'https://slickdeals.net/f/1234-ropvacnic', platform:'Slickdeals', title:'ROPVACNIC S1', evidence:'ROPVACNIC S1 · Popular',
+      views:'1.9K', votes:'+4', comments:'0', currency:'USD', amount:59.99, priceText:'$59.99', discovery:'test' };
+    m.record(1,item);
+    assert.equal(m.view().entries.find(entry=>entry.url===item.url)!.activity.featured,'Popular');
+    m.record(1,{...item,evidence:'ROPVACNIC S1 · Expired',views:undefined,votes:undefined,comments:undefined});
+    const record = m.view().entries.find(entry=>entry.url===item.url)!;
+    const post = m.brief('viewer',1).offers.flatMap(offer=>offer.posts).find(entry=>entry.entryId===record.id)!;
+    assert.equal(record.activity.status,'expired');
+    assert.deepEqual(post.activity,record.activity);
+    assert.deepEqual(post.engagement,record.engagement);
+    assert.equal(post.engagement[0].comments,'0');
+  } finally { db.close(); }
+});

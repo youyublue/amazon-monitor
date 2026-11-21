@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express } from 'express';
 import { postIdentity, postPlatform, type OffsiteBrand, type OffsiteEntry, type OffsiteInput, type OffsiteRun, type OffsiteView, type SourceResult } from '../shared/offsite.ts';
+import { offsiteActivity } from '../shared/offsite-activity.ts';
+import { recentReach } from './offsite-reach.ts';
 import { initBrief, markBriefRead, morningBrief } from './offsite-brief.ts';
 import { slickdealsSource } from './offsite-slickdeals.ts';
 import { offsiteSources, type OffsiteSource } from './offsite-sources.ts';
@@ -110,14 +112,18 @@ export class OffsiteMonitor {
     const brands = this.brands();
     const brandId = requested === undefined ? brands[0]?.id ?? null : this.brand(requested).id;
     const entries = this.db.prepare(`SELECT a.id,a.url,a.platform,a.title,a.evidence,a.publishedAt,a.priceText,a.amount,a.currency,a.code,a.asin,a.firstSeen,a.lastSeen,a.discovery,
+      ${recentReach} AS reach,
       (SELECT COUNT(*) FROM offsite_entries b WHERE b.brandId=a.brandId AND b.platform!=a.platform COLLATE NOCASE
         AND b.code=a.code AND b.currency=a.currency AND b.amount=a.amount
         AND ((a.asin=b.asin) OR ((a.asin IS NULL OR b.asin IS NULL) AND length(a.code)>=7 AND a.code GLOB '*[0-9]*' AND a.code GLOB '*[A-Z]*'))
         AND (a.publishedAt IS NULL OR b.publishedAt IS NULL OR abs(julianday(a.publishedAt)-julianday(b.publishedAt))<=30)) AS related
-      FROM offsite_entries a WHERE a.brandId=? ORDER BY a.publishedAt IS NULL, a.publishedAt DESC, a.id DESC`).all(brandId) as unknown as OffsiteEntry[];
+      FROM offsite_entries a WHERE a.brandId=? ORDER BY a.publishedAt IS NULL, a.publishedAt DESC, a.id DESC`).all(brandId) as unknown as (Omit<OffsiteEntry,'activity'|'engagement'> & {reach: string})[];
+    const now = new Date();
     const runs = this.db.prepare('SELECT id,startedAt,finishedAt,status,details FROM offsite_runs WHERE brandId=? ORDER BY id DESC LIMIT 40').all(brandId)
       .map(r => ({ ...r, details: JSON.parse(String(r.details)) })) as unknown as OffsiteRun[];
-    return { brands, brandId, entries, runs, busy: Boolean(this.task) };
+    return { brands, brandId, entries: entries.map(({reach,...entry}) => ({
+      ...entry, activity:offsiteActivity(entry.platform,entry.evidence,now), engagement:JSON.parse(reach),
+    })), runs, busy: Boolean(this.task) };
   }
   scan(id: number) {
     const brand = this.brand(id);

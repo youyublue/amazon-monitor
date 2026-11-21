@@ -43,7 +43,7 @@
 .brief-heading h2{font-size:20px;margin:0 0 4px}
 .brief-heading>div{margin-right:auto}
 .brief-heading label,.morning-report small,.brief-note,.brief-coverage{color:var(--muted);font-size:12px}
-.brief-table td:first-child{white-space:normal;width:41%}
+.brief-table td:first-child{white-space:normal;width:35%}
 .brief-table td:nth-child(2){width:22%}
 .brief-table strong,.brief-table small{display:block;margin:3px 0}
 .brief-table em{font-style:normal;color:var(--pos)}
@@ -57,3 +57,9 @@
 .offsite-entry-date{display:block;margin-top:4px;color:var(--muted);font-size:11px;white-space:nowrap}
 .offsite-record-focus{background:var(--today);font-size:13px}
 .brief-record-link{display:block;margin-top:6px;font-size:12px}
+.offsite-validity,.offsite-heat{display:grid;justify-items:start;gap:4px;font-size:12px}
+.offsite-validity{margin-top:6px}
+.offsite-validity small,.offsite-heat small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.offsite-validity-expired{color:var(--neg);background:var(--neg-wash)}
+.offsite-validity-unknown{color:var(--muted)}
+.brief-platform-activity+.brief-platform-activity{margin-top:8px}

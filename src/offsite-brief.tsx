@@ -1,31 +1,37 @@
 import { useEffect, useState } from 'react';
 import type { BriefOffer, BriefPost, MorningBrief } from '../shared/offsite-brief';
+import { offsiteActivity } from '../shared/offsite-activity';
+import { PostHeat, Validity } from './offsite-activity';
 import { request, timestamp } from './offsite-api';
 
 const kinds = { published:'新发布', updated:'报价更新', discovered:'发布时间待确认', older:'历史补录' };
 
 function OfferTable({ offers, onPost }: { offers: BriefOffer[]; onPost: (post: BriefPost) => void }) {
   return <div className="offsite-scroll"><table className="offsite-table brief-table">
-    <thead><tr><th>品牌 / 商品</th><th>帖子推广价（USD）</th><th>推广平台 / 原帖</th></tr></thead>
+    <thead><tr><th>品牌 / 商品</th><th>帖子推广价（USD）</th><th>推广平台 / 原帖</th><th>帖子热度</th></tr></thead>
     <tbody>{offers.map(offer => {
       const post = offer.posts[offer.posts.length-1];
-      const expired = offer.posts.every(p => /\bexpired\b|已过期|已标记过期/i.test(p.evidence));
+      const posts = [...new Map(offer.posts.map(p => [p.entryId,p])).values()];
       const platforms = [...new Set(offer.posts.map(p=>p.platform))].join('、');
       return <tr key={offer.posts[0].eventId}><td>
-        <small>{offer.brand} · {kinds[offer.kind]}{expired && ' · 已过期'}</small>
+        <small>{offer.brand} · {kinds[offer.kind]}</small>
         <strong>{offer.product}</strong>{post.asin && <small>{post.asin}</small>}
         <small>{offer.kind === 'published' || offer.kind === 'older' ? '发布 ' + timestamp(post.publishedAt!) : (offer.kind === 'updated' ? '采到改价 ' : '首次发现 ') + timestamp(post.observedAt)}</small>
       </td><td><b>{offer.price || '待核实'}</b>{offer.conditions && <small>{offer.conditions}</small>}
+        {posts.map(p=><div className="brief-platform-activity" key={p.entryId}>
+          {posts.length > 1 && <small>{p.platform}</small>}<Validity activity={p.activity ?? offsiteActivity(p.platform,p.evidence)}/>
+        </div>)}
         {offer.windowLow !== null && post.amount !== null && offer.windowLow < post.amount && <small>本期同款最低 ${offer.windowLow.toFixed(2)}</small>}
         {offer.previous !== null && post.amount !== null && <small>上次可比价 ${offer.previous.toFixed(2)}{offer.previous > post.amount && <em> · 降 ${(offer.previous-post.amount).toFixed(2)}</em>}</small>}
       </td><td><details><summary>{platforms} · {offer.posts.length} 条记录</summary>
         {offer.posts.map(p=><div className="brief-post" key={p.eventId}><a href={p.url} target="_blank" rel="noreferrer">{p.title} ↗</a>
           <small>{p.platform} · {p.publishedAt ? '发布 '+timestamp(p.publishedAt) : '发布时间待确认'} · 首次发现 {timestamp(p.firstSeen)}</small>
           {offer.posts.length > 1 && <button type="button" className="offsite-inline brief-record-link" onClick={()=>onPost(p)}>查看此条推广记录</button>}
-          <p>{p.evidence}</p>{p.engagement?.map(sample=><small key={sample.at}>
-            {[sample.views && '浏览 '+sample.views,sample.votes && '投票 '+sample.votes,sample.comments && '评论 '+sample.comments].filter(Boolean).join(' · ')} · 采于 {timestamp(sample.at)}
-          </small>)}</div>)}
-      </details>{offer.posts.length === 1 && <button type="button" className="offsite-inline brief-record-link" onClick={()=>onPost(post)}>查看推广记录</button>}</td></tr>;
+          <p>{p.evidence}</p>{p.engagement?.length > 1 && <PostHeat activity={p.activity ?? offsiteActivity(p.platform,p.evidence)} samples={p.engagement ?? []} detailed/>}</div>)}
+      </details>{offer.posts.length === 1 && <button type="button" className="offsite-inline brief-record-link" onClick={()=>onPost(post)}>查看推广记录</button>}</td>
+      <td>{posts.map(p=><div className="brief-platform-activity" key={p.entryId}>
+        {posts.length > 1 && <small>{p.platform}</small>}<PostHeat activity={p.activity ?? offsiteActivity(p.platform,p.evidence)} samples={p.engagement ?? []}/>
+      </div>)}</td></tr>;
     })}</tbody></table></div>;
 }
 

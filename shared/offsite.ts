@@ -1,3 +1,5 @@
+import type { OffsiteActivity, OffsiteEngagement } from './offsite-activity.ts';
+
 export interface OffsiteInput {
   url: string;
   platform: string;
@@ -30,6 +32,8 @@ export interface OffsiteEntry {
   firstSeen: string;
   lastSeen: string;
   related: number;
+  activity: OffsiteActivity;
+  engagement: OffsiteEngagement[];
   discovery: string;
 }
 export interface OffsiteBrand { id: number; name: string; active: boolean }

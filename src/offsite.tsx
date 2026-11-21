@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { offsiteQueries, slickdealsUrl, type OffsiteView } from '../shared/offsite';
 import { request, timestamp } from './offsite-api';
+import { offsiteActivity } from '../shared/offsite-activity';
+import { PostHeat, Validity } from './offsite-activity';
 import { MorningReport } from './offsite-brief';
 import type { Permissions } from '../shared/roles';
 import './offsite.css';
@@ -80,6 +82,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
   entries: Entry[]; brand: string; entryId: number | null; clearEntry: () => void;
 }) {
   const [platform, setPlatform] = useState('');
+  const [status, setStatus] = useState('');
   const [sortBy, setSortBy] = useState<'published' | 'discovered'>('published');
   const [newestFirst, setNewestFirst] = useState(true);
   const [search, setSearch] = useState('');
@@ -91,7 +94,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
   const filtered = useMemo(() => {
     if (entryId !== null) return entries.filter(entry => entry.id === entryId);
     const query = search.trim().toLowerCase();
-    const matches = entries.filter(entry => (!platform || entry.platform === platform) && (!query ||
+    const matches = entries.filter(entry => (!status || entry.activity.status === status) && (!platform || entry.platform === platform) && (!query ||
       [entry.title, entry.platform, entry.code, entry.asin, entry.evidence, entry.priceText].some(field => field?.toLowerCase().includes(query))));
     return matches.sort((a, b) => {
       const left = recordDateTime((sortBy === 'published' && a.publishedAt) || a.firstSeen);
@@ -99,7 +102,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
       if (!Number.isFinite(left) || !Number.isFinite(right)) return Number(Number.isFinite(right)) - Number(Number.isFinite(left));
       return newestFirst ? right - left : left - right;
     });
-  }, [entries, entryId, platform, search, sortBy, newestFirst]);
+  }, [entries, entryId, platform, status, search, sortBy, newestFirst]);
   const sortLabel = sortBy === 'published' ? '记录日期' : '首次发现时间';
   return <>
     {entryId !== null ? <div className="offsite-filters offsite-record-focus" ref={focusedRecord} tabIndex={-1}>
@@ -111,19 +114,23 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
       </select></label>
       <input type="search" aria-label="搜索推广记录" placeholder="搜索标题、折扣码或 ASIN" value={search} onChange={e => { setSearch(e.target.value); setLimit(50); }}/>
       {platform === 'Slickdeals' && <a className="offsite-inline" href={slickdealsUrl(brand)} target="_blank" rel="noreferrer">查看站内最新 ↗</a>}
+      <label>优惠状态<select value={status} onChange={e => { setStatus(e.target.value); setLimit(50); }}>
+        <option value="">全部状态</option><option value="expired">已过期</option>
+        <option value="scheduled">截止日未过</option><option value="unknown">有效期未知</option>
+      </select></label>
       <label>排序依据<select value={sortBy} onChange={e => {
         setSortBy(e.target.value === 'discovered' ? 'discovered' : 'published'); setNewestFirst(true); setLimit(50);
       }}><option value="published">发布时间优先</option><option value="discovered">首次发现时间</option></select></label>
       <span className="offsite-count">{filtered.length} 条记录</span>
     </div>}
     {entryId !== null && !filtered.length ? null : !entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
-      : !filtered.length ? <p className="empty-message">当前筛选没有匹配记录。 <button type="button" className="text-button" onClick={() => { setSearch(''); setPlatform(''); }}>清除筛选</button></p>
+      : !filtered.length ? <p className="empty-message">当前筛选没有匹配记录。 <button type="button" className="text-button" onClick={() => { setSearch(''); setPlatform(''); setStatus(''); }}>清除筛选</button></p>
       : <div className="offsite-scroll"><table className="offsite-table">
         <thead><tr><th scope="col">推广平台</th><th scope="col" aria-sort={entryId !== null ? undefined : newestFirst ? 'descending' : 'ascending'}>
           {entryId !== null ? '记录日期' : <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
             {sortLabel} <span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
           </button>}
-        </th><th scope="col">推广价</th><th scope="col">帖子与优惠</th></tr></thead>
+        </th><th scope="col">推广价</th><th scope="col">帖子与优惠</th><th scope="col">帖子热度</th></tr></thead>
         <tbody>{filtered.slice(0, limit).map(entry => <Fragment key={entry.id}>
           <tr>
             <td data-label="平台"><span className="offsite-platform">{entry.platform}</span></td>
@@ -137,19 +144,21 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
                   : <>首次发现 {timestamp(entry.firstSeen)}</>}
               </small>
             </td>
-            <td data-label="推广价" className="offsite-price"><Price entry={entry}/></td>
+            <td data-label="推广价" className="offsite-price"><Price entry={entry}/><Validity activity={entry.activity}/></td>
             <td className="offsite-post">
               <a className="offsite-post-link" href={entry.url} target="_blank" rel="noreferrer">{entry.title}<span aria-hidden="true"> ↗</span></a>
               <div className="offsite-meta">
                 {facebookReference(entry) && <a className="offsite-inline" href={facebookReference(entry)} target="_blank" rel="noreferrer">引用的 Facebook 帖 ↗</a>}
                 {entry.code && <span>折扣码 <code>{entry.code}</code></span>}
-                {entry.related > 0 && entry.code && <button type="button" className="offsite-inline" title="按折扣码查看各平台记录" onClick={() => { clearEntry(); setSearch(entry.code!); setPlatform(''); setLimit(50); }}>另有 {entry.related} 条跨平台记录</button>}
+                {entry.related > 0 && entry.code && <button type="button" className="offsite-inline" title="按折扣码查看各平台记录" onClick={() => { clearEntry(); setSearch(entry.code!); setPlatform(''); setStatus(''); setLimit(50); }}>另有 {entry.related} 条跨平台记录</button>}
                 <button type="button" className="offsite-inline" aria-expanded={expanded === entry.id} aria-controls={`offsite-evidence-${entry.id}`} onClick={() => setExpanded(expanded === entry.id ? null : entry.id)}>{expanded === entry.id ? '收起原文' : '查看原文摘录'}</button>
               </div>
             </td>
+            <td><PostHeat activity={entry.activity} samples={entry.engagement}/></td>
           </tr>
-          {expanded === entry.id && <tr className="offsite-evidence" id={`offsite-evidence-${entry.id}`}><td colSpan={4}>
+          {expanded === entry.id && <tr className="offsite-evidence" id={`offsite-evidence-${entry.id}`}><td colSpan={5}>
             <blockquote>{entry.evidence || '来源未提供原文摘录。'}</blockquote>
+            {entry.engagement.length > 1 && <PostHeat activity={entry.activity} samples={entry.engagement} detailed/>}
             <div className="offsite-facts">
               {entry.asin && <span>ASIN <b>{entry.asin}</b></span>}
               <span>首次发现 <b>{timestamp(entry.firstSeen)}</b></span><span>最近发现 <b>{timestamp(entry.lastSeen)}</b></span>
@@ -183,7 +192,10 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
       try {
         const result = await request<OffsiteView>(`/api/offsite${brandId == null ? '' : `?brandId=${brandId}`}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        setView(result); setRequestError(''); wasBusy = result.busy;
+        const entries = result.entries.map(entry => ({
+          ...entry, activity: entry.activity ?? offsiteActivity(entry.platform,entry.evidence), engagement: entry.engagement ?? [],
+        }));
+        setView({...result,entries}); setRequestError(''); wasBusy = result.busy;
       } catch (error) {
         if (controller.signal.aborted) return;
         setRequestError((error as Error).message);

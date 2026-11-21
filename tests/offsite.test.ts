@@ -75,3 +75,14 @@ test('Slickdeals matches the requested brand, prefers title cents, and stores th
     assert.equal(saved.publishedAt,rows[0].publishedAt); assert.equal(saved.code,'JPYEM9FK'); assert.equal(saved.asin,'B0GDXV2KJ4');
   } finally {db.close();}
 });
+
+test('expiry comes from explicit labels and valid deadlines without assuming an unknown offer is active', async()=>{
+  const { offsiteActivity } = await import('../shared/offsite-activity.ts');
+  const before = new Date('2026-11-05T23:00:00Z');
+  const after = new Date('2026-11-06T09:00:00Z');
+  assert.equal(offsiteActivity('DealCatcher','Expires November 5, 2026.',before).status,'scheduled');
+  assert.equal(offsiteActivity('DealCatcher','2026-11-05 为截止日期。',after).status,'expired');
+  assert.equal(offsiteActivity('DealCatcher','This deal has expired.',before).status,'expired');
+  assert.equal(offsiteActivity('Slickdeals','Previously expired. Back today.',after).status,'unknown');
+  assert.equal(offsiteActivity('Blog','Expires 2026-02-30',after).status,'unknown');
+});

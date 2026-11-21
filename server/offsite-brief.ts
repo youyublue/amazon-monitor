@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { BriefCoverage, BriefOffer, BriefPost, MorningBrief } from '../shared/offsite-brief.ts';
+import { offsiteActivity } from '../shared/offsite-activity.ts';
+import { recentReach } from './offsite-reach.ts';
 import type { SourceResult } from '../shared/offsite.ts';
 
 const day = 86_400_000;
@@ -82,17 +84,16 @@ export function morningBrief(db: DatabaseSync, username: string, days?: number, 
   const {since,after} = readWindow(db, username, until, days);
   const cursor = Number(db.prepare('SELECT MAX(eventId) AS n FROM offsite_offer_events').get()?.n || 0);
   const rows = db.prepare(`SELECT e.*,a.url,a.platform,a.asin,a.publishedAt,a.firstSeen,b.name brand,
-    (SELECT json_group_array(json_object('views',views,'votes',votes,'comments',comments,'at',at))
-      FROM (SELECT * FROM offsite_reach r WHERE r.entryId=a.id ORDER BY at DESC LIMIT 2)) AS reach
+    a.evidence AS currentEvidence, ${recentReach} AS reach
     FROM offsite_offer_events e JOIN offsite_entries a ON a.id=e.entryId JOIN offsite_brands b ON b.id=a.brandId
-    WHERE b.active=1 ORDER BY e.eventId`).all() as unknown as (BriefPost & {reach: string|null})[];
+    WHERE b.active=1 ORDER BY e.eventId`).all() as unknown as (BriefPost & {reach: string; currentEvidence: string})[];
   const offers: BriefOffer[] = [];
   const groups = new Map<string, BriefOffer>();
   const lows = new Map<string,number>();
   const comparableOffers = new Map<BriefOffer,string>();
   const history = new Map<string, {time:string; amount:number}[]>();
   const unassigned = new Set<number>();
-  for (const p of rows.sort((a,b) => postTime(a).localeCompare(postTime(b)) || a.eventId-b.eventId)) {
+  for (const {reach,currentEvidence,...p} of rows.sort((a,b) => postTime(a).localeCompare(postTime(b)) || a.eventId-b.eventId)) {
     const inWindow = after !== null ? p.eventId > after : p.observedAt >= since;
     const region = market(p);
     if (region !== 'US') { if (inWindow && region === 'unknown') unassigned.add(p.entryId); continue; }
@@ -108,7 +109,8 @@ export function morningBrief(db: DatabaseSync, username: string, days?: number, 
       ? [p.brand,product.id || 'post:'+p.entryId,conditions.replace(/折扣码 \S+/, '需用码')].join('|') : '';
     const prior = comparable ? history.get(comparable) : undefined;
     if (inWindow) {
-      if (p.reach) p.engagement = JSON.parse(p.reach);
+      p.engagement = JSON.parse(reach);
+      p.activity = offsiteActivity(p.platform,currentEvidence,now);
       const price = p.amount !== null && p.currency === 'USD' ? '$' + p.amount.toFixed(2) : p.priceText;
       const strongCode = p.code && /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{7,}$/.test(p.code) ? p.code : '';
       const key = [p.brand,kind,conditions,price,p.currency, strongCode || product.id || p.entryId].join('|');
