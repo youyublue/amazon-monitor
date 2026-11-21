@@ -54,3 +54,6 @@
 .brief-coverage{border-top:1px solid var(--rule)}
 .brief-coverage button{margin-left:8px}
 .brief-late{border-top:1px solid var(--rule)}
+.offsite-entry-date{display:block;margin-top:4px;color:var(--muted);font-size:11px;white-space:nowrap}
+.offsite-record-focus{background:var(--today);font-size:13px}
+.brief-record-link{display:block;margin-top:6px;font-size:12px}

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { offsiteQueries, slickdealsUrl, type OffsiteView } from '../shared/offsite';
 import { request, timestamp } from './offsite-api';
 import { MorningReport } from './offsite-brief';
@@ -78,51 +78,72 @@ function publicationTime(entry: Entry) {
   return Date.parse(date.length === 10 ? date + 'T00:00:00+08:00' : date);
 }
 
-function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
+function EntryList({ entries, brand, entryId, clearEntry }: {
+  entries: Entry[]; brand: string; entryId: number | null; clearEntry: () => void;
+}) {
   const [platform, setPlatform] = useState('');
+  const [sortBy, setSortBy] = useState<'published' | 'discovered'>('published');
   const [newestFirst, setNewestFirst] = useState(true);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(50);
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<number | null>(entryId);
+  const focusedRecord = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (entryId !== null) focusedRecord.current?.focus(); }, [entryId]);
   const platforms = useMemo(() => [...new Set(entries.map(entry => entry.platform))].sort(), [entries]);
   const filtered = useMemo(() => {
+    if (entryId !== null) return entries.filter(entry => entry.id === entryId);
     const query = search.trim().toLowerCase();
     const matches = entries.filter(entry => (!platform || entry.platform === platform) && (!query ||
       [entry.title, entry.platform, entry.code, entry.asin, entry.evidence, entry.priceText].some(field => field?.toLowerCase().includes(query))));
     return matches.sort((a, b) => {
-      const left = publicationTime(a), right = publicationTime(b);
+      const left = sortBy === 'published' ? publicationTime(a) : Date.parse(a.firstSeen);
+      const right = sortBy === 'published' ? publicationTime(b) : Date.parse(b.firstSeen);
       if (!Number.isFinite(left) || !Number.isFinite(right)) return Number(Number.isFinite(right)) - Number(Number.isFinite(left));
       return newestFirst ? right - left : left - right;
     });
-  }, [entries, platform, search, newestFirst]);
+  }, [entries, entryId, platform, search, sortBy, newestFirst]);
+  const sortLabel = sortBy === 'published' ? '发布时间' : '首次发现时间';
   return <>
-    <div className="offsite-filters">
+    {entryId !== null ? <div className="offsite-filters offsite-record-focus" ref={focusedRecord} tabIndex={-1}>
+      <span>{filtered.length ? '已定位到晨报中的记录' : '找不到这条晨报记录'}</span>
+      <button type="button" className="offsite-inline" onClick={clearEntry}>查看全部记录</button>
+    </div> : <div className="offsite-filters">
       <label>平台<select value={platform} onChange={e => { setPlatform(e.target.value); setLimit(50); }}>
         <option value="">全部平台</option>{platforms.map(name => <option key={name}>{name}</option>)}
       </select></label>
       <input type="search" aria-label="搜索推广记录" placeholder="搜索标题、折扣码或 ASIN" value={search} onChange={e => { setSearch(e.target.value); setLimit(50); }}/>
       {platform === 'Slickdeals' && <a className="offsite-inline" href={slickdealsUrl(brand)} target="_blank" rel="noreferrer">查看站内最新 ↗</a>}
+      <label>排序依据<select value={sortBy} onChange={e => {
+        setSortBy(e.target.value === 'discovered' ? 'discovered' : 'published'); setNewestFirst(true); setLimit(50);
+      }}><option value="published">发布时间</option><option value="discovered">首次发现时间</option></select></label>
       <span className="offsite-count">{filtered.length} 条记录</span>
-    </div>
-    {!entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
+    </div>}
+    {entryId !== null && !filtered.length ? null : !entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
       : !filtered.length ? <p className="empty-message">当前筛选没有匹配记录。 <button type="button" className="text-button" onClick={() => { setSearch(''); setPlatform(''); }}>清除筛选</button></p>
       : <div className="offsite-scroll"><table className="offsite-table">
-        <thead><tr><th scope="col">推广平台</th><th scope="col" aria-sort={newestFirst ? 'descending' : 'ascending'}>
-          <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
-            发布时间 <span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
-          </button>
+        <thead><tr><th scope="col">推广平台</th><th scope="col" aria-sort={entryId !== null ? undefined : newestFirst ? 'descending' : 'ascending'}>
+          {entryId !== null ? '发布时间' : <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
+            {sortLabel} <span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
+          </button>}
         </th><th scope="col">推广价</th><th scope="col">帖子与优惠</th></tr></thead>
         <tbody>{filtered.slice(0, limit).map(entry => <Fragment key={entry.id}>
           <tr>
             <td data-label="平台"><span className="offsite-platform">{entry.platform}</span></td>
-            <td data-label="发布时间">{entry.publishedAt ? <time dateTime={entry.publishedAt}>{timestamp(entry.publishedAt)}</time> : <span className="offsite-unknown">未注明</span>}</td>
+            <td data-label={sortLabel}>
+              {sortBy === 'discovered' ? <time dateTime={entry.firstSeen}>{timestamp(entry.firstSeen)}</time>
+                : entry.publishedAt ? <time dateTime={entry.publishedAt}>{timestamp(entry.publishedAt)}</time>
+                : <span className="offsite-unknown">发布时间未注明</span>}
+              <small className="offsite-entry-date">{sortBy === 'discovered'
+                ? <>发布 {entry.publishedAt ? timestamp(entry.publishedAt) : '未注明'}</>
+                : <>首次发现 {timestamp(entry.firstSeen)}</>}</small>
+            </td>
             <td data-label="推广价" className="offsite-price"><Price entry={entry}/></td>
             <td className="offsite-post">
               <a className="offsite-post-link" href={entry.url} target="_blank" rel="noreferrer">{entry.title}<span aria-hidden="true"> ↗</span></a>
               <div className="offsite-meta">
                 {facebookReference(entry) && <a className="offsite-inline" href={facebookReference(entry)} target="_blank" rel="noreferrer">引用的 Facebook 帖 ↗</a>}
                 {entry.code && <span>折扣码 <code>{entry.code}</code></span>}
-                {entry.related > 0 && entry.code && <button type="button" className="offsite-inline" title="按折扣码查看各平台记录" onClick={() => { setSearch(entry.code!); setPlatform(''); setLimit(50); }}>另有 {entry.related} 条跨平台记录</button>}
+                {entry.related > 0 && entry.code && <button type="button" className="offsite-inline" title="按折扣码查看各平台记录" onClick={() => { clearEntry(); setSearch(entry.code!); setPlatform(''); setLimit(50); }}>另有 {entry.related} 条跨平台记录</button>}
                 <button type="button" className="offsite-inline" aria-expanded={expanded === entry.id} aria-controls={`offsite-evidence-${entry.id}`} onClick={() => setExpanded(expanded === entry.id ? null : entry.id)}>{expanded === entry.id ? '收起原文' : '查看原文摘录'}</button>
               </div>
             </td>
@@ -144,6 +165,7 @@ function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
 export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   const [brandId, setBrandId] = useState<number | null>(null);
   const [view, setView] = useState<OffsiteView | null>(null);
+  const [entryId, setEntryId] = useState<number | null>(null);
   const [section, setSection] = useState<Section>('brief');
   const [revision, setRevision] = useState(0);
   const [requestError, setRequestError] = useState('');
@@ -183,7 +205,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   }
   async function addBrand() {
     const result = await save<{ id: number }>('/api/offsite/brands', 'POST', { name: name.trim() });
-    setBrandId(result.id); setAdding(false); setName(''); setSection('entries');
+    setEntryId(null); setBrandId(result.id); setAdding(false); setName(''); setSection('entries');
   }
   return <div className="content offsite">
     <div className="page-heading">
@@ -203,10 +225,12 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
     <section className="offsite-results">
       <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
       {section === 'brief' && <MorningReport onLogs={id => {
-        setBrandId(id); setSection('runs');
+        setEntryId(null); setBrandId(id); setSection('runs');
+      }} onRecord={(id, recordId) => {
+        setBrandId(id); setEntryId(recordId); setSection('entries');
       }} />}
     {section !== 'brief' && view && <div className="offsite-brand">
-      <label>监控品牌 <select disabled={saving} value={brand?.id ?? ''} onChange={e => { setBrandId(Number(e.target.value)); setActionError(''); }}>
+      <label>监控品牌 <select disabled={saving} value={brand?.id ?? ''} onChange={e => { setEntryId(null); setBrandId(Number(e.target.value)); setActionError(''); }}>
         {view.brands.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       {brand && <><span className={`offsite-state${brand.active ? ' active' : ''}`}>{brand.active ? '每 6 小时采集' : '已暂停'}</span>
@@ -216,7 +240,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
     {ready && brand && <>
       {section === 'entries' && <>
         {permissions?.add && <PostForm key={'post' + brand.id} brandId={brand.id} onSaved={() => setRevision(n => n + 1)}/>}
-        <EntryList key={brand.id} entries={view.entries} brand={brand.name}/>
+        <EntryList key={brand.id} entries={view.entries} brand={brand.name} entryId={entryId} clearEntry={() => setEntryId(null)}/>
       </>}
       {section === 'queries' && <div className="offsite-queries"><p className="muted small">点击搜索词，在 Google 查看公开结果。</p>
         <ul>{offsiteQueries(brand.name).map(item => <li key={item.query}><a href={`https://www.google.com/search?q=${encodeURIComponent(item.query)}`} target="_blank" rel="noreferrer"><b>{item.label}</b><span>{item.query}</span><i aria-hidden="true">↗</i></a></li>)}</ul>
