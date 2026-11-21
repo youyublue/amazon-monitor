@@ -71,9 +71,7 @@ function facebookReference(entry: Entry) {
   return entry.evidence.match(/https:\/\/(?:www\.)?facebook\.com\/(?:permalink\.php\?[^\s]+|[0-9]+\/posts\/[0-9]+)/i)?.[0];
 }
 
-function publicationTime(entry: Entry) {
-  const date = entry.publishedAt;
-  if (!date) return NaN;
+function recordDateTime(date: string) {
   // Place day-only posts on their displayed calendar day alongside Beijing timestamps.
   return Date.parse(date.length === 10 ? date + 'T00:00:00+08:00' : date);
 }
@@ -96,13 +94,13 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
     const matches = entries.filter(entry => (!platform || entry.platform === platform) && (!query ||
       [entry.title, entry.platform, entry.code, entry.asin, entry.evidence, entry.priceText].some(field => field?.toLowerCase().includes(query))));
     return matches.sort((a, b) => {
-      const left = sortBy === 'published' ? publicationTime(a) : Date.parse(a.firstSeen);
-      const right = sortBy === 'published' ? publicationTime(b) : Date.parse(b.firstSeen);
+      const left = recordDateTime((sortBy === 'published' && a.publishedAt) || a.firstSeen);
+      const right = recordDateTime((sortBy === 'published' && b.publishedAt) || b.firstSeen);
       if (!Number.isFinite(left) || !Number.isFinite(right)) return Number(Number.isFinite(right)) - Number(Number.isFinite(left));
       return newestFirst ? right - left : left - right;
     });
   }, [entries, entryId, platform, search, sortBy, newestFirst]);
-  const sortLabel = sortBy === 'published' ? '发布时间' : '首次发现时间';
+  const sortLabel = sortBy === 'published' ? '记录日期' : '首次发现时间';
   return <>
     {entryId !== null ? <div className="offsite-filters offsite-record-focus" ref={focusedRecord} tabIndex={-1}>
       <span>{filtered.length ? '已定位到晨报中的记录' : '找不到这条晨报记录'}</span>
@@ -115,14 +113,14 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
       {platform === 'Slickdeals' && <a className="offsite-inline" href={slickdealsUrl(brand)} target="_blank" rel="noreferrer">查看站内最新 ↗</a>}
       <label>排序依据<select value={sortBy} onChange={e => {
         setSortBy(e.target.value === 'discovered' ? 'discovered' : 'published'); setNewestFirst(true); setLimit(50);
-      }}><option value="published">发布时间</option><option value="discovered">首次发现时间</option></select></label>
+      }}><option value="published">发布时间优先</option><option value="discovered">首次发现时间</option></select></label>
       <span className="offsite-count">{filtered.length} 条记录</span>
     </div>}
     {entryId !== null && !filtered.length ? null : !entries.length ? <p className="empty-message">尚未发现这个品牌的公开推广。</p>
       : !filtered.length ? <p className="empty-message">当前筛选没有匹配记录。 <button type="button" className="text-button" onClick={() => { setSearch(''); setPlatform(''); }}>清除筛选</button></p>
       : <div className="offsite-scroll"><table className="offsite-table">
         <thead><tr><th scope="col">推广平台</th><th scope="col" aria-sort={entryId !== null ? undefined : newestFirst ? 'descending' : 'ascending'}>
-          {entryId !== null ? '发布时间' : <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
+          {entryId !== null ? '记录日期' : <button type="button" className="offsite-sort" title={newestFirst ? '切换为最早优先' : '切换为最新优先'} onClick={() => { setNewestFirst(!newestFirst); setLimit(50); }}>
             {sortLabel} <span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
           </button>}
         </th><th scope="col">推广价</th><th scope="col">帖子与优惠</th></tr></thead>
@@ -130,12 +128,14 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
           <tr>
             <td data-label="平台"><span className="offsite-platform">{entry.platform}</span></td>
             <td data-label={sortLabel}>
-              {sortBy === 'discovered' ? <time dateTime={entry.firstSeen}>{timestamp(entry.firstSeen)}</time>
-                : entry.publishedAt ? <time dateTime={entry.publishedAt}>{timestamp(entry.publishedAt)}</time>
-                : <span className="offsite-unknown">发布时间未注明</span>}
-              <small className="offsite-entry-date">{sortBy === 'discovered'
-                ? <>发布 {entry.publishedAt ? timestamp(entry.publishedAt) : '未注明'}</>
-                : <>首次发现 {timestamp(entry.firstSeen)}</>}</small>
+              {sortBy === 'published' && entry.publishedAt
+                ? <time dateTime={entry.publishedAt}>{timestamp(entry.publishedAt)}</time>
+                : <time dateTime={entry.firstSeen}>{timestamp(entry.firstSeen)}</time>}
+              <small className="offsite-entry-date">
+                {!entry.publishedAt ? (sortBy === 'published' ? '首次发现 · 发布时间未注明' : '发布时间未注明')
+                  : sortBy === 'discovered' ? <>发布 {timestamp(entry.publishedAt)}</>
+                  : <>首次发现 {timestamp(entry.firstSeen)}</>}
+              </small>
             </td>
             <td data-label="推广价" className="offsite-price"><Price entry={entry}/></td>
             <td className="offsite-post">
