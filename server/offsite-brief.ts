@@ -32,7 +32,7 @@ function terms(p: BriefPost) {
   const text = p.title + ' ' + p.evidence;
   return [p.code ? '折扣码 ' + p.code : /\b(?:promo code|with code|use code)\b/i.test(text) ? '需用码' : '',
     /\b(?:coupon|clip the coupon|cupón)\b|优惠券/i.test(text) ? 'Coupon' : '',
-    /\b(?:Prime[ -](?:only|exclusive)|Prime members? only|(?:price|deal|discount|offer) (?:only )?for Prime members?|with Prime membership)\b/i.test(text) ? '限 Prime' : '',
+    /\b(?:Prime[ -](?:only|exclusive)|Prime members?(?=\s*[:：])|Prime members? only|(?:price|deal|discount|offer) (?:only )?for Prime members?|with Prime membership)\b/i.test(text) ? '限 Prime' : '',
     /\b(?:refurbished|renewed|open.box|used)\b/i.test(text) ? '非全新品' : '',
     /\b(?:bundle|multipack|\d+.pack)\b/i.test(text) ? '组合装' : ''].filter(Boolean).join(' · ');
 }

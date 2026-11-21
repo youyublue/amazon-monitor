@@ -28,7 +28,11 @@ test('US morning report groups matching sources, compares promotions and keeps u
     assert.ok(!published[0].conditions.includes('Prime'));assert.equal(published.length,1);assert.equal(published[0].posts.length,2);assert.equal(published[0].previous,69);
     assert.equal(report.offers.filter(o=>o.kind==='older').length,1);assert.equal(report.unassigned,1);
     assert.equal(report.offers.find(o=>o.kind==='discovered')!.posts[0].engagement?.[0].views,'2.3K');
-    const count=report.cursor;
+    const prime={...sale,title:'Prime Members: Lefant M210 Pro',url:'https://slickdeals.net/f/336-a',amount:45,priceText:'$45'};
+    m.record(id,prime);
+    assert.equal(m.brief('viewer').offers.find(o=>o.price==='$45.00')?.previous,null);
+    assert.match(m.brief('viewer').offers.find(o=>o.price==='$45.00')!.conditions,/限 Prime/);
+    const count=m.brief('viewer').cursor;
     m.record(id,sale);initBrief(db);assert.equal(m.brief('viewer').cursor,count);
     m.record(id,{...sale,amount:49,priceText:'$49'});
     const changed=m.brief('viewer').offers.find(o=>o.kind==='updated')!;
