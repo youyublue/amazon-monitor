@@ -10,6 +10,9 @@ export interface OffsiteInput {
   code?: string;
   asin?: string;
   discovery?: string;
+  views?: string;
+  votes?: string;
+  comments?: string;
 }
 
 export interface OffsiteEntry {

@@ -1,35 +1,18 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { offsiteQueries, slickdealsUrl, type OffsiteView } from '../shared/offsite';
+import { request, timestamp } from './offsite-api';
+import { MorningReport } from './offsite-brief';
 import type { Permissions } from '../shared/roles';
 import './offsite.css';
 
 type Entry = OffsiteView['entries'][number];
-type Section = 'entries' | 'queries' | 'runs';
+type Section = 'brief' | 'entries' | 'queries' | 'runs';
 const sections: { key: Section; label: string }[] = [
-  { key: 'entries', label: '推广记录' }, { key: 'queries', label: '搜索词' }, { key: 'runs', label: '采集日志' },
+  { key: 'brief', label: '美国晨报' }, { key: 'entries', label: '推广记录' }, { key: 'queries', label: '搜索词' }, { key: 'runs', label: '采集日志' },
 ];
 const runLabels: Record<string, string> = {
   running: '采集中', completed: '已完成', partial: '部分来源失败', failed: '采集失败', interrupted: '已中断',
 };
-const localTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hour12: false,
-});
-
-function timestamp(raw: string) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-  const date = new Date(raw);
-  return Number.isFinite(date.getTime()) ? localTime.format(date) : raw;
-}
-
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, options);
-  const result = await response.json().catch(() => null);
-  if (response.status === 401 && result?.login) location.href = '/login';
-  if (!response.ok || result === null) throw new Error(result?.error || '读取站外推广失败，请重试');
-  return result;
-}
-
 function save<T>(path: string, method: string, body: unknown) {
   return request<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
@@ -161,14 +144,16 @@ function EntryList({ entries, brand }: { entries: Entry[]; brand: string }) {
 export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   const [brandId, setBrandId] = useState<number | null>(null);
   const [view, setView] = useState<OffsiteView | null>(null);
-  const [section, setSection] = useState<Section>('entries');
+  const [section, setSection] = useState<Section>('brief');
   const [revision, setRevision] = useState(0);
   const [requestError, setRequestError] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
+  const showBrand = section !== 'brief';
   useEffect(() => {
+    if (!showBrand) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let wasBusy = false;
@@ -185,7 +170,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
     };
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [brandId, revision]);
+  }, [brandId, revision, showBrand]);
 
   const brand = view?.brands.find(item => item.id === (brandId ?? view.brandId));
   const ready = view && (brandId === null || view.brandId === brandId);
@@ -202,29 +187,33 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   }
   return <div className="content offsite">
     <div className="page-heading">
-      <div><h1>站外推广</h1>{last && <p className="offsite-last">最近采集 {timestamp(last.startedAt)} · {runLabels[last.status] || last.status}</p>}</div>
+      <div><h1>站外推广</h1>{section !== 'brief' && last && <p className="offsite-last">最近采集 {timestamp(last.startedAt)} · {runLabels[last.status] || last.status}</p>}</div>
       <div className="heading-actions">
         {permissions?.add && <button className="button" type="button" aria-expanded={adding} onClick={() => setAdding(!adding)}>添加品牌</button>}
-        {permissions?.collect && <button className="button primary" type="button" disabled={!brand?.active || !ready || view.busy || saving}
+        {section !== 'brief' && permissions?.collect && <button className="button primary" type="button" disabled={!brand?.active || !ready || view.busy || saving}
           onClick={() => act(() => save('/api/offsite/scan', 'POST', { brandId: brand!.id }))}>{view?.busy ? '采集中…' : '立即采集'}</button>}
       </div>
     </div>
-    {(requestError || actionError) && <div role="alert" className="alert">{actionError || requestError}<button aria-label="重试" onClick={() => { setActionError(''); setRevision(n => n + 1); }}>重试</button></div>}
+    {((showBrand && requestError) || actionError) && <div role="alert" className="alert">{actionError || requestError}<button aria-label="重试" onClick={() => { setActionError(''); setRevision(n => n + 1); }}>重试</button></div>}
     {adding && permissions?.add && <form className="offsite-add" onSubmit={event => { event.preventDefault(); if (!saving && name.trim()) void act(addBrand); }}>
       <label>品牌名称 <input autoFocus required maxLength={80} value={name} onChange={e => setName(e.target.value)}/></label>
       <button className="button primary small-button" type="submit" disabled={saving || !name.trim()}>保存品牌</button>
       <button className="text-button" type="button" disabled={saving} onClick={() => setAdding(false)}>取消</button>
     </form>}
-    {view && <div className="offsite-brand">
+    <section className="offsite-results">
+      <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
+      {section === 'brief' && <MorningReport onLogs={id => {
+        setBrandId(id); setSection('runs');
+      }} />}
+    {section !== 'brief' && view && <div className="offsite-brand">
       <label>监控品牌 <select disabled={saving} value={brand?.id ?? ''} onChange={e => { setBrandId(Number(e.target.value)); setActionError(''); }}>
         {view.brands.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       {brand && <><span className={`offsite-state${brand.active ? ' active' : ''}`}>{brand.active ? '每 6 小时采集' : '已暂停'}</span>
         {permissions?.edit && <button className="text-button" type="button" disabled={!ready || saving || view.busy} onClick={() => act(() => save(`/api/offsite/brands/${brand.id}`, 'PATCH', { active: !brand.active }))}>{brand.active ? '暂停监控' : '恢复监控'}</button>}</>}
     </div>}
-    {!ready && !requestError && <div className="loading-bar" role="progressbar" aria-label="正在读取站外推广"><i/></div>}
-    {ready && brand && <section className="offsite-results">
-      <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
+    {showBrand && !ready && !requestError && <div className="loading-bar" role="progressbar" aria-label="正在读取站外推广"><i/></div>}
+    {ready && brand && <>
       {section === 'entries' && <>
         {permissions?.add && <PostForm key={'post' + brand.id} brandId={brand.id} onSaved={() => setRevision(n => n + 1)}/>}
         <EntryList key={brand.id} entries={view.entries} brand={brand.name}/>
@@ -233,6 +222,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
         <ul>{offsiteQueries(brand.name).map(item => <li key={item.query}><a href={`https://www.google.com/search?q=${encodeURIComponent(item.query)}`} target="_blank" rel="noreferrer"><b>{item.label}</b><span>{item.query}</span><i aria-hidden="true">↗</i></a></li>)}</ul>
       </div>}
       {section === 'runs' && <RunHistory runs={view.runs}/>}
-    </section>}
+    </>}
+    </section>
   </div>;
 }

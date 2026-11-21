@@ -38,3 +38,19 @@
   .offsite-queries a span{width:100%}.offsite-queries i{display:none}
   .app-shell:has(.offsite) .main-nav{overflow-x:auto;min-width:0}
 }
+.offsite-results .offsite-brand{padding:12px 16px}
+.brief-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:18px 16px}
+.brief-heading h2{font-size:20px;margin:0 0 4px}
+.brief-heading>div{margin-right:auto}
+.brief-heading label,.morning-report small,.brief-note,.brief-coverage{color:var(--muted);font-size:12px}
+.brief-table td:first-child{white-space:normal;width:41%}
+.brief-table td:nth-child(2){width:22%}
+.brief-table strong,.brief-table small{display:block;margin:3px 0}
+.brief-table em{font-style:normal;color:var(--pos)}
+.morning-report summary{cursor:pointer}
+.brief-post{padding:8px 0;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+.brief-post p{font-size:12px;margin:4px 0}
+.brief-coverage,.brief-note,.brief-late>summary{padding:10px 16px}
+.brief-coverage{border-top:1px solid var(--rule)}
+.brief-coverage button{margin-left:8px}
+.brief-late{border-top:1px solid var(--rule)}

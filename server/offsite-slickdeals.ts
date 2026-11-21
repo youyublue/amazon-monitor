@@ -2,7 +2,7 @@ import { parseEgoOutput, runEgo } from './ego-collector.ts';
 import { slickdealsUrl, type OffsiteInput } from '../shared/offsite.ts';
 
 export const slickdealsSource = 'Slickdeals · 站内最新';
-interface Card { id: string; url: string; title: string; price: string; posted: string; iso?: string; badge: string }
+interface Card { id: string; url: string; title: string; price: string; posted: string; iso?: string; badge: string; votes?: string; comments?: string }
 interface SearchPage { heading: string; cards: Card[] }
 
 // This function runs in the page. Read original dates only for threads displayed
@@ -20,7 +20,19 @@ function snapshot(): SearchPage {
   const cards = [...document.querySelectorAll('#searchPageGrid > li [data-threadid]')].map(el => {
     const id = el.getAttribute('data-threadid') || '';
     const field = (name: string) => el.querySelector('[data-qa="deal-card-' + name + '"]');
-    return { id, title: field('title')?.textContent?.trim() || '', url: field('title')?.getAttribute('href') || '',
+    // Only use labelled counters inside this deal's card. A missing badge is
+    // unknown, including on pages that show icons without accessible labels.
+    const labels = [...el.querySelectorAll('[aria-label],[title]')].flatMap(node =>
+      [node.getAttribute('aria-label') || '', node.getAttribute('title') || '']);
+    const counter = (name: 'votes' | 'comments') => {
+      const pattern = name === 'votes' ? /^([+-]?[\d,]+(?:\.\d+)?[KM]?)\s+(?:votes?|thumbs up)$/i
+        : /^([\d,]+(?:\.\d+)?[KM]?)\s+comments?$/i;
+      for (const label of labels) {
+        const match = label.trim().match(pattern);
+        if (match) return match[1];
+      }
+    };
+    return { id, votes:counter('votes'),comments:counter('comments'), title: field('title')?.textContent?.trim() || '', url: field('title')?.getAttribute('href') || '',
       price: field('price')?.textContent?.trim() || '', posted: field('timestamp')?.getAttribute('title') || '',
       badge: field('badge')?.textContent?.trim() || '', iso: dates.get(Number(id)) };
   });
@@ -47,7 +59,7 @@ export function parseSlickdeals(page: SearchPage, brand: string) {
     const titlePrice = money.length === 1 && !/\$[\d,.]+\s*(?:off\b|coupon\b|gift card\b)/i.test(card.title) ? money[0] : undefined;
     const priceText = titlePrice || (/^\$[\d,]+(?:\.\d\d)?$/.test(card.price) ? card.price : undefined);
     rows.push({ url:url.origin+url.pathname, title:card.title, platform:'Slickdeals', publishedAt:published(card),
-      priceText, amount:priceText ? Number(priceText.slice(1).replaceAll(',','')) : undefined, currency:priceText ? 'USD' : undefined,
+      votes:card.votes,comments:card.comments,priceText, amount:priceText ? Number(priceText.slice(1).replaceAll(',','')) : undefined, currency:priceText ? 'USD' : undefined,
       evidence:[card.title,card.badge,card.iso || card.posted].filter(Boolean).join(' · '), discovery:slickdealsSource });
   }
   return { total, rows };

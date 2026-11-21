@@ -53,7 +53,12 @@ export function readTelegram(body: string, brand: string): OffsiteInput[] {
     if (!/^DescuentosTech\/\d+$/i.test(id) || !hasBrand(text, brand) || !promotion.test(text)) return;
     const lines = text.split(/(?:🏷️?|¿Viste|👉|🛒)/u);
     const title = lines.find(line => hasBrand(line, brand))?.trim() || text;
-    rows.push({ url: 'https://t.me/' + id, platform: 'Telegram', title: title.slice(0, 200), evidence: text.slice(0, 1200),
+    const views = $(el).find('.tgme_widget_message_views').first().text().trim();
+    const merchants = message.find('a[href]').map((_,link) => $(link).attr('href')).get()
+      .filter(link => /^https?:\/\/(?:www\.)?amazon\.[a-z.]+\/(?:dp|gp\/product)\/[A-Z0-9]{10}\b/i.test(link))
+      .map(link => link.split(/[?#]/)[0]);
+    const evidence = [text.slice(0,1200), ...new Set(merchants)].join(' ');
+    rows.push({ url: 'https://t.me/' + id, platform: 'Telegram', title: title.slice(0, 200), evidence, views: /^\d[\d,.]*(?:[KM])?$/i.test(views) ? views : undefined,
       publishedAt: date($(el).find('a.tgme_widget_message_date time').attr('datetime') || ''),
       code: coupon(text), ...offerPrice(lines[0]), discovery: 'Telegram · DescuentosTech' });
   });

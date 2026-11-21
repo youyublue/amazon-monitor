@@ -23,6 +23,7 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   // Collection settings and the LingXing config (even reading it) are for the super admin only.
   if (p === '/api/settings' && method !== 'GET' || p === '/api/sales/rules' && method !== 'GET' || p === '/api/sales/lingxing') return 'unknown';
   if (method === 'GET' || method === 'HEAD') return p === '/api/export' ? 'export' : null;
+  if (method === 'POST' && p === '/api/offsite/brief/read') return null;
   if (p === '/api/login' || p === '/api/logout' || p === '/api/account/password') return null;
   if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
   if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';

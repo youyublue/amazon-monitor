@@ -58,12 +58,12 @@ test('repeat scans, cross-posts, failed source and restart preserve evidence and
 test('Slickdeals matches the requested brand, prefers title cents, and stores the original zoned publication time', async () => {
   const { parseSlickdeals, slickdealsSource } = await import('../server/offsite-slickdeals.ts');
   const card = { id:'20234280',url:'/f/20234280-ropvacnic-robot?src=SDSearch',title:'ROPVACNIC Robot Vacuum $59.99',price:'$60',
-    posted:'Oct 31, 2026 6:54 AM', iso:'2026-10-30T15:54:35-07:00', badge:'Expired' };
+    posted:'Oct 31, 2026 6:54 AM', iso:'2026-10-30T15:54:35-07:00', badge:'Expired',votes:'+4',comments:'1' };
   const brand = 'ROPVACNIC';
   const heading = 'Results for "ROPVACNIC" (2)';
   const {rows} = parseSlickdeals({heading,cards:[card,{...card,id:'44',url:'/f/44-other',title:'Other brand'}]},brand);
   assert.equal(rows.length,1); assert.equal(rows[0].amount,59.99); assert.equal(rows[0].publishedAt,'2026-10-30T22:54:35.000Z');
-  assert.equal(rows[0].discovery,slickdealsSource);
+  assert.equal(rows[0].discovery,slickdealsSource); assert.equal(rows[0].votes,'+4'); assert.equal(rows[0].comments,'1');
   assert.throws(()=>parseSlickdeals({heading:'Just a moment',cards:[]},brand));
   assert.throws(()=>parseSlickdeals({heading,cards:[]},brand));
   assert.equal(parseSlickdeals({heading:'Results for "ROPVACNIC" (0)',cards:[]},brand).rows.length,0);

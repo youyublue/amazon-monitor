@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express } from 'express';
 import { postIdentity, postPlatform, type OffsiteBrand, type OffsiteEntry, type OffsiteInput, type OffsiteRun, type OffsiteView, type SourceResult } from '../shared/offsite.ts';
+import { initBrief, markBriefRead, morningBrief } from './offsite-brief.ts';
 import { slickdealsSource } from './offsite-slickdeals.ts';
 import { offsiteSources, type OffsiteSource } from './offsite-sources.ts';
 import { ropvacnicExamples } from './offsite-ropvacnic.ts';
@@ -29,6 +30,7 @@ export class OffsiteMonitor {
         finishedAt TEXT, status TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]');
       CREATE INDEX IF NOT EXISTS offsite_runs_brand ON offsite_runs(brandId,id);
     `);
+    initBrief(db);
     db.prepare("UPDATE offsite_runs SET status='interrupted',finishedAt=? WHERE status='running'").run(new Date().toISOString());
     db.exec('BEGIN');
     try {
@@ -57,26 +59,35 @@ export class OffsiteMonitor {
     if (typeof active !== 'boolean') throw new Error('监控开关无效');
     this.db.prepare('UPDATE offsite_brands SET active=? WHERE id=?').run(Number(active), id);
   }
+  brief(username: string, days?: number) { return morningBrief(this.db, username, days); }
+  readBrief(username: string, cursor: number, until: string) { markBriefRead(this.db, username, cursor, until); }
   record(id: number, item: OffsiteInput) {
     const key = postIdentity(item.url);
     const now = new Date().toISOString();
-    const row = this.db.prepare('SELECT id, discovery FROM offsite_entries WHERE brandId=? AND identity=?').get(id, key);
+    const row = this.db.prepare('SELECT id, discovery, amount FROM offsite_entries WHERE brandId=? AND identity=?').get(id, key);
     const data = {
       platform: item.platform, title: item.title, evidence: item.evidence, publishedAt: item.publishedAt || null,
       priceText: item.priceText || null, amount: item.amount ?? null, currency: item.currency || null,
       code: item.code?.toUpperCase() || null, asin: item.asin || null, discovery: item.discovery || '公开来源', now,
     };
     if (!row) {
-      this.db.prepare(`INSERT INTO offsite_entries(brandId,identity,url,platform,title,evidence,publishedAt,priceText,amount,currency,code,asin,discovery,firstSeen,lastSeen)
+      const inserted = this.db.prepare(`INSERT INTO offsite_entries(brandId,identity,url,platform,title,evidence,publishedAt,priceText,amount,currency,code,asin,discovery,firstSeen,lastSeen)
         VALUES ($id,$key,$url,$platform,$title,$evidence,$publishedAt,$priceText,$amount,$currency,$code,$asin,$discovery,$now,$now)`)
         .run({...data, id, key, url: item.url});
+      this.noteReach(Number(inserted.lastInsertRowid), now, item);
       return true;
     }
     // Keep the excerpt from the primary source on a subsequent search-index hit.
     const isIndex = (name: unknown) => typeof name === 'string' && (name.startsWith('Bing') || name === '公开搜索收录');
     if (data.discovery !== '手动补录' && row.discovery !== data.discovery && (!isIndex(row.discovery) || isIndex(data.discovery))) {
       if (data.discovery === slickdealsSource && row.discovery === '公开网页核验' && item.publishedAt?.endsWith('Z')) {
-        this.db.prepare('UPDATE offsite_entries SET publishedAt=?,lastSeen=? WHERE id=?').run(item.publishedAt, now, row.id);
+        if (data.amount !== null && row.amount !== data.amount) {
+          this.db.prepare(`UPDATE offsite_entries SET publishedAt=?,lastSeen=?,priceText=?,amount=?,currency=?,
+            code=?,title=?,evidence=?,discovery=? WHERE id=?`).run(item.publishedAt,now,data.priceText,data.amount,data.currency,
+              data.code,data.title,data.evidence,data.discovery,row.id);
+        } else {
+          this.db.prepare('UPDATE offsite_entries SET publishedAt=?,lastSeen=? WHERE id=?').run(item.publishedAt,now,row.id);
+        }
       } else {
         this.db.prepare('UPDATE offsite_entries SET lastSeen=? WHERE id=?').run(now, row.id);
       }
@@ -84,9 +95,16 @@ export class OffsiteMonitor {
       this.db.prepare(`UPDATE offsite_entries SET platform=$platform,title=$title,evidence=COALESCE(NULLIF($evidence,''),evidence),
         publishedAt=COALESCE($publishedAt,publishedAt), amount=CASE WHEN $priceText IS NULL THEN amount ELSE $amount END,
         currency=CASE WHEN $priceText IS NULL THEN currency ELSE $currency END,priceText=COALESCE($priceText,priceText),
-        code=COALESCE($code,code),asin=COALESCE($asin,asin),discovery=$discovery,lastSeen=$now WHERE id=$id`).run({...data,id:row.id});
+        code=CASE WHEN $amount IS NOT NULL AND $amount IS NOT amount THEN $code ELSE COALESCE($code,code) END,
+        asin=COALESCE($asin,asin),discovery=$discovery,lastSeen=$now WHERE id=$id`).run({...data,id:row.id});
     }
+    this.noteReach(Number(row.id), now, item);
     return false;
+  }
+  private noteReach(entryId: number, at: string, item: OffsiteInput) {
+    if (item.views || item.votes || item.comments) {
+      this.db.prepare('INSERT OR REPLACE INTO offsite_reach VALUES(?,?,?,?,?)').run(entryId,at,item.views ?? null,item.votes ?? null,item.comments ?? null);
+    }
   }
   view(requested?: number): OffsiteView {
     const brands = this.brands();
@@ -150,6 +168,15 @@ export class OffsiteMonitor {
 }
 
 export function offsiteApi(app: Express, monitor: OffsiteMonitor) {
+  app.get('/api/offsite/brief',(req,res) => {
+    const days = req.query.days === undefined ? undefined : Number(req.query.days);
+    if (days !== undefined && ![1,7,30].includes(days)) throw new Error('晨报时间范围无效');
+    res.json(monitor.brief(res.locals.account.username,days));
+  });
+  app.post('/api/offsite/brief/read',(req,res) => {
+    monitor.readBrief(res.locals.account.username,req.body?.cursor,req.body?.until);
+    res.json({ok:true});
+  });
   app.get('/api/offsite',(req,res) => res.json(monitor.view(req.query.brandId === undefined ? undefined : Number(req.query.brandId))));
   app.post('/api/offsite/brands',(req,res) => res.json({id:monitor.addBrand(req.body?.name)}));
   app.patch('/api/offsite/brands/:id',(req,res) => { monitor.setActive(Number(req.params.id),req.body?.active); res.json({ok:true}); });
