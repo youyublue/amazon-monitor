@@ -27,6 +27,7 @@ import { EgoReviewCollector, ReviewRouter } from './ego-review-collector.ts';
 import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
+import { LogisticsStore, logisticsApi } from './logistics.ts';
 import { OffsiteMonitor, offsiteApi } from './offsite.ts';
 import { SalesStore } from './sales.ts';
 import { SalesSync } from './sales-sync.ts';
@@ -61,6 +62,7 @@ const reviewQueue = new ReviewQueue(store, reviews, new ReviewRouter(new ReviewC
 queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const offsite = new OffsiteMonitor(store.db);
+const logistics = new LogisticsStore(store.db);
 const sales = new SalesStore(store.db);
 const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => salesProducts(store), rules: () => sales.rules(), client: () => { const config = lingxingConfig(dataDir); return config ? new LingXing(config) : null; } });
 const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
@@ -89,7 +91,11 @@ function syncCatalog() {
   } catch (error) { console.error('我方产品同步失败', error instanceof Error ? error.message : error); }
 }
 setInterval(syncCatalog, 60000).unref();
-const app = express(); app.disable('x-powered-by'); app.use(compression()); app.use(express.json({ limit: '64kb' }));
+const app = express(); app.disable('x-powered-by'); app.use(compression()); const parseJson = express.json({ limit: '64kb' });
+app.use((req, res, next) => {
+  if (req.method === 'PUT' && req.path === '/api/logistics/book') return next();
+  parseJson(req, res, next);
+});
 app.use((req, res, next) => {
   // Browser hardening: no framing, no type sniffing, no referrer leaks; https-only on the public address.
   res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin');
@@ -237,6 +243,7 @@ app.get('/api/export', async (req, res) => {
 });
 reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
 offsiteApi(app, offsite);
+logisticsApi(app, logistics);
 salesApi(app, { store, reviews, sales, sync: salesSync, dataDir });
 aliexpressApi(app, aliStore, aliQueue, dataDir);
 app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {

@@ -1,0 +1,178 @@
+.cargo { padding-bottom: 24px; }
+.cargo button {
+  min-height: var(--control-h);
+  padding: 6px 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.cargo button:hover:not(:disabled) { background: var(--hover); }
+.cargo button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cargo button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.cargo .toolbar { margin-bottom: 14px; }
+.cargo .actions,.cargo .quickModels,.cargo .regionTabs,.cargo .warehouseActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cargo .menuWrap { position: relative; }
+.cargo .menu {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% + 5px) auto auto 0;
+  width: max-content;
+  padding: 4px;
+  display: grid;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 18px #10182018;
+}
+.cargo .menu button { border: 0; text-align: left; }
+.cargo .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; padding: 6px 12px; background: var(--sunken); border-radius: var(--radius); }
+.cargo .notice button,.cargo .close { min-height: auto; padding: 4px 7px; border: 0; font-size: 20px; }
+.cargo .stateSection,.cargo .statePicker,.cargo .modelHero {
+  background: var(--surface);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 12px;
+}
+.cargo .snapshotTitle,.cargo .quickHead,.cargo .quickHead>div,.cargo .sourceLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.cargo .quickHead,.cargo .scheduleHead { justify-content: space-between; margin-bottom: 12px; }
+.cargo h2 { font-size: 17px; line-height: 1.4; }
+.cargo h3 { font-size: 14px; }
+.cargo .hint,.cargo small,.cargo .sourceLine,.cargo .footnote { color: var(--muted); font-size: 12px; font-weight: normal; }
+.cargo .stateStrip { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 12px 0 8px; }
+.cargo .stateStrip button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 5px;
+  text-align: left;
+  background: var(--today);
+  padding: 10px 14px;
+}
+.cargo .stateStrip button span { grid-column: 1/-1; font-size: 13px; }
+.cargo .stateStrip strong { font-size: clamp(21px,2.7vw,34px); line-height: 1.15; }
+.cargo .stateStrip em { font-style: normal; font-size: 12px; color: var(--muted); }
+.cargo button[aria-pressed=true] { border-color: var(--accent); background: var(--sunken); }
+.cargo .rankButton { display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; }
+.cargo .rankButton span { color: var(--muted); font-size: 12px; }
+.cargo .empty { padding: 18px 14px; color: var(--muted); border: 1px dashed var(--control); border-radius: var(--radius); }
+.cargo .heroSummary,.cargo .nameLine,.cargo .heroCount,.cargo .heroMeta,.cargo .inventoryPanel header,
+.cargo .inventoryPanel dl,.cargo .modeCounts,.cargo .longHaul header,.cargo .fleetTitle,.cargo .regionStrip,.cargo .lxModel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+}
+.cargo .heroSummary { gap: 8px 24px; padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.cargo .nameLine h2 { font-size: 24px; overflow-wrap: anywhere; }
+.cargo .heroCount strong { font-size: 36px; line-height: 1.1; }
+.cargo .heroMeta { color: var(--text-2); margin-left: auto; }
+.cargo .inventoryPanel { padding: 12px 0; }
+.cargo .inventoryPanel dl { gap: 14px 38px; margin: 8px 0; }
+.cargo .inventoryPanel dt { color: var(--muted); font-size: 12px; }
+.cargo .inventoryPanel dd { margin: 0; font-size: 21px; font-weight: 650; }
+.cargo .inventoryPanel details p { overflow-wrap: anywhere; margin-top: 4px; }
+.cargo summary { cursor: pointer; }
+.cargo .journey { display: grid; grid-template-columns: minmax(0, 3fr) minmax(190px, 1fr); gap: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.cargo .longHaul { min-width: 0; }
+.cargo .longHaul header { justify-content: space-between; }
+.cargo .longHaul header strong { display: inline-block; margin-left: 8px; font-size: 23px; }
+.cargo .modeCounts span,.cargo .statusTag { padding: 3px 7px; border-radius: 4px; background: var(--sunken); font-size: 12px; }
+.cargo .fleetTitle,.cargo .regionStrip,.cargo .lxModel { margin: 10px 0; }
+.cargo .stageDeck { display: grid; gap: 8px; align-content: start; }
+.cargo .stageCard { padding: 10px; border-radius: var(--radius); background: var(--today); border: 1px solid var(--border); }
+.cargo .stageCard header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cargo .stageCard header svg { width: 20px; height: 20px; color: var(--chart); }
+.cargo .stageCard.customs svg { color: var(--warn); }
+.cargo .stageCard.warehouse svg { color: var(--pos); }
+.cargo .stageCard header strong { margin-left: auto; white-space: nowrap; }
+.cargo .stageCard p { display: flex; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: 12px; }
+.cargo .axisPlot { position: relative; margin: 0 42px 26px; border-bottom: 2px solid var(--control); }
+.cargo .axisTick { position: absolute; top: 4px; bottom: -5px; border-left: 1px dotted var(--control); pointer-events: none; }
+.cargo .axisTick small { position: absolute; top: 100%; left: 0; transform: translateX(-50%); white-space: nowrap; }
+.cargo .axisPoint { position: absolute; bottom: 0; --pin: var(--chart); }
+.cargo .axisPoint.mode-air { --pin: var(--warn); }
+.cargo .axisPoint.mode-truck { --pin: var(--pos); }
+.cargo .axisLeader { position: absolute; bottom: 0; height: var(--lift); border-left: 1px solid var(--pin); }
+.cargo .axisLeader:after { content: ''; position: absolute; left: -3.5px; bottom: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--pin); }
+.cargo .axisVehicle {
+  position: absolute;
+  left: 0;
+  bottom: var(--lift);
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  width: var(--marker-width);
+  height: 56px;
+  padding: 1px;
+  font-size: 12px;
+  line-height: 1.05;
+  background: var(--today);
+}
+.cargo .axisVehicle:is(:hover,:focus-visible) { border-color: var(--pin); }
+.cargo .axisVehicle .vehicleArt { width: 48px; height: 24px; }
+.cargo .axisEmpty { position: absolute; left: 0; bottom: 12px; font-size: 12px; color: var(--muted); }
+.cargo .unknownPositions,.cargo .fleetSubtotal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+.cargo .arrivalQueue { padding: 8px 10px; background: var(--warn-wash); border-radius: var(--radius); }
+.cargo .arrivalQueue .fleetSubtotal { color: var(--warn); }
+.cargo .dueList { display: grid; gap: 3px; }
+.cargo .dueList button { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) minmax(0,1fr); align-items: center; gap: 6px; padding: 5px 7px; text-align: left; font-size: 12px; }
+.cargo .dueList small { overflow-wrap: anywhere; }
+.cargo .voyageTip { position: fixed; inset: auto; margin: 0; max-width: min(340px,95vw); pointer-events: none; padding: 10px 14px; background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); box-shadow: 0 6px 18px #0a142326; font-size: 13px; }
+.cargo .voyageTip strong,.cargo .voyageTip small,.cargo .detailBatch small { display: block; }
+.cargo .voyageTip dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 6px 0; }
+.cargo .voyageTip dt { color: var(--muted); }
+.cargo .voyageTip dd { margin: 0; text-align: right; }
+.cargo .scheduleHead,.cargo .detailBatchHead,.cargo .modalHead,.cargo footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.cargo .batchArrival { width: 100%; display: grid; grid-template-columns: 1.1fr 1fr 1.5fr auto; gap: 12px; text-align: left; margin: 4px 0; }
+.cargo .arrivalCell,.cargo .etaCell,.cargo .stageCell { display: grid; gap: 4px; align-content: start; }
+.cargo .arrivalCell em { font-style: normal; font-weight: normal; }
+.cargo .statusTags { display: flex; gap: 4px; flex-wrap: wrap; }
+.cargo .state-awaitingClearance,.cargo .state-clearance { background: var(--warn-wash); color: var(--warn); }
+.cargo .state-listed { background: var(--pos-wash); color: var(--pos); }
+.cargo .warehouseHeading,.cargo .footnote { margin-top: 12px; }
+.cargo.modal { color: var(--text); width: min(640px,94vw); max-height: 89vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.cargo.modal.wide { width: min(1080px,94vw); }
+.cargo.modal::backdrop { background: #11172280; }
+.cargo .modalHead { margin-bottom: 14px; }
+.cargo footer { justify-content: end; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.cargo form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; min-width: 0; }
+.cargo form input,.cargo form select { width: 100%; min-width: 0; }
+.cargo .hint,.cargo .detailBatch { margin: 10px 0; }
+.cargo .detailTotal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px; padding: 10px; background: var(--sunken); border-radius: var(--radius); }
+.cargo .detailTotal strong { margin-left: 5px; font-size: 22px; }
+.cargo .tableScroll { overflow: auto; }
+.cargo table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.cargo th,.cargo td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--rule); }
+.cargo th { background: var(--today); white-space: nowrap; }
+.cargo .late,.cargo [role=alert] { color: var(--neg); }
+.cargo .shipmentEdit,.cargo .regionalDefault,.cargo .warehouseConfig { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); margin: 8px 0; }
+.cargo .warehouseConfig,.cargo .batchMeta,.cargo .lineEditor,.cargo .transportFields,.cargo .regionalDefault,.cargo .destinationPicker { display: grid; gap: 8px; align-items: end; }
+.cargo .batchMeta,.cargo .destinationPicker,.cargo .regionalDefault { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.cargo .warehouseConfig,.cargo .transportFields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.cargo .regionalDefault p { grid-column: 1/-1; }
+.cargo .lineEditor { grid-template-columns: 1.1fr 2fr 1fr 1fr .75fr .75fr .75fr auto; }
+.cargo .transportEdit { margin-top: 10px; }
+@media (max-width: 900px) {
+  .cargo .journey { grid-template-columns: minmax(0,1fr); }
+  .cargo .stageDeck { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .cargo .lineEditor { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .cargo .destinationPicker { grid-column: span 2; }
+}
+@media (max-width: 600px) {
+  .cargo .stateStrip button { grid-template-columns: 1fr; align-content: start; padding: 8px; }
+  .cargo .quickHead input { max-width: 100%; }
+  .cargo .heroMeta { margin-left: 0; }
+  .cargo .stageDeck,.cargo .dueList button,.cargo .batchArrival,.cargo .warehouseConfig,.cargo .lineEditor,.cargo .transportFields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .cargo .stageCell { grid-column: 1/-1; }
+  .cargo .batchArrival .chevron { display: none; }
+}

@@ -34,6 +34,7 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (/^\/api\/aliexpress\/(?:runs|verify)(?:\/|$)/.test(p)) return 'collect';
   if (p === '/api/offsite/brands' || p === '/api/offsite/entries') return 'add';
   if (/^\/api\/offsite\/brands\/\d+$/.test(p)) return 'edit';
+  if (method === 'PUT' && p === '/api/logistics/book') return 'edit';
   if (p === '/api/offsite/scan') return 'collect';
   if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
