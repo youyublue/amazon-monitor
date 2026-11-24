@@ -56,7 +56,7 @@ function VoyageTip({vehicle:v,anchor}) {
     </dl>{v.estimate&&<small>估算依据 · {v.estimate.basis}</small>}
   </div>;
 }
-function FleetAxis({vehicles,onEdit}) {
+function FleetAxis({vehicles,onOpen}) {
   const [hover,setHover]=useState(null);
   const hovered=vehicles.find(v=>v.key===hover?.key);
   const plot=useRef(null);
@@ -82,14 +82,14 @@ function FleetAxis({vehicles,onEdit}) {
   });
   const interactions=v=>({
     'aria-label':v.label+'，'+numbers(v.units)+' 台，'+(v.estimate?.overdue?dueLabel(v):v.estimate?Math.floor(v.estimate.fraction*100)+'%':'位置待估'),
-    'aria-haspopup':onEdit?'dialog':undefined,
+    'aria-haspopup':'dialog',
     'aria-describedby':hovered?.key===v.key?'cargo-voyage-tip':undefined,
     onMouseEnter:e=>setHover({key:v.key,anchor:e.currentTarget}),
     onMouseLeave:()=>setHover(null),
     onFocus:e=>setHover({key:v.key,anchor:e.currentTarget}),
     onBlur:()=>setHover(null),
     onKeyDown:e=>{if(e.key==='Escape')setHover(null);},
-    onClick:e=>{if(onEdit){setHover(null);onEdit(v);}else setHover({key:v.key,anchor:e.currentTarget});}
+    onClick:()=>{setHover(null);onOpen(v);}
 
   });
 
@@ -112,14 +112,14 @@ function FleetAxis({vehicles,onEdit}) {
   </div>;
 }
 
-export function Fleet({items,totals,now,onEditVehicle}){
+export function Fleet({items,totals,now,onOpenVehicle}){
   const {vehicles,units,total}=transportView(items,now);
   const active=items.filter(r=>r.left>0), delivery=active.filter(r=>r.stage==='dispatch');
   return <div className="journey">
     <section className="longHaul"><header><div><span>干线运输中</span><strong>{numbers(total)} <small>台</small></strong></div>
       <div className="modeCounts"><span>海运{vehicles.some(v=>v.forecast?.assumedMode)?'（含预估）':''} <b>{numbers(units.sea)}</b></span><span>空运 <b>{numbers(units.air)}</b></span>{units.unknown>0&&<span>方式待确认 <b>{numbers(units.unknown)}</b></span>}</div></header>
-      <div className="fleetTitle"><b>航程与货件状态</b><small>{onEditVehicle?'悬停查看货件，单击编辑':'悬停或点按查看货件'}</small></div>
-      {vehicles.length>0?<FleetAxis vehicles={vehicles} onEdit={onEditVehicle}/>:<p className="noFleet">{total?'运输方式和载具尚未登记。':'当前没有干线运输或送仓中的载具。'}</p>}
+      <div className="fleetTitle"><b>航程与货件状态</b><small>悬停看时效，点击看关联批次</small></div>
+      {vehicles.length>0?<FleetAxis vehicles={vehicles} onOpen={onOpenVehicle}/>:<p className="noFleet">{total?'运输方式和载具尚未登记。':'当前没有干线运输或送仓中的载具。'}</p>}
     </section>
     <aside className="shortStages stageDeck">
       <StageCard icon="customs" title="口岸清关" metric={totals.awaitingClearance+totals.clearance+totals.cleared}>

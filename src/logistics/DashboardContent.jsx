@@ -3,7 +3,7 @@ import {BatchForm,Modal,WarehouseForm} from './Forms.jsx';
 import {count,enrich,groups,sum,validate} from '../../shared/logistics/ledger.js';
 import './cargo.css';
 import {modelCatalog,validateInventory} from '../../shared/logistics/inventory.js';
-import {beijingMinute,vehicleIdentity,recordPortArrival,revisePortEta} from '../../shared/logistics/transport.js';
+import {beijingMinute,vehicleIdentity,transportView,recordPortArrival,revisePortEta} from '../../shared/logistics/transport.js';
 import {withRegions,regionLabel,warehouseKinds} from '../../shared/logistics/warehouses.js';
 import {ModelView,StatusTags,arrivalWindow,fmt} from './ModelView.jsx';
 
@@ -13,37 +13,56 @@ const shipmentScopes = {
   dock:{label:'已送仓待接收',heading:'待接收机型',unit:'件待收'}
 };
 const relative = days => days<0?'已超期 '+(-days)+' 天':days===0?'预计今天到仓':'还需 '+days+' 天';
-function Details({detail,rows,edit,close}) {
-  const items=rows.filter(r=>r.model===detail.model && (!detail.batch || r.batch===detail.batch));
+function Details({detail,rows,edit,close,back}) {
+  const items=rows.filter(r=>(!detail.model || r.model===detail.model) && (!detail.batch || r.batch===detail.batch));
   const open=items.filter(r=>r.left>0);
   const batches=groups(items,'batch').sort((a,b)=>b[1][0].date.localeCompare(a[1][0].date));
-  return <Modal title={detail.model+(detail.batch?' · 分仓明细':' · 全部货件')} onClose={close} wide>
+  const title=(detail.model||items[0]?.name||'批次')+(detail.batch?' · 分仓明细':' · 全部货件');
+  return <Modal title={title} onClose={close} wide>
+    {back&&<div className="voyageDetailNav"><button type="button" onClick={back}>返回航程</button><small>本趟运输的货件已标记</small></div>}
     <div className="detailTotal"><span>总在途<strong>{fmt(sum(open,'left'))} <small>台</small></strong></span><span>{count(open,'batch')} 个在途批次<br/>{count(open,'shipment')} 个在途货件</span></div>
     {batches.map(([id,lines])=>{const pending=lines.filter(r=>r.left>0);return <section className="detailBatch" key={id}>
       <div className="detailBatchHead"><div><b>{lines[0].date} {lines[0].lx?'建单':'发出'}</b><small>{lines[0].name} · {lines[0].lx?'申报':'发货'} {sum(lines,'qty')} 台 · 在途 {sum(lines,'left')} 台</small></div>{edit&&<button onClick={()=>edit(id)}>更新进度</button>}</div>
       {pending.length>0&&<p className="hint">{pending.every(r=>r.lx?.windowStart)?'计划送达窗口':'预计到仓'} {arrivalWindow(pending)}</p>}
-      <div className="tableScroll"><table><thead><tr>{['货件 / 机型','目的仓','申报 / 发货','已收','在途','预计到仓','货件进度'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{lines.map(r=><tr key={JSON.stringify([r.shipment,r.model])}><td><b>{r.shipment}</b><small>{r.model}</small>{r.lx&&<small>{r.lx.shop} · {r.lx.status}<br/>标记发货 {r.lx.shipped||'未返回'}{r.seaForecast?.assumedMode&&<><br/>运输方式：海运（估）</>}{r.seaForecast?.startBasis==='货件建单日代估'&&<><br/>按建单日 {r.seaForecast.at?.slice(0,10)} 代估发货</>}<br/>跟踪号 {r.lx.trackingCount==null?'数量未返回':r.lx.trackingCount+' 个'}</small>}</td><td>{regionLabel(r.region)} · {r.warehouseKind==='region'?'具体仓待定':r.warehouseName}<small>{r.warehouseKind==='region'?'按区域时效估算':(warehouseKinds[r.warehouseKind]+' · '+r.address)}</small></td><td>{r.qty}</td><td>{r.received}</td><td><b>{r.left}</b></td><td>{r.lx?.windowStart?[r.eta,r.etaEnd].join(' 至 '):r.left?r.eta||(r.etaConflict?'到仓时效待校准':'待确认'):'—'}<small className={r.left&&r.remaining<0?'late':''}>{r.lx?.windowStart?'领星 STA 计划送达窗口':r.left&&r.remaining!=null?relative(r.remaining)+' · '+r.days+' 天时效':''}</small></td><td><StatusTags rows={[r]}/>{r.arrivedAt&&<small>实际到港 {r.arrivedAt.replace('T',' ')}</small>}</td></tr>)}</tbody></table></div>
+      <div className="tableScroll"><table><thead><tr>{['货件 / 机型','目的仓','申报 / 发货','已收','在途','预计到仓','货件进度'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{lines.map(r=><tr key={JSON.stringify([r.shipment,r.model])} className={detail.shipments?.includes(r.shipment)?'voyageLinkedRow':undefined}><td><b>{r.shipment}</b>{detail.shipments?.includes(r.shipment)&&<span className="tag">本趟运输</span>}<small>{r.model}</small>{r.lx&&<small>{r.lx.shop} · {r.lx.status}<br/>标记发货 {r.lx.shipped||'未返回'}{r.seaForecast?.assumedMode&&<><br/>运输方式：海运（估）</>}{r.seaForecast?.startBasis==='货件建单日代估'&&<><br/>按建单日 {r.seaForecast.at?.slice(0,10)} 代估发货</>}<br/>跟踪号 {r.lx.trackingCount==null?'数量未返回':r.lx.trackingCount+' 个'}</small>}</td><td>{regionLabel(r.region)} · {r.warehouseKind==='region'?'具体仓待定':r.warehouseName}<small>{r.warehouseKind==='region'?'按区域时效估算':(warehouseKinds[r.warehouseKind]+' · '+r.address)}</small></td><td>{r.qty}</td><td>{r.received}</td><td><b>{r.left}</b></td><td>{r.lx?.windowStart?[r.eta,r.etaEnd].join(' 至 '):r.left?r.eta||(r.etaConflict?'到仓时效待校准':'待确认'):'—'}<small className={r.left&&r.remaining<0?'late':''}>{r.lx?.windowStart?'领星 STA 计划送达窗口':r.left&&r.remaining!=null?relative(r.remaining)+' · '+r.days+' 天时效':''}</small></td><td><StatusTags rows={[r]}/>{r.arrivedAt&&<small>实际到港 {r.arrivedAt.replace('T',' ')}</small>}</td></tr>)}</tbody></table></div>
     </section>;})}
   </Modal>;
 }
-function VoyageForm({book,vehicle,asOf,saving,save,close}) {
+function VoyageDialog({book,vehicle,rows,now,asOf,saving,save,close,onBatch,canEdit}) {
+  const truck=vehicle.mode==='truck';
+  const affected=rows.filter(row=>row.left>0 && row.stage===(truck?'dispatch':'sailing') && vehicleIdentity(row,truck)===vehicle.key);
+  const voyage=transportView(affected,now).vehicles[0]||vehicle;
+  const future=voyage.estimate&&!voyage.estimate.overdue?beijingMinute(voyage.estimate.end):'';
   const [revise,setRevise]=useState(true);
-  const future=vehicle.estimate && !vehicle.estimate.overdue?beijingMinute(vehicle.estimate.end):'';
   const [eta,setEta]=useState(future),[actual,setActual]=useState(asOf),[error,setError]=useState('');
+  const batches=groups(affected,'batch').sort((a,b)=>b[1][0].date.localeCompare(a[1][0].date));
+  const editable=canEdit&&!truck&&affected.length>0;
   const time=revise?eta:actual;
-  const affected=book.batches.flatMap(b=>b.lines).filter(l=>l.stage==='sailing'&&l.qty>l.received&&vehicleIdentity(l)===vehicle.key);
   async function submit(e) {
     e.preventDefault();
     try{await save((revise?revisePortEta:recordPortArrival)(book,vehicle.key,time,asOf));close();}catch(err){setError(err.message);}
   }
-  return <Modal title={vehicle.label+' · 编辑航程'} onClose={close}><form onSubmit={submit}>
-    <p><b>{[...vehicle.destinations].join(' / ')}</b> · {vehicle.ref||vehicle.shipment}</p>
-    <p className="hint">原预计到港 {vehicle.arrival}</p>
-    <div className="regionTabs" aria-label="编辑项目">{[[true,'修改预计到港'],[false,'确认实际到港']].map(([value,label])=><button key={label} type="button" aria-pressed={revise===value} onClick={()=>{setRevise(value);setError('');}}>{label}</button>)}</div>
-    <p className="hint">本趟载具共 {count(affected,'shipment')} 个在途货件、{count(affected,'model')} 个机型、{sum(affected,'qty')-sum(affected,'received')} 台。{revise?'保存后按新时间更新航程。':'登记后一起进入「等待清关」。'}</p>
-    <label>{revise?'预计到港时间':'实际到港时间'}（北京时间）<input type="datetime-local" required max={revise?undefined:asOf} min={revise?asOf:undefined} value={time} onChange={e=>(revise?setEta:setActual)(e.target.value)}/></label>
-    {error&&<p role="alert">{error}</p>}<footer><button type="button" onClick={close}>取消</button><button className="primary" disabled={saving}>{revise?'保存预计时间':'确认到港'}</button></footer>
-  </form></Modal>;
+  return <Modal title={vehicle.label+' · '+(editable?'航程与货件':'运输明细')} onClose={close}>
+    <p><b>{[...voyage.destinations].join(' / ')}</b> · {vehicle.ref||vehicle.shipment}</p>
+    <p className="hint">预计{truck?'到仓':'到港'} {voyage.arrival} · {batches.length} 个批次、{count(affected,'shipment')} 个货件、{fmt(sum(affected,'left'))} 台在途</p>
+    <section className="voyageBatches" aria-label="关联批次与货件">
+      <h3>关联批次与货件</h3>
+      {batches.map(([id,lines])=>{
+        const shipments=groups(lines,'shipment');
+        return <div className="voyageBatch" key={id}>
+          <div className="detailBatchHead"><div><b>{lines[0].name}</b><small>{lines[0].date} · {fmt(sum(lines,'left'))} 台在途</small></div>
+            <button type="button" aria-label={'查看分仓明细 · '+lines[0].name} disabled={saving} onClick={()=>onBatch(id,shipments.map(([shipment])=>shipment))}>查看分仓明细</button></div>
+          <ul>{shipments.map(([shipment,items])=><li key={shipment}>{shipment} · {items[0].warehouseName}</li>)}</ul>
+        </div>;
+      })}
+    </section>
+    {editable&&<form onSubmit={submit}>
+      <div className="regionTabs" aria-label="编辑项目">{[[true,'修改预计到港'],[false,'确认实际到港']].map(([value,label])=><button key={label} type="button" aria-pressed={revise===value} onClick={()=>{setRevise(value);setError('');}}>{label}</button>)}</div>
+      <p className="hint">{revise?'保存后更新上述货件的预计到港时间。':'登记后，上述货件一起进入「等待清关」。'}</p>
+      <label>{revise?'预计到港时间':'实际到港时间'}（北京时间）<input type="datetime-local" required max={revise?undefined:asOf} min={revise?asOf:undefined} value={time} onChange={e=>(revise?setEta:setActual)(e.target.value)}/></label>
+      {error&&<p role="alert">{error}</p>}<footer><button type="button" onClick={close}>取消</button><button className="primary" disabled={saving}>{revise?'保存预计时间':'确认到港'}</button></footer>
+    </form>}
+  </Modal>;
 }
 export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
   const [book,setBook]=useState(()=>withRegions(initial.book));
@@ -172,19 +191,16 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
         {models.length>4&&<button aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'展开其余 '+(models.length-4)+' 个'}</button>}
       </div>
     </section>
-    {focused?<ModelView name={focused.name} items={focused.lines} stock={focused.stock} stockDate={book.inventory?.date} day={clock} now={now} onEditVehicle={canEdit ? vehicle=>{
-        if(vehicle.mode!=='truck'){setDialog({kind:'voyage',vehicle});return;}
-        const batches=book.batches.filter(b=>b.lines.some(l=>l.stage==='dispatch' && vehicleIdentity(l,true)===vehicle.key));
-        if(batches.length===1)setBatch(batches[0].id);else setDialog({kind:'truck',batches});
-      } : undefined}
+    {focused?<ModelView name={focused.name} items={focused.lines} stock={focused.stock} stockDate={book.inventory?.date} day={clock} now={now} onOpenVehicle={vehicle=>setDialog({kind:'voyage',vehicle})}
       onBatch={id=>setDialog({kind:'detail',model:focused.name,batch:id})}
       onAll={()=>setDialog({kind:'detail',model:focused.name})}/>:<p className="empty">{!rows.length&&!book.inventory?'暂无物流台账。':query?'当前范围内没有匹配的机型。':'此状态下暂无货件或库存。'}</p>}
     <p className="footnote">预计日期优先取计划送达窗口，其次按发货日及仓库时效估算。待发货、已送仓待接收及取消货件单列，收货后单独跟踪上架。</p>
     {dialog?.kind==='warehouse'&&<WarehouseForm book={book} saving={saving} save={save} close={close}/>}
-    {dialog?.kind==='truck'&&<Modal title="编辑送仓批次" onClose={close}>{dialog.batches.map(b=><button key={b.id} onClick={()=>setBatch(b.id)}>{b.name}</button>)}</Modal>}
-    {dialog?.kind==='voyage'&&<VoyageForm book={book} vehicle={dialog.vehicle} asOf={asOf} saving={saving} save={save} close={close}/>}
+    {dialog?.kind==='voyage'&&<VoyageDialog book={book} vehicle={dialog.vehicle} rows={rows} now={now} asOf={asOf} saving={saving} save={save} close={close} canEdit={canEdit}
+      onBatch={(batch,shipments)=>setDialog({kind:'detail',batch,shipments,vehicle:dialog.vehicle})}/>}
     {dialog?.kind==='edit'&&<BatchForm book={book} day={clock} asOf={asOf} batch={book.batches.find(b=>b.id===dialog.id)} save={save} close={close}/>}
-    {dialog?.kind==='detail'&&<Details detail={dialog} rows={rows} edit={canEdit ? setBatch : undefined} close={close}/>}
+    {dialog?.kind==='detail'&&<Details detail={dialog} rows={rows} edit={canEdit ? setBatch : undefined} close={close}
+      back={dialog.vehicle?()=>setDialog({kind:'voyage',vehicle:dialog.vehicle}):undefined}/>}
     {restore&&<Modal title="恢复台账备份" onClose={()=>{if(!inFlight.current)setRestore(null);}}>
       <p>备份包含 {restore.batches.length} 个批次和 {restore.warehouses.filter(w=>w.kind!=='region').length} 个具体仓库。恢复后将替换星图里的物流台账。</p>
       {restoreError&&<p role="alert">{restoreError}</p>}

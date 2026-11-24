@@ -20,7 +20,7 @@ export function StatusTags({rows}) {
     <span className={'statusTag state-'+key} key={key}><i/>{stages[key]} <b>{fmt(qty)}</b> 台</span>
   )}</span>;
 }
-export function ModelView({name,items,stock=[],stockDate,day,now,onBatch,onAll,onEditVehicle}) {
+export function ModelView({name,items,stock=[],stockDate,day,now,onBatch,onAll,onOpenVehicle}) {
   const active=items.filter(row=>row.left>0);
   const totals=stageTotals(items);
   const inTransit=sum(active,'left');
@@ -41,7 +41,7 @@ export function ModelView({name,items,stock=[],stockDate,day,now,onBatch,onAll,o
           <details><summary>查看店铺与 MSKU 明细（{stock.length} 条）</summary>{stock.map(r=><p key={r.id}>{r.store} · {r.msku} ｜ 可售 {fmt(r.available)}，预留 {fmt(r.reserved)}，不可售 {fmt(r.unsellable)}</p>)}</details></>
           :<p>{stockDate?'本次库存快照中没有匹配记录。':'从台账备份菜单导入领星 FBA 库存快照后可查看。'}</p>}
       </section>
-      {inTransit>0&&<><Fleet key={name} items={items} totals={totals} now={now} onEditVehicle={onEditVehicle}/>
+      {inTransit>0&&<><Fleet key={name} items={items} totals={totals} now={now} onOpenVehicle={onOpenVehicle}/>
         {totals.unknown>0&&<div className="stockStrip"><span>运输状态待确认 <b>{fmt(totals.unknown)} 台</b></span></div>}
       <div className="regionStrip" aria-label="按目的区域统计在途台数"><b>在途去向</b>
         {Object.entries(active.some(r=>r.region==='unknown')?{...regions,unknown:'待归区'}:regions).map(([key,label])=><span key={key}>{label} <strong>{fmt(sum(active.filter(r=>r.region===key),'left'))} 台</strong></span>)}
@@ -61,8 +61,8 @@ export function ModelView({name,items,stock=[],stockDate,day,now,onBatch,onAll,o
         const starts=sailing.map(row=>row.seaForecast.at.slice(0,10)).sort();
         const dates=starts.length?[...new Set([starts[0],starts.at(-1)])].join(' 至 '):rows[0].date;
         const dateLabel=starts.length?(sailing.some(row=>row.seaForecast.startBasis==='货件建单日代估')?'出发（含建单日估算）':'发货'):rows[0].lx?'建单':'发出';
-        return <React.Fragment key={id}>{atWarehouse && id===afterArrival[0][0] && <h4 className="warehouseHeading">已到仓 · 跟进上架</h4>}<button className="batchArrival"  onClick={()=>onBatch(id)} aria-label={name+' '+dates+' '+dateLabel+'批次详情'}>
-          <span className="arrivalCell"><small>{dates} {dateLabel}</small><strong>{fmt(atWarehouse?stored.received+stored.unverified:sum(rows,'left'))}<em>{atWarehouse?' 台待跟进':' 台在途'}</em></strong></span>
+        return <React.Fragment key={id}>{atWarehouse && id===afterArrival[0][0] && <h4 className="warehouseHeading">已到仓 · 跟进上架</h4>}<button className="batchArrival"  onClick={()=>onBatch(id)} aria-label={rows[0].name+' · '+name+' · '+dates+' '+dateLabel+'批次详情'}>
+          <span className="arrivalCell"><b className="batchName">{rows[0].name}</b><small>{dates} {dateLabel}</small><strong>{fmt(atWarehouse?stored.received+stored.unverified:sum(rows,'left'))}<em>{atWarehouse?' 台待跟进':' 台在途'}</em></strong></span>
           <span className="etaCell"><small>{atWarehouse?'仓库收货':pending.every(r=>r.lx?.windowStart)?'计划送达窗口':'预计到仓'}</small><b>{atWarehouse?'已登记接收':arrivalWindow(rows)}</b><small>{first===null?(pending.length?'暂无到仓估算':rows.some(r=>r.dock)?'仓库接收中':'已收货'):first<0?'最早预计日已过 '+(-first)+' 天':first===0?'最早一件预计今天到':'最早一件还有 '+first+' 天'}</small></span>
           <span className="stageCell"><small>分仓进度 · {count(rows,'shipment')} 个货件</small><StatusTags rows={rows}/></span>
           <span aria-hidden="true" className="chevron">›</span>

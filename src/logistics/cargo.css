@@ -148,6 +148,15 @@
 .cargo form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; min-width: 0; }
 .cargo form input,.cargo form select { width: 100%; min-width: 0; }
 .cargo .hint,.cargo .detailBatch { margin: 10px 0; }
+.cargo .voyageBatches { display: grid; gap: 6px; margin: 14px 0; }
+.cargo .voyageBatches h3 { font-size: 14px; }
+.cargo .voyageBatch { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.cargo .voyageBatch small { display: block; }
+.cargo .voyageBatch ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.cargo .voyageDetailNav { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.cargo .voyageLinkedRow { background: var(--today); }
+.cargo .voyageLinkedRow .tag { margin-left: 6px; }
+.cargo .batchName,.cargo .voyageBatch b,.cargo .voyageBatch li { overflow-wrap: anywhere; }
 .cargo .detailTotal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px; padding: 10px; background: var(--sunken); border-radius: var(--radius); }
 .cargo .detailTotal strong { margin-left: 5px; font-size: 22px; }
 .cargo .tableScroll { overflow: auto; }
