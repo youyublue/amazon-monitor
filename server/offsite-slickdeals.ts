@@ -1,7 +1,10 @@
 import { parseEgoOutput, runEgo } from './ego-collector.ts';
-import { slickdealsUrl, type OffsiteInput } from '../shared/offsite.ts';
+import { slickdealsSource, slickdealsUrl, type OffsiteInput } from '../shared/offsite.ts';
 
-export const slickdealsSource = 'Slickdeals · 站内最新';
+export { slickdealsSource };
+export class SlickdealsVerification extends Error {
+  constructor() { super('Slickdeals 等待人工验证'); }
+}
 interface Card { id: string; url: string; title: string; price: string; posted: string; iso?: string; badge: string; votes?: string; comments?: string; views?: string }
 interface SearchPage { heading: string; cards: Card[] }
 
@@ -65,35 +68,72 @@ export function parseSlickdeals(page: SearchPage, brand: string) {
   return { total, rows };
 }
 
-export async function collectSlickdeals(brand: string, signal: AbortSignal): Promise<OffsiteInput[]> {
-  // One isolated task space for this source. Stop on a verification page or
-  // a page the user has taken over. No interaction with login or verification.
+type SlickdealsResult = { pages?: SearchPage[]; error?: string; needsVerification?: boolean };
+
+async function runSlickdeals(brand: string, mode: 'collect' | 'inspect' | 'resume', signal: AbortSignal) {
   const spaceName = '星图站外推广 · Slickdeals';
   const pages = [1,2,3].map(n => slickdealsUrl(brand,n));
   const script = `
     const out = value => console.log('__STARMAP_EGO__' + JSON.stringify(value));
     const name = ${JSON.stringify(spaceName)};
+    const mode = ${JSON.stringify(mode)};
+    const urls = ${JSON.stringify(pages)};
     try {
       const existing = (await listTaskSpaces()).find(s => s.name === name);
-      if (existing && existing.ownership !== 'agent') throw new Error('站外推广浏览器窗口正由用户操作');
-      const task = await taskSpace(existing?.id ?? name);
+      const delegated = existing?.ownership === 'agentDelegatedToUser';
+      if (delegated && mode !== 'resume') {
+        out(mode === 'inspect' ? {} : {error:'Slickdeals 采集窗口等待人工处理'});
+        return;
+      }
+      if (existing && existing.ownership !== 'agent' && !delegated)
+        throw new Error('请先在 ego-lite 关闭当前无法接管的 Slickdeals 采集窗口');
+      const task = delegated ? await takeOverTaskSpace(existing.id) : await taskSpace(existing?.id ?? name);
       try {
-        const page = task.page('p1');
+        const userPage = delegated ? task.userPage() : null;
+        const page = userPage ? (userPage.label ? userPage : await task.adopt(userPage)) : (await task.pages())[0] || await task.newPage();
+        const navigate = url => page.goto(url, {waitUntil:'domcontentloaded',timeout:14000});
+        if (mode === 'inspect') {
+          await navigate(urls[0]).catch(() => {});
+          await task.handOff();
+          out({});
+          return;
+        }
+        const requiresVerification = () => page.evaluate(() =>
+          /verification required|verify (?:that )?you (?:are|’re|'re) (?:a )?human/i.test(
+            [document.title, ...Array.from(document.querySelectorAll('h1,h2,#challenge-stage'), e => e.textContent)].join(' ')
+          )
+        );
+        const handOff = async () => {
+          await task.handOff();
+          out({needsVerification:true});
+        };
+        if (delegated && await requiresVerification()) {
+          await handOff();
+          return;
+        }
         const results = [];
         const ids = new Set();
-        for (const url of ${JSON.stringify(pages)}) {
-          await page.goto(url, {waitUntil:'domcontentloaded',timeout:14000});
-          await page.waitForFunction(() => {
-            const h = document.querySelector('h1')?.textContent || '';
-            return /Just a moment|Verification Required|Access Denied/i.test(document.title)
-              || (/Results for/i.test(h) && (/\\(0\\)/.test(h) || document.querySelector('#searchPageGrid [data-threadid]')));
-          },undefined,{timeout:8000});
+        for (const url of urls) {
+          try {
+            if (mode !== 'resume' || await page.url() !== url) await navigate(url);
+            await page.waitForFunction(() => {
+              const h = document.querySelector('h1')?.textContent || '';
+              return /Results for/i.test(h) && (/\\(0\\)/.test(h) || Boolean(document.querySelector('#searchPageGrid [data-threadid]')));
+            },undefined,{timeout:8000});
+          } catch (error) {
+            if (await requiresVerification().catch(() => false)) {
+              await handOff();
+              return;
+            }
+            if (!/timeout|timed out/i.test(String(error?.message || error))) throw error;
+            throw new Error('Slickdeals 搜索结果未加载（等待超时）');
+          }
           const current = new URL(await page.url());
           if (current.origin !== 'https://slickdeals.net' || current.searchParams.get('q') !== ${JSON.stringify(brand)} || current.searchParams.get('sort') !== 'recent')
             throw new Error('Slickdeals 未返回最新排序的品牌搜索页');
           const result = await page.evaluate(${snapshot.toString()});
           const count = result.heading.match(/\\(([\\d,]+)\\)\\s*$/);
-          if (!count) throw new Error('Slickdeals 需要访问验证或搜索页面未加载');
+          if (!count) throw new Error('Slickdeals 搜索结果格式未识别');
           const previous = ids.size;
           for (const card of result.cards) ids.add(card.id);
           if (Number(count[1].replaceAll(',','')) && ids.size === previous) throw new Error('Slickdeals 结果页没有返回新的帖子');
@@ -107,8 +147,19 @@ export async function collectSlickdeals(brand: string, signal: AbortSignal): Pro
     } catch(error) { out({error:String(error?.message || error).slice(0,200)}); }
   `;
   signal.throwIfAborted();
-  const result = parseEgoOutput(await runEgo(script, 75000, signal)) as {pages?:SearchPage[];error?:string};
+  const result = parseEgoOutput(await runEgo(script, mode === 'inspect' ? 25000 : 75000, signal)) as SlickdealsResult;
   signal.throwIfAborted();
-  if (result.error || !result.pages?.length) throw new Error(result.error || 'Slickdeals 站内查询没有返回结果');
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+export async function inspectSlickdeals(brand: string, signal: AbortSignal) {
+  await runSlickdeals(brand, 'inspect', signal);
+}
+
+export async function collectSlickdeals(brand: string, signal: AbortSignal, resume = false): Promise<OffsiteInput[]> {
+  const result = await runSlickdeals(brand, resume ? 'resume' : 'collect', signal);
+  if (result.needsVerification) throw new SlickdealsVerification();
+  if (!result.pages?.length) throw new Error('Slickdeals 站内查询没有返回结果');
   return result.pages.flatMap(page => parseSlickdeals(page,brand).rows);
 }

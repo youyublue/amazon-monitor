@@ -2,10 +2,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { BriefCoverage, BriefOffer, BriefPost, MorningBrief } from '../shared/offsite-brief.ts';
 import { offsiteActivity } from '../shared/offsite-activity.ts';
 import { recentReach } from './offsite-reach.ts';
-import type { SourceResult } from '../shared/offsite.ts';
+import { slickdealsSource, type SourceResult } from '../shared/offsite.ts';
 
 const day = 86_400_000;
 const usSites = new Set(['slickdeals.net','dealcatcher.com','freestufffinder.com','thefreebieguy.com','hip2save.com','9to5toys.com']);
+
+export function latestSlickdeals(db: DatabaseSync, brandId: number) {
+  const row = db.prepare(`SELECT r.id, s.value FROM offsite_runs r, json_each(r.details) s
+    WHERE r.brandId=? AND r.finishedAt IS NOT NULL AND json_extract(s.value,'$.source')=? ORDER BY r.id DESC LIMIT 1`).get(brandId,slickdealsSource);
+  return row ? { runId:Number(row.id), result:JSON.parse(String(row.value)) as SourceResult } : null;
+}
 
 function market(p: BriefPost) {
   const text = p.title + ' ' + p.evidence;
@@ -137,10 +143,25 @@ export function morningBrief(db: DatabaseSync, username: string, days?: number, 
     }
   }
   for (const [offer,key] of comparableOffers) offer.windowLow = lows.get(key)!;
-  const coverage = db.prepare(`SELECT b.id brandId,b.name brand,r.finishedAt at,r.status,r.details
-    FROM offsite_brands b LEFT JOIN offsite_runs r ON r.id=(SELECT MAX(id) FROM offsite_runs WHERE brandId=b.id AND finishedAt IS NOT NULL)
-    WHERE b.active=1 ORDER BY b.id`).all().map(r=>({brandId:Number(r.brandId),brand:String(r.brand),at:r.at as string|null,status:String(r.status||'pending'),
-      failed:(JSON.parse(String(r.details||'[]')) as SourceResult[]).filter(s=>s.error).map(s=>s.source)})) satisfies BriefCoverage[];
+  const coverage = db.prepare(`SELECT b.id brandId,b.name brand,r.id runId,r.finishedAt at,r.status,r.details
+    FROM offsite_brands b LEFT JOIN offsite_runs r ON r.id=(SELECT MAX(id) FROM offsite_runs WHERE brandId=b.id AND source IS NULL AND finishedAt IS NOT NULL)
+    WHERE b.active=1 ORDER BY b.id`).all().map(r=>{
+    const brandId = Number(r.brandId);
+    const slickdeals = latestSlickdeals(db,brandId);
+    const details = JSON.parse(String(r.details||'[]')) as SourceResult[];
+    if (slickdeals && slickdeals.runId > Number(r.runId)) {
+      const index = details.findIndex(s=>s.source===slickdealsSource);
+      if (index < 0) details.push(slickdeals.result);
+      else details[index] = slickdeals.result;
+    }
+    const failed = details.filter(s=>s.error).map(s=>s.source);
+    let status = String(r.status||'pending');
+    if (status==='completed' || status==='partial' || (status==='failed' && details.length)) {
+      status = !failed.length ? 'completed' : failed.length===details.length ? 'failed' : 'partial';
+    }
+    return {brandId,brand:String(r.brand),at:r.at as string|null,status,failed,
+      slickdealsIssue:slickdeals?.result.error ? slickdeals.result : null};
+  }) satisfies BriefCoverage[];
   return {since,until,cursor,offers:offers.sort((a,b)=>b.time.localeCompare(a.time)),coverage,unassigned:unassigned.size};
 }
 

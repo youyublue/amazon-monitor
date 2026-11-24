@@ -106,7 +106,7 @@ async function download(url: string, signal: AbortSignal) {
   }
   return Buffer.concat(blocks).toString('utf8');
 }
-export interface OffsiteSource { name: string; timeoutMs?: number; collect(brand: string, signal: AbortSignal): Promise<OffsiteInput[]> }
+export interface OffsiteSource { name: string; timeoutMs?: number; collect(brand: string, signal: AbortSignal, resume?: boolean): Promise<OffsiteInput[]> }
 function rss(name: string, makeUrl: (brand: string) => string, publisher?: string, usd = false): OffsiteSource {
   return { name, async collect(brand, signal) { return readFeed(await download(makeUrl(brand), signal), brand, name, publisher, usd); } };
 }

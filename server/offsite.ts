@@ -3,8 +3,8 @@ import type { Express } from 'express';
 import { postIdentity, postPlatform, type OffsiteBrand, type OffsiteEntry, type OffsiteInput, type OffsiteRun, type OffsiteView, type SourceResult } from '../shared/offsite.ts';
 import { offsiteActivity } from '../shared/offsite-activity.ts';
 import { recentReach } from './offsite-reach.ts';
-import { initBrief, markBriefRead, morningBrief } from './offsite-brief.ts';
-import { slickdealsSource } from './offsite-slickdeals.ts';
+import { initBrief, latestSlickdeals, markBriefRead, morningBrief } from './offsite-brief.ts';
+import { inspectSlickdeals, slickdealsSource, SlickdealsVerification } from './offsite-slickdeals.ts';
 import { offsiteSources, type OffsiteSource } from './offsite-sources.ts';
 import { ropvacnicExamples } from './offsite-ropvacnic.ts';
 
@@ -29,9 +29,10 @@ export class OffsiteMonitor {
         firstSeen TEXT NOT NULL, lastSeen TEXT NOT NULL, discovery TEXT NOT NULL, UNIQUE(brandId,identity));
       CREATE INDEX IF NOT EXISTS offsite_offer ON offsite_entries(brandId,code,currency,amount);
       CREATE TABLE IF NOT EXISTS offsite_runs (id INTEGER PRIMARY KEY, brandId INTEGER NOT NULL REFERENCES offsite_brands(id), startedAt TEXT NOT NULL,
-        finishedAt TEXT, status TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]');
+        finishedAt TEXT, status TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]', source TEXT);
       CREATE INDEX IF NOT EXISTS offsite_runs_brand ON offsite_runs(brandId,id);
     `);
+    if (!db.prepare('PRAGMA table_info(offsite_runs)').all().some(c => c.name === 'source')) db.exec('ALTER TABLE offsite_runs ADD COLUMN source TEXT');
     initBrief(db);
     db.prepare("UPDATE offsite_runs SET status='interrupted',finishedAt=? WHERE status='running'").run(new Date().toISOString());
     db.exec('BEGIN');
@@ -119,31 +120,46 @@ export class OffsiteMonitor {
         AND (a.publishedAt IS NULL OR b.publishedAt IS NULL OR abs(julianday(a.publishedAt)-julianday(b.publishedAt))<=30)) AS related
       FROM offsite_entries a WHERE a.brandId=? ORDER BY a.publishedAt IS NULL, a.publishedAt DESC, a.id DESC`).all(brandId) as unknown as (Omit<OffsiteEntry,'activity'|'engagement'> & {reach: string})[];
     const now = new Date();
-    const runs = this.db.prepare('SELECT id,startedAt,finishedAt,status,details FROM offsite_runs WHERE brandId=? ORDER BY id DESC LIMIT 40').all(brandId)
+    const runs = this.db.prepare('SELECT id,startedAt,finishedAt,status,details,source FROM offsite_runs WHERE brandId=? ORDER BY id DESC LIMIT 40').all(brandId)
       .map(r => ({ ...r, details: JSON.parse(String(r.details)) })) as unknown as OffsiteRun[];
+    const slickdeals = brandId === null ? null : latestSlickdeals(this.db, brandId);
     return { brands, brandId, entries: entries.map(({reach,...entry}) => ({
       ...entry, activity:offsiteActivity(entry.platform,entry.evidence,now), engagement:JSON.parse(reach),
-    })), runs, busy: Boolean(this.task) };
+    })), runs, busy: Boolean(this.task), slickdealsIssue: slickdeals?.result.error ? slickdeals.result : null };
   }
-  scan(id: number) {
+  private availableBrand(id: number) {
     const brand = this.brand(id);
     if (!brand.active) throw new Error('请先恢复这个品牌的监控');
     if (this.task) throw new Error('已有站外推广采集在运行');
-    const run = Number(this.db.prepare("INSERT INTO offsite_runs(brandId, startedAt,status) VALUES (?,?,'running')").run(id,new Date().toISOString()).lastInsertRowid);
+    return brand;
+  }
+  async inspect(id: number) {
+    const brand = this.availableBrand(id);
     this.controller = new AbortController();
-    this.task = this.collect(run, brand, this.controller.signal).catch(error => {
+    const opening = inspectSlickdeals(brand.name, this.controller.signal);
+    this.task = opening.catch(() => {}).finally(() => { this.task = null; this.controller = undefined; });
+    await opening;
+  }
+  scan(id: number, retrySlickdeals = false) {
+    const brand = this.availableBrand(id);
+    const sources = retrySlickdeals ? this.sources.filter(s => s.name === slickdealsSource) : this.sources;
+    if (retrySlickdeals && !sources.length) throw new Error('Slickdeals 采集来源未启用');
+    const run = Number(this.db.prepare("INSERT INTO offsite_runs(brandId, startedAt,status,source) VALUES (?,?,'running',?)")
+      .run(id,new Date().toISOString(),retrySlickdeals ? slickdealsSource : null).lastInsertRowid);
+    this.controller = new AbortController();
+    this.task = this.collect(run, brand, this.controller.signal, sources, retrySlickdeals).catch(error => {
       console.error('站外推广保存失败', error instanceof Error ? error.message : error);
       this.db.prepare("UPDATE offsite_runs SET status='failed',finishedAt=? WHERE id=?").run(new Date().toISOString(),run);
     }).finally(() => { this.task = null; this.controller = undefined; });
     return run;
   }
-  private async collect(run: number, brand: OffsiteBrand, stop: AbortSignal) {
+  private async collect(run: number, brand: OffsiteBrand, stop: AbortSignal, sources: OffsiteSource[], retrySlickdeals: boolean) {
     const results: SourceResult[] = [];
-    for (const source of this.sources) {
+    for (const source of sources) {
       if (stop.aborted) break;
       const result: SourceResult = { source: source.name, found: 0, added: 0 };
       try {
-        const rows = await source.collect(brand.name, AbortSignal.any([stop, AbortSignal.timeout(source.timeoutMs ?? 18_000)]));
+        const rows = await source.collect(brand.name, AbortSignal.any([stop, AbortSignal.timeout(source.timeoutMs ?? 18_000)]), retrySlickdeals);
         const byPost = new Map(rows.map(row => [postIdentity(row.url), row]));
         this.db.exec('BEGIN');
         try {
@@ -151,7 +167,11 @@ export class OffsiteMonitor {
           this.db.exec('COMMIT');
         } catch (error) { this.db.exec('ROLLBACK'); result.added = 0; throw error; }
         result.found = byPost.size;
-      } catch (error) { result.error = error instanceof Error ? error.message.slice(0,180) : '采集失败'; }
+      } catch (error) {
+        if (stop.aborted) break;
+        result.error = error instanceof Error ? error.message.slice(0,180) : '采集失败';
+        if (error instanceof SlickdealsVerification) result.needsVerification = true;
+      }
       results.push(result);
       this.db.prepare('UPDATE offsite_runs SET details=? WHERE id=?').run(JSON.stringify(results),run);
     }
@@ -163,7 +183,7 @@ export class OffsiteMonitor {
     if (this.timer) return;
     const tick = () => {
       if (this.task) return;
-      const due = this.db.prepare(`SELECT b.id, MAX(r.startedAt) AS last FROM offsite_brands b LEFT JOIN offsite_runs r ON r.brandId=b.id
+      const due = this.db.prepare(`SELECT b.id, MAX(r.startedAt) AS last FROM offsite_brands b LEFT JOIN offsite_runs r ON r.brandId=b.id AND r.source IS NULL
         WHERE b.active=1 GROUP BY b.id HAVING last IS NULL OR last<=? ORDER BY last,b.id LIMIT 1`).get(new Date(Date.now()-sixHours).toISOString());
       if (due) this.scan(Number(due.id));
     };
@@ -186,7 +206,8 @@ export function offsiteApi(app: Express, monitor: OffsiteMonitor) {
   app.get('/api/offsite',(req,res) => res.json(monitor.view(req.query.brandId === undefined ? undefined : Number(req.query.brandId))));
   app.post('/api/offsite/brands',(req,res) => res.json({id:monitor.addBrand(req.body?.name)}));
   app.patch('/api/offsite/brands/:id',(req,res) => { monitor.setActive(Number(req.params.id),req.body?.active); res.json({ok:true}); });
-  app.post('/api/offsite/scan',(req,res) => res.status(202).json({id:monitor.scan(Number(req.body?.brandId))}));
+  app.post('/api/offsite/scan',(req,res) => res.status(202).json({id:monitor.scan(Number(req.body?.brandId),req.body?.slickdealsOnly === true)}));
+  app.post('/api/offsite/slickdeals/inspect',async (req,res) => { await monitor.inspect(Number(req.body?.brandId)); res.json({ok:true}); });
   app.post('/api/offsite/entries',(req,res) => {
     const body = req.body || {};
     const brand = monitor.brand(Number(body.brandId));

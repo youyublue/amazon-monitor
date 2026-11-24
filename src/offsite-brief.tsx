@@ -88,6 +88,7 @@ export function MorningReport({ onLogs, onRecord }: {
   const unpriced = current.filter(o=>!o.price);
   const late = data?.offers.filter(o=>o.kind==='older'||o.kind==='discovered') || [];
   const coverage = data?.coverage || [];
+  const slickdealsIssues = coverage.filter(item=>item.slickdealsIssue);
   function openRecord(post: BriefPost) {
     const brand = coverage.find(item => item.brand === post.brand);
     if (brand) onRecord(brand.brandId, post.entryId);
@@ -103,7 +104,14 @@ export function MorningReport({ onLogs, onRecord }: {
     {readError && <p role="status" className="brief-note">{readError}</p>}
     {error && <p role="alert">{error} <button className="text-button" onClick={()=>setRevision(n=>n+1)}>重试</button></p>}
     {!data && !error && <p className="empty-message">正在读取晨报…</p>}
-    {data && <><details className="brief-coverage"><summary>{coverage.length} 个监控品牌 · {incomplete.length ? incomplete.length+' 个品牌的采集有缺口' : '最近采集均已完成'}</summary>
+    {data && <>
+      {slickdealsIssues.length>0 && <div className="offsite-source-alert">
+        <strong>Slickdeals 采集有缺口</strong>
+        <div className="offsite-source-actions">{slickdealsIssues.map(c=><button key={c.brandId} type="button" className="offsite-inline" onClick={()=>onLogs(c.brandId)}>
+          {c.brand} · {c.slickdealsIssue?.needsVerification ? '待人工验证' : '查看并处理'}
+        </button>)}</div>
+      </div>}
+      <details className="brief-coverage"><summary>{coverage.length} 个监控品牌 · {incomplete.length ? incomplete.length+' 个品牌的采集有缺口' : '最近采集均已完成'}</summary>
       {coverage.map(c=><div key={c.brand}><b>{c.brand}</b> · {c.at ? timestamp(c.at) : '尚未完成采集'} {c.at && Date.parse(data.until)-Date.parse(c.at)>8*3600000 ? ' · 超过 8 小时未更新' : ''} {c.failed.length ? ' · 失败来源 '+c.failed.join('、') : c.status==='interrupted'?' · 中断':''}
         <button className="text-button" onClick={()=>onLogs(c.brandId)}>采集日志</button></div>)}</details>
       {priced.length ? <OfferTable offers={priced} onPost={openRecord}/> : <p className="empty-message">{unpriced.length ? '本期发现了推广帖，原帖价格待确认。' : '这段时间已采到的美国帖子中，暂无新发布或报价更新。'}</p>}

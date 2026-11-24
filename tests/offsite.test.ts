@@ -5,6 +5,7 @@ import { OffsiteMonitor } from '../server/offsite.ts';
 import { offerPrice, readFeed, readTelegram } from '../server/offsite-sources.ts';
 import { postIdentity } from '../shared/offsite.ts';
 import { permissionFor } from '../server/auth.ts';
+import { SlickdealsVerification, slickdealsSource } from '../server/offsite-slickdeals.ts';
 
 test('original post IDs survive tracking and mobile versions; separate publications remain distinct', () => {
   assert.equal(postIdentity('https://m.facebook.com/permalink.php?id=123&story_fbid=45&fbclid=xy'), postIdentity('https://www.facebook.com/123/posts/45'));
@@ -55,8 +56,50 @@ test('repeat scans, cross-posts, failed source and restart preserve evidence and
   db.close();
 });
 
+test('Slickdeals verification is actionable and a successful retry preserves other sources and the full scan schedule', async () => {
+  const db = new DatabaseSync(':memory:');
+  let requireVerification = true;
+  let otherCalls = 0;
+  const monitor = new OffsiteMonitor(db,[
+    {name:slickdealsSource,collect:async (_brand,_signal,resume)=>{
+      assert.equal(resume,!requireVerification);
+      if (requireVerification) throw new SlickdealsVerification();
+      return [];
+    }},
+    {name:'Another source',collect:async ()=>{otherCalls++; throw new Error('HTTP 503');}},
+  ]);
+  try {
+    monitor.scan(1);
+    await monitor.idle();
+    assert.equal(monitor.view(1).slickdealsIssue?.needsVerification,true);
+    const before = monitor.brief('tester',1).coverage[0];
+    assert.equal(before.slickdealsIssue?.needsVerification,true);
+
+    requireVerification = false;
+    monitor.scan(1,true);
+    await monitor.idle();
+    const view = monitor.view(1);
+    assert.equal(otherCalls,1);
+    assert.equal(view.slickdealsIssue,null);
+    assert.deepEqual(view.runs[0].details.map(source=>source.source),[slickdealsSource]);
+    assert.equal(view.runs[0].source,slickdealsSource);
+    assert.equal(view.runs[1].details[0].needsVerification,true);
+    const after = monitor.brief('tester',1).coverage[0];
+    assert.equal(after.at,before.at);
+    assert.deepEqual(after.failed,['Another source']);
+    assert.equal(after.status,'partial');
+
+    db.exec("UPDATE offsite_runs SET startedAt='2000-01-01T00:00:00.000Z' WHERE source IS NULL");
+    requireVerification = true;
+    monitor.start();
+    await monitor.idle();
+    assert.equal(otherCalls,2);
+    assert.equal(permissionFor('POST','/api/offsite/slickdeals/inspect',{}),'collect');
+  } finally {await monitor.stop(); db.close();}
+});
+
 test('Slickdeals matches the requested brand, prefers title cents, and stores the original zoned publication time', async () => {
-  const { parseSlickdeals, slickdealsSource } = await import('../server/offsite-slickdeals.ts');
+  const { parseSlickdeals } = await import('../server/offsite-slickdeals.ts');
   const card = { id:'20234280',url:'/f/20234280-ropvacnic-robot?src=SDSearch',title:'ROPVACNIC Robot Vacuum $59.99',price:'$60',
     posted:'Oct 31, 2026 6:54 AM', iso:'2026-10-30T15:54:35-07:00', badge:'Expired',votes:'+4',comments:'1' };
   const brand = 'ROPVACNIC';

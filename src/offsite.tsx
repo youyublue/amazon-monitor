@@ -31,6 +31,7 @@ function RunHistory({ runs }: { runs: OffsiteView['runs'] }) {
     <summary>
       <span>{timestamp(run.startedAt)}</span>
       <span className={run.status === 'partial' || run.status === 'failed' ? 'warning-text' : ''}>{runLabels[run.status] || run.status}</span>
+      {run.source && <span>仅重试 Slickdeals</span>}
       <span className="offsite-run-total">新增 {run.details.reduce((n, source) => n + source.added, 0)} 条</span>
     </summary>
     {run.details.length ? <ul>{run.details.map(source => <li key={source.source}>
@@ -257,8 +258,42 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
       {section === 'queries' && <div className="offsite-queries"><p className="muted small">点击搜索词，在 Google 查看公开结果。</p>
         <ul>{offsiteQueries(brand.name).map(item => <li key={item.query}><a href={`https://www.google.com/search?q=${encodeURIComponent(item.query)}`} target="_blank" rel="noreferrer"><b>{item.label}</b><span>{item.query}</span><i aria-hidden="true">↗</i></a></li>)}</ul>
       </div>}
-      {section === 'runs' && <RunHistory runs={view.runs}/>}
+      {section === 'runs' && <>
+        {view.slickdealsIssue && <SlickdealsIssue key={brand.id} issue={view.slickdealsIssue} canCollect={Boolean(permissions?.collect && brand.active)}
+          busy={view.busy || saving} onInspect={async () => { await save('/api/offsite/slickdeals/inspect','POST',{brandId:brand.id}); }}
+          onRetry={() => act(() => save('/api/offsite/scan','POST',{brandId:brand.id,slickdealsOnly:true}))}/>}
+        <RunHistory runs={view.runs}/>
+      </>}
     </>}
     </section>
+  </div>;
+}
+
+function SlickdealsIssue({ issue, canCollect, busy, onInspect, onRetry }: {
+  issue: NonNullable<OffsiteView['slickdealsIssue']>; canCollect: boolean; busy: boolean;
+  onInspect: () => Promise<void>; onRetry: () => Promise<void>;
+}) {
+  const [opening,setOpening] = useState(false);
+  const [opened,setOpened] = useState(false);
+  const [error,setError] = useState('');
+  return <div className="offsite-source-alert">
+    <strong>{issue.needsVerification ? 'Slickdeals 等待人工验证' : 'Slickdeals 采集未完成'}</strong>
+    {!issue.needsVerification && <p>{issue.error}</p>}
+    {canCollect && <>
+      <p>在运行监控的 Mac 上检查 ego-lite 的 Slickdeals 采集窗口。页面要求验证时，请手动完成后再重试。</p>
+      <div className="offsite-source-actions">
+        <button type="button" className="button small-button" disabled={busy || opening} onClick={async ()=>{
+          setOpening(true); setError('');
+          try { await onInspect(); setOpened(true); }
+          catch (e) { setError((e as Error).message); }
+          finally { setOpening(false); }
+        }}>{opening ? '正在打开…' : '打开采集窗口'}</button>
+        <button type="button" className="button small-button" disabled={busy || opening} onClick={()=>{
+          setOpened(false); setError(''); void onRetry();
+        }}>{busy ? '采集中…' : '仅重试 Slickdeals'}</button>
+      </div>
+      {opened && <p role="status">采集窗口已交给你。看到搜索结果后，可以点击「仅重试 Slickdeals」。</p>}
+      {error && <p role="alert">{error}</p>}
+    </>}
   </div>;
 }

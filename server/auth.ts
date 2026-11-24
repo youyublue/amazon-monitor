@@ -37,7 +37,7 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (/^\/api\/offsite\/brands\/\d+$/.test(p)) return 'edit';
   if (method === 'PUT' && p === '/api/logistics/book') return 'edit';
   if (method === 'POST' && p === '/api/logistics/sync') return 'collect';
-  if (p === '/api/offsite/scan') return 'collect';
+  if (p === '/api/offsite/scan' || p === '/api/offsite/slickdeals/inspect') return 'collect';
   if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[a-z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';

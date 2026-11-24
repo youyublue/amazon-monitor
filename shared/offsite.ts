@@ -37,13 +37,15 @@ export interface OffsiteEntry {
   discovery: string;
 }
 export interface OffsiteBrand { id: number; name: string; active: boolean }
-export interface SourceResult { source: string; found: number; added: number; error?: string }
+export const slickdealsSource = 'Slickdeals · 站内最新';
+export interface SourceResult { source: string; found: number; added: number; error?: string; needsVerification?: boolean }
 export interface OffsiteRun {
-  id: number; startedAt: string; finishedAt: string | null;
+  id: number; startedAt: string; finishedAt: string | null; source: string | null;
   status: 'running' | 'completed' | 'partial' | 'failed' | 'interrupted'; details: SourceResult[];
 }
 export interface OffsiteView {
   brands: OffsiteBrand[]; brandId: number | null; entries: OffsiteEntry[]; runs: OffsiteRun[]; busy: boolean;
+  slickdealsIssue: SourceResult | null;
 }
 
 export function slickdealsUrl(brand: string, page = 1) {

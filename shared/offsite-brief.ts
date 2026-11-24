@@ -1,4 +1,5 @@
 import type { OffsiteActivity, OffsiteEngagement } from './offsite-activity.ts';
+import type { SourceResult } from './offsite.ts';
 
 export interface BriefPost {
   entryId: number;
@@ -37,6 +38,7 @@ export interface BriefCoverage {
   at: string | null;
   status: string;
   failed: string[];
+  slickdealsIssue: SourceResult | null;
 }
 export interface MorningBrief {
   since: string;
