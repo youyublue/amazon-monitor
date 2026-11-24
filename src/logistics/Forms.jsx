@@ -107,7 +107,7 @@ export function BatchForm({book,batch,day,asOf,saving,save,close}) {
       <DestinationPicker warehouses={book.warehouses} value={l.warehouse} onChange={value=>line(i,'warehouse',value)}/>
       <label>机型<input required list="known-models" value={l.model} onChange={e=>line(i,'model',e.target.value)} placeholder="X1000"/></label>
       <label>运输状态<select value={l.stage ?? 'unknown'} onChange={e=>line(i,'stage',e.target.value)}>{Object.entries(transitStages).map(([key,name])=><option value={key} key={key}>{name}</option>)}</select></label>
-      <label>{l.lx?'领星申报量':'发货台数'}<input required type="number" min="1" value={l.qty} onChange={e=>line(i,'qty',e.target.value)}/></label>
+      <label>{l.lx?'领星申报量':'发货台数'}<input required type="number" min={l.lx?.declared===0&&l.lx?.received>0?0:1} value={l.qty} onChange={e=>line(i,'qty',e.target.value)}/></label>
       <label>累计已收<input required type="number" min="0" max={Math.max(Number(l.qty),l.lx?.received||0)} value={l.received} onChange={e=>line(i,'received',e.target.value)}/></label>
       <label>累计上架<input type="number" min="0" max={l.received} value={l.listed ?? ''} placeholder="待确认" onChange={e=>line(i,'listed',e.target.value)}/></label>
       <button type="button" aria-label={'移除第 '+(i+1)+' 行'} disabled={draft.lines.length===1} onClick={()=>setDraft({...draft,lines:draft.lines.filter((_,n)=>n!==i)})}>×</button></div>

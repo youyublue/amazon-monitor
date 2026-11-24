@@ -33,16 +33,19 @@ export function saveLingxingConfig(dataDir: string, config: { url: string; key: 
 }
 
 // Only reading tools are ever called from here.
-const readTools = new Set(['get_my_sids', 'query_product_performance_asin_lists', 'get_multi_platform_shop_list', 'platform_walmart_product_analysis_list', 'platform_v2_page_list']);
+const readTools = new Set(['get_my_sids', 'query_product_performance_asin_lists', 'get_multi_platform_shop_list', 'platform_walmart_product_analysis_list', 'platform_v2_page_list', 'get_fba_shipment_list', 'get_fba_stock_list']);
 
 export class LingXing implements SalesClient {
   private session: string | null = null; private id = 0; private searched = new Set<string>();
   private config: { url: string; key: string }; private fetchImpl: typeof fetch;
-  constructor(config: { url: string; key: string }, fetchImpl: typeof fetch = fetch) { this.config = config; this.fetchImpl = fetchImpl; }
+  private readonly signal?: AbortSignal;
+  constructor(config: { url: string; key: string }, fetchImpl: typeof fetch = fetch, signal?: AbortSignal) { this.config = config; this.fetchImpl = fetchImpl; this.signal = signal; }
   private async rpc(method: string, params: unknown, notify = false): Promise<any> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Mcp-Key': this.config.key };
     if (this.session) headers['Mcp-Session-Id'] = this.session;
-    const response = await this.fetchImpl(this.config.url, { method: 'POST', headers, body: JSON.stringify(notify ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id: ++this.id, method, params }), signal: AbortSignal.timeout(60000) });
+    const timeout = AbortSignal.timeout(60000);
+    const signal = this.signal ? AbortSignal.any([this.signal, timeout]) : timeout;
+    const response = await this.fetchImpl(this.config.url, { method: 'POST', headers, body: JSON.stringify(notify ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id: ++this.id, method, params }), signal });
     if (response.status === 401 || response.status === 403) throw new Error('领星密钥无效或已过期，请在“采集设置”里更新');
     this.session = response.headers.get('mcp-session-id') || this.session;
     const text = await response.text();

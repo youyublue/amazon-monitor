@@ -16,7 +16,7 @@ export function groups(rows, key) {
   return [...result];
 }
 export const transitStages = {
-  preparing:'待发货', atDock:'已送达待接收', fcReceiving:'亚马逊接收中', cancelled:'已取消', unknown: '运输状态待确认', sailing: '运输中', awaitingClearance:'等待清关', clearance: '清关中',
+  preparing:'待发货', atDock:'已送达待接收', fcReceiving:'亚马逊接收中', cancelled:'已取消', closed:'已关闭未收齐', unknown: '运输状态待确认', sailing: '运输中', awaitingClearance:'等待清关', clearance: '清关中',
   cleared: '已清关', dispatch: '发往仓库'
 };
 export const stages = {
@@ -25,7 +25,7 @@ export const stages = {
 export function stageTotals(rows) {
   const totals = Object.fromEntries(Object.keys(stages).map(key => [key, 0]));
   for (const row of rows) {
-    totals[row.stage] += row.left + row.pending + row.dock + row.cancelled;
+    totals[row.stage] += row.left + row.pending + row.dock + row.cancelled + row.closed;
     if (row.listed == null) totals.unverified += row.received;
     else {
       totals.received += row.received - row.listed;
@@ -52,8 +52,9 @@ export function enrich(book, day) {
     const pending=line.stage==='preparing'?outstanding:0;
     const dock=['atDock','fcReceiving'].includes(line.stage)?outstanding:0;
     const cancelled=line.stage==='cancelled'?outstanding:0;
+    const closed=line.stage==='closed'?outstanding:0;
     return {...line,seaForecast:forecast,etaConflict,batch:batch.id, name:batch.name, date:batch.date, shipped, days:w.days, address:w.address, region:w.region, warehouseKind:w.kind, warehouseName:warehouseName(w), eta, etaEnd,
-      stage:line.stage ?? 'unknown', left:outstanding-pending-dock-cancelled,pending,dock,cancelled,remaining:eta?daysBetween(day,eta):null};
+      stage:line.stage ?? 'unknown', left:outstanding-pending-dock-cancelled-closed,pending,dock,cancelled,closed,remaining:eta?daysBetween(day,eta):null};
   }));
 }
 export function validate(book, day) {
@@ -84,7 +85,9 @@ export function validate(book, day) {
     const pairs = new Set();
     for (const l of b.lines) {
       if (!l || !text(l.shipment) || !warehouses.has(l.warehouse) || !text(l.model)) throw Error('请填写货件号、目的仓和机型。');
-      if (!Number.isSafeInteger(l.qty) || l.qty<1 || !Number.isSafeInteger(l.received) || l.received<0 || (l.received>l.qty && !(l.lx?.received===l.received && l.lx?.declared===l.qty))) throw Error('发货量须为正整数，累计收货量应在 0 至发货量之间。');
+      const reportedCounts=l.lx?.received===l.received && l.lx?.declared===l.qty;
+      const zeroDeclared=l.qty===0 && l.received>0 && reportedCounts;
+      if (!Number.isSafeInteger(l.qty) || (l.qty<1 && !zeroDeclared) || !Number.isSafeInteger(l.received) || l.received<0 || (l.received>l.qty && !reportedCounts)) throw Error('发货量须为正整数，累计收货量应在 0 至发货量之间。');
       if (l.listed != null && (!Number.isSafeInteger(l.listed) || l.listed < 0 || l.listed > l.received)) throw Error('累计上架量不能超过累计收货量。');
       if (l.stage != null && !Object.hasOwn(transitStages, l.stage)) throw Error('货件运输状态无效。');
       if (l.lx != null) {

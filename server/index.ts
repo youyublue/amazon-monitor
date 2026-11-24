@@ -28,6 +28,7 @@ import { ReviewQueue } from './review-queue.ts';
 import { ReviewImageWorker } from './review-images.ts';
 import { reviewApi } from './review-api.ts';
 import { LogisticsStore, logisticsApi } from './logistics.ts';
+import { LogisticsSync } from './logistics-sync.ts';
 import { OffsiteMonitor, offsiteApi } from './offsite.ts';
 import { SalesStore } from './sales.ts';
 import { SalesSync } from './sales-sync.ts';
@@ -65,6 +66,10 @@ queue.otherBusy = () => Boolean(reviews.activeRun() || reviewQueue.processing);
 const reviewEvents = new ReviewEvents(store.db, reviews); reviewQueue.events = reviewEvents;
 const offsite = new OffsiteMonitor(store.db);
 const logistics = new LogisticsStore(store.db);
+const logisticsSync = new LogisticsSync({ store: logistics, configured: () => Boolean(lingxingConfig(dataDir)), client: signal => {
+  const config = lingxingConfig(dataDir);
+  return config ? new LingXing(config, fetch, signal) : null;
+} });
 const sales = new SalesStore(store.db);
 const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => salesProducts(store), rules: () => sales.rules(), client: () => { const config = lingxingConfig(dataDir); return config ? new LingXing(config) : null; } });
 const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
@@ -265,7 +270,7 @@ app.get('/api/export', async (req, res) => {
 });
 reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEvents, syncCatalog);
 offsiteApi(app, offsite);
-logisticsApi(app, logistics);
+logisticsApi(app, logistics, logisticsSync);
 salesApi(app, { store, reviews, sales, sync: salesSync, dataDir });
 aliexpressApi(app, aliStore, aliQueue, dataDir);
 app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {
@@ -296,7 +301,7 @@ const onListening = () => {
   syncCatalog();
   // Every new product is checked once, however it was added.
   try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
-  queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start();
+  queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start(); logisticsSync.start();
   setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref();
 };
 const server = app.listen(port, access.host, onListening);
@@ -308,5 +313,5 @@ const onServerError = (error: Error) => { console.error('启动失败：', error
 server.on('error', onServerError);
 localServer?.on('error', onServerError);
 let exiting = false;
-async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([offsite.stop(), queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
+async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([offsite.stop(), queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop(), logisticsSync.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

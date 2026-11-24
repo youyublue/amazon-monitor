@@ -1,7 +1,10 @@
 import { json, type Express } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { today, validate } from '../shared/logistics/ledger.js';
-import type { LogisticsBook, LogisticsSnapshot } from '../shared/logistics/types.ts';
+import type { LogisticsSync } from './logistics-sync.ts';
+import type { LogisticsBook, LogisticsSnapshot, LogisticsSyncStatus } from '../shared/logistics/types.ts';
+
+type SyncState = Pick<LogisticsSyncStatus, 'lastAttempt' | 'lastSuccess' | 'error'>;
 
 export class LogisticsStore {
   private readonly db: DatabaseSync;
@@ -15,6 +18,7 @@ export class LogisticsStore {
         updatedAt TEXT,
         book TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO logistics_book(id, revision, book)
       VALUES (1, 0, '{"warehouses":[],"batches":[]}');
     `);
@@ -23,6 +27,15 @@ export class LogisticsStore {
   read(): LogisticsSnapshot {
     const row = this.db.prepare('SELECT revision, updatedAt, book FROM logistics_book WHERE id=1').get()!;
     return { revision: Number(row.revision), updatedAt: row.updatedAt as string | null, book: JSON.parse(String(row.book)) };
+  }
+
+  syncState(): SyncState {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='logistics-sync'").get();
+    return row ? JSON.parse(String(row.value)) as SyncState : { lastAttempt: null, lastSuccess: null, error: null };
+  }
+
+  setSyncState(state: SyncState) {
+    this.db.prepare("INSERT INTO meta VALUES ('logistics-sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
   }
 
   save(revision: number, book: unknown): LogisticsSnapshot | null {
@@ -36,12 +49,14 @@ export class LogisticsStore {
   }
 }
 
-export function logisticsApi(app: Express, store: LogisticsStore) {
+export function logisticsApi(app: Express, store: LogisticsStore, sync: LogisticsSync) {
   app.get('/api/logistics/book', (_req, res) => res.json(store.read()));
+  app.get('/api/logistics/sync', (_req, res) => res.json(sync.status()));
+  app.post('/api/logistics/sync', (_req, res) => { sync.refresh(); res.status(202).json(sync.status()); });
   app.put('/api/logistics/book', json({limit: '2mb'}), (req, res) => {
     const saved = store.save(req.body?.revision, req.body?.book);
     if (!saved) {
-      res.status(409).json({error: '台账已在其他页面更新。请先导出当前页面的台账，重新加载后再核对。'});
+      res.status(409).json({error: '台账已更新。请核对当前修改，再重新加载台账后保存。'});
       return;
     }
     res.json(saved);

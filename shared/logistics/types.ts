@@ -1,7 +1,72 @@
+export interface LogisticsWarehouse {
+  code: string;
+  region?: string;
+  kind?: string;
+  address: string;
+  days: number;
+  seaDays?: number;
+  [key: string]: unknown;
+}
+
+export interface LogisticsShipmentItem {
+  sku: string;
+  msku: string;
+  decl: number;
+  rec: number;
+  local: number;
+}
+
+export interface LogisticsShipmentSource {
+  sid?: number;
+  shop?: string;
+  plan?: string;
+  status?: string;
+  created?: string;
+  shipped?: string;
+  warehouse?: string;
+  windowStart?: string;
+  windowEnd?: string;
+  declared?: number;
+  received?: number;
+  items?: LogisticsShipmentItem[];
+  [key: string]: unknown;
+}
+
+export interface LogisticsLine {
+  shipment: string;
+  warehouse: string;
+  model: string;
+  stage?: string;
+  qty: number;
+  received: number;
+  listed?: number | null;
+  lx?: LogisticsShipmentSource;
+  [key: string]: unknown;
+}
+
+export interface LogisticsBatch {
+  id: string;
+  name: string;
+  date: string;
+  lines: LogisticsLine[];
+  [key: string]: unknown;
+}
+
+export interface LogisticsInventoryRow {
+  id: number;
+  sid: number;
+  store: string;
+  sku: string;
+  msku: string;
+  available: number;
+  reserved: number;
+  unsellable: number;
+}
+
 export interface LogisticsBook {
-  warehouses: Record<string, unknown>[];
-  batches: Record<string, unknown>[];
-  inventory?: { market: 'US'; date: string; rows: Record<string, unknown>[] };
+  warehouses: LogisticsWarehouse[];
+  batches: LogisticsBatch[];
+  inventory?: { market: 'US'; date: string; rows: LogisticsInventoryRow[] };
   lingxing?: Record<string, unknown>;
 }
 
@@ -9,4 +74,14 @@ export interface LogisticsSnapshot {
   book: LogisticsBook;
   revision: number;
   updatedAt: string | null;
+}
+
+export const logisticsSyncTime = '07:30';
+
+export interface LogisticsSyncStatus {
+  configured: boolean;
+  busy: boolean;
+  lastAttempt: string | null;
+  lastSuccess: string | null;
+  error: string | null;
 }
