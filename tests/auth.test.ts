@@ -158,6 +158,39 @@ test('role display names and tab access persist independently of operation permi
   } finally { store.close(); }
 });
 
+test('a custom role has independent grants and remains assignable after a restart', async () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    const emptyRole = accounts.addRole('仓库助理');
+    assert.ok(Object.values(accounts.roleAccess()[emptyRole].tabs).every(value => !value));
+    const role = accounts.addRole('  物流专员  ', { logistics: true });
+    assert.ok(Object.values(accounts.rolePermissions()[role]).every(value => !value));
+    assert.throws(() => accounts.addRole('物流专员'), /已被使用/);
+    assert.throws(() => accounts.addRole('错误标签', { invalid: true }), /格式错误/);
+    assert.equal(accounts.canAssign({ role: 'super_admin' }, role), true);
+    assert.equal(accounts.canAssign({ role: 'admin' }, role), false);
+    await accounts.add('qa-logistics', 'test1234', role);
+    await accounts.add('qa-member', 'test1234', 'member');
+    const login = await accounts.login('qa-logistics', 'test1234');
+    assert.equal(login?.role, role);
+    const token = accounts.createSession('qa-logistics');
+    accounts.setRolePermissions(role, { edit: true, accounts: true });
+    accounts.setRoleAccess(role, { label: '物流组' });
+    const reopened = new Accounts(store.db);
+    assert.equal(Object.hasOwn(reopened.roleAccess(), role), true);
+    assert.deepEqual(reopened.roleAccess()[role], { label: '物流组', tabs: { overview: false, reviews: false, sales: false, offsite: false, logistics: true } });
+    assert.equal(reopened.allowed(role, 'edit'), true);
+    assert.equal(reopened.allowed(role, 'accounts'), false);
+    assert.equal(reopened.allowed(role, 'unknown'), false);
+    assert.equal(reopened.session(token)?.role, role);
+    assert.equal(reopened.canManage({ username: 'qa-admin', role: 'admin' }, 'qa-logistics'), false);
+    reopened.setRole('qa-member', role);
+    assert.equal((await reopened.login('qa-member', 'test1234'))?.role, role);
+    assert.equal(reopened.rolePermissions().member.export, true);
+    assert.throws(() => reopened.setRole('qa-member', 'role_invalid'), /角色不存在/);
+  } finally { store.close(); }
+});
+
 test('module routes and images belong to the appropriate tabs', () => {
   for (const [path, tab] of [
     ['/api/dashboard', 'overview'], ['/API/EXPORT/', 'overview'], ['/api/aliexpress/shots/1', 'overview'],

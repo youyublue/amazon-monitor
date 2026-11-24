@@ -7,7 +7,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Accounts, roleLabels, roles, type Role } from '../server/auth.ts';
+import { Accounts } from '../server/auth.ts';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR ? path.resolve(process.env.MONITOR_DATA_DIR) : path.join(project, 'data');
@@ -42,10 +42,11 @@ async function askPassword() {
 try {
   if (command === 'list') {
     const rows = accounts.list();
-    console.log(rows.length ? rows.map(a => `${a.username}\t${roleLabels[a.role]}${a.disabled ? '（已停用）' : ''}\t创建于 ${a.createdAt.slice(0, 10)}\t上次登录 ${a.lastLoginAt ? a.lastLoginAt.slice(0, 16).replace('T', ' ') : '—'}`).join('\n') : '还没有账号');
-  } else if (command === 'add' && username && roles.includes(role as Role)) {
-    await accounts.add(username, await askPassword(), role as Role);
-    console.log(`已创建账号 ${username}（${roleLabels[role as Role]}）`);
+    const labels = accounts.roleAccess();
+    console.log(rows.length ? rows.map(a => `${a.username}\t${labels[a.role]?.label ?? a.role}${a.disabled ? '（已停用）' : ''}\t创建于 ${a.createdAt.slice(0, 10)}\t上次登录 ${a.lastLoginAt ? a.lastLoginAt.slice(0, 16).replace('T', ' ') : '—'}`).join('\n') : '还没有账号');
+  } else if (command === 'add' && username && accounts.hasRole(role)) {
+    await accounts.add(username, await askPassword(), role);
+    console.log(`已创建账号 ${username}（${accounts.roleAccess()[role].label}）`);
   } else if (command === 'passwd' && username) {
     await accounts.setPassword(username, await askPassword());
     console.log(`已修改 ${username} 的密码，原有登录已全部失效`);

@@ -1,7 +1,10 @@
 // Account roles and the permissions that can be switched on per role (see server/auth.ts).
-export type Role = 'super_admin' | 'admin' | 'member';
-export const roles: Role[] = ['super_admin', 'admin', 'member'];
-export const roleLabels: Record<Role, string> = { super_admin: '超级管理员', admin: '管理员', member: '普通成员' };
+export const roles = ['super_admin', 'admin', 'member'] as const;
+export type BuiltInRole = typeof roles[number];
+export type Role = BuiltInRole | `role_${string}`;
+export const roleLabels: Record<BuiltInRole, string> = { super_admin: '超级管理员', admin: '管理员', member: '普通成员' };
+export const isBuiltInRole = (role: unknown): role is BuiltInRole => roles.includes(role as BuiltInRole);
+export const passwordMinimum = (role: Role) => role === 'admin' || role === 'super_admin' ? 12 : 8;
 // What a role may do besides looking. 'accounts' lets an admin manage ordinary members.
 // Collection settings are not here: only the super admin may change them.
 export const permissionKeys = ['export', 'add', 'edit', 'remove', 'collect', 'notifications', 'accounts'] as const;

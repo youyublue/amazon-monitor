@@ -515,6 +515,8 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .account-form small{color:var(--muted);font-size:12px}
 .role-name-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
 .role-name-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.role-create-tabs{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0 8px;padding:0;border:0}
+.role-create-tabs legend{margin-bottom:6px;color:var(--text-2);font-size:13px}
 .account-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .account-table{width:100%;border-collapse:collapse;font-size:13px}
 .account-table th{padding:10px 12px 8px;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:400;text-align:left;white-space:nowrap}
@@ -526,7 +528,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .account-actions{white-space:nowrap}
 .account-state{padding:1px 7px;border-radius:4px;font-size:12px;font-weight:500;white-space:nowrap}
 .account-state.on{background:var(--pos-wash);color:#04250e}.account-state.off{background:var(--neg-wash);color:var(--neg-ink)}
-.permission-table th:not(:first-child){overflow-wrap:anywhere;white-space:normal}
+.permission-table th:not(:first-child){min-width:80px;overflow-wrap:anywhere;white-space:normal}
 .permission-table td:not(:first-child),.permission-table th:not(:first-child){width:120px;text-align:center}
 .switch{position:relative;display:inline-block;width:34px;height:20px;vertical-align:middle}
 .switch input{width:0;height:0;opacity:0}

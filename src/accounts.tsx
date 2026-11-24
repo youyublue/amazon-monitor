@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { appTabs, permissionKeys, permissionLabels, roleLabels, roles, tabLabels, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles';
+import { appTabs, isBuiltInRole, passwordMinimum, permissionKeys, permissionLabels, roleLabels, tabLabels, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles';
+
+type RoleSettings = Pick<AccountsData, 'roleAccess' | 'rolePermissions'>;
 
 interface AccountRow { username: string; role: Role; createdAt: string; disabled?: boolean; lastLoginAt?: string | null }
 interface LoginRecord { at: string; username: string; ip: string; success: boolean }
@@ -15,7 +17,7 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
   if (response.status === 401 && result.login) { location.href = '/login'; throw new Error(result.error); }
   if (!response.ok) throw new Error(result.error || '请求失败'); return result;
 }
-const passwordRule = (role: Role) => role === 'member' ? '至少 8 位，含大写、小写、数字、符号中的至少两种' : '至少 12 位，含大写、小写、数字、符号中的至少两种';
+const passwordRule = (role: Role) => `至少 ${passwordMinimum(role)} 位，含大写、小写、数字、符号中的至少两种`;
 
 function Dialog({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -50,25 +52,68 @@ function RoleNameEditor({ role, name, busy, save }: { role: Role; name: string; 
   const [value, setValue] = useState(name);
   const nextName = value.trim();
   return <form className="role-name-form" onSubmit={e => { e.preventDefault(); if (!busy && nextName && nextName !== name) save(nextName); }}>
-    <label className="account-field">{roleLabels[role]}<input value={value} maxLength={24} required onChange={e => setValue(e.target.value)}/></label>
+    <label className="account-field">{isBuiltInRole(role) ? roleLabels[role] : name}<input value={value} maxLength={24} required onChange={e => setValue(e.target.value)}/></label>
     <button type="submit" className="button" disabled={busy || !nextName || nextName === name}>保存名称</button>
   </form>;
+}
+
+function CreateRoleDialog({ close, onCreated }: { close: () => void; onCreated: (settings: RoleSettings & { role: Role }) => void }) {
+  const [label, setLabel] = useState('');
+  const [tabs, setTabs] = useState<Partial<TabAccess>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return <Dialog title="新增角色" close={close}>
+    <form onSubmit={async e => {
+      e.preventDefault();
+      if (busy || !label.trim()) return;
+      setBusy(true);
+      setError('');
+      try {
+        const result = await request<RoleSettings & { role: Role }>('/api/roles', 'POST', { label, tabs });
+        onCreated(result);
+      } catch (e) { setError((e as Error).message); }
+      finally { setBusy(false); }
+    }}>
+      <label className="field-label">角色名称<input required autoFocus maxLength={24} value={label} onChange={e => setLabel(e.target.value)}/></label>
+      <fieldset className="role-create-tabs"><legend>允许访问的标签</legend>
+        {appTabs.map(tab => <label className="check-label" key={tab}><input type="checkbox" checked={tabs[tab] === true} onChange={e => setTabs({ ...tabs, [tab]: e.target.checked })}/>{tabLabels[tab]}</label>)}
+      </fieldset>
+      <p className="muted small">创建后可在「操作权限」中开启所需操作。</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="button" onClick={close}>取消</button><button type="submit" className="button primary" disabled={busy || !label.trim()}>创建角色</button></div>
+    </form>
+  </Dialog>;
 }
 
 export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }) {
   const [data, setData] = useState<AccountsData | null>(null); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false); const [newName, setNewName] = useState(''); const [newRole, setNewRole] = useState<Role>('member');
+  const [creatingRole, setCreatingRole] = useState(false);
   const [resetting, setResetting] = useState<AccountRow | null>(null);
-  useEffect(() => { request<AccountsData>('/api/accounts').then(d => { setData(d); setNewRole(current => d.assignable.includes(current) ? current : (d.assignable[0] ?? 'member')); }).catch(e => setError(e.message)); }, [revision]);
+  useEffect(() => {
+    let disposed = false;
+    request<AccountsData>('/api/accounts').then(result => {
+      if (disposed) return;
+      setData(result);
+      setNewRole(current => result.assignable.includes(current) ? current : (result.assignable[0] ?? 'member'));
+    }).catch(e => { if (!disposed) setError(e.message); });
+    return () => { disposed = true; };
+  }, [revision]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   async function act(fn: () => Promise<unknown>, message: string) {
     setBusy(true); setError(''); setNotice('');
-    try { await fn(); setNotice(message); setTimeout(() => setNotice(''), 3000); setRevision(v => v + 1); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
+    try { await fn(); setNotice(message); setRevision(v => v + 1); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   }
   const superAdmin = data?.me.role === 'super_admin';
-  const roleName = (role: Role) => data?.roleAccess[role].label ?? roleLabels[role];
+  const roles = Object.keys(data?.roleAccess ?? {}) as Role[];
+  const roleName = (role: Role) => data?.roleAccess[role]?.label ?? (isBuiltInRole(role) ? roleLabels[role] : role);
   const saveRole = (role: Role, body: { label: string } | { tabs: Partial<TabAccess> } | { permissions: Permissions }, message: string) => act(async () => {
-    const result = await request<Pick<AccountsData, 'roleAccess' | 'rolePermissions'>>(`/api/roles/${role}`, 'PUT', body);
+    const result = await request<RoleSettings>(`/api/roles/${role}`, 'PUT', body);
     setData(current => current && { ...current, ...result });
     onAccessChange();
   }, message);
@@ -107,7 +152,7 @@ export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }
     </section>}
 
     {data && superAdmin && <section className="account-card">
-      <div className="row-between"><h2>角色名称</h2></div>
+      <div className="row-between"><h2>角色管理</h2><button className="button" type="button" disabled={busy} onClick={() => setCreatingRole(true)}>新增角色</button></div>
       <div className="role-name-grid">{roles.map(role => <RoleNameEditor key={`${role}:${roleName(role)}`} role={role} name={roleName(role)} busy={busy} save={label => saveRole(role, { label }, '角色名称已保存')}/>)}</div>
     </section>}
 
@@ -122,7 +167,7 @@ export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }
     {data && superAdmin && <section className="account-card"><div className="row-between"><h2>操作权限</h2></div>
       <div className="account-table-wrap"><table className="account-table permission-table"><thead><tr><th>权限</th>{roles.map(r => <th key={r}>{roleName(r)}</th>)}</tr></thead><tbody>
         {permissionKeys.map(key => <tr key={key}><td>{permissionLabels[key]}</td>{roles.map(r => <td key={r}>
-          <label className="switch"><input type="checkbox" checked={data.rolePermissions[r][key]} disabled={busy || r === 'super_admin' || (key === 'accounts' && r === 'member')} onChange={e => togglePermission(r, key, e.target.checked)} aria-label={`${roleName(r)}：${permissionLabels[key]}`}/><span/></label>
+          <label className="switch"><input type="checkbox" checked={data.rolePermissions[r][key]} disabled={busy || r === 'super_admin' || (key === 'accounts' && r !== 'admin')} onChange={e => togglePermission(r, key, e.target.checked)} aria-label={`${roleName(r)}：${permissionLabels[key]}`}/><span/></label>
         </td>)}</tr>)}
       </tbody></table></div>
     </section>}
@@ -132,6 +177,13 @@ export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }
         {data.loginLog.map((l, i) => <tr key={i}><td>{stamp(l.at)}</td><td>{l.username}</td><td>{l.ip}</td><td>{l.success ? <span className="account-state on">成功</span> : <span className="account-state off">失败</span>}</td></tr>)}
       </tbody></table>{!data.loginLog.length && <div className="empty-message">还没有登录记录</div>}</div>
     </section>}
+
+    {creatingRole && superAdmin && <CreateRoleDialog close={() => setCreatingRole(false)} onCreated={({ role, ...settings }) => {
+      setData(current => current && { ...current, ...settings, assignable: Object.keys(settings.roleAccess) as Role[] });
+      setRevision(value => value + 1);
+      setCreatingRole(false);
+      setNotice(`已创建角色「${settings.roleAccess[role].label}」`);
+    }}/>}
 
     {resetting && <Dialog title={`重置 ${resetting.username} 的密码`} close={() => setResetting(null)}>
       <p className="muted small">该账号在所有设备上的登录会立即失效。</p>

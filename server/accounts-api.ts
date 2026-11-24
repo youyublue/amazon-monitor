@@ -1,25 +1,33 @@
 import type { Express, Request, Response } from 'express';
-import { Accounts, permissionKeys, permissionLabels, roles, type Account, type Permissions, type Role } from './auth.ts';
+import { Accounts, permissionKeys, permissionLabels, type Account, type Permissions, type Role } from './auth.ts';
 
 type Actor = Account & { local?: boolean };
 const actorOf = (res: Response) => res.locals.account as Actor;
 const deny = (res: Response, message: string) => { res.status(403).json({ error: message }); };
-const roleOf = (value: unknown): Role => { if (!roles.includes(value as Role)) throw new Error('角色只能是超级管理员、管理员或普通成员'); return value as Role; };
 
 // Account management: super admins manage every account and the role permissions; admins with the
 // "accounts" permission manage ordinary members only. Everyone can change their own password.
 export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: Request, token: string) => string) {
+  const roleOf = (value: unknown): Role => {
+    if (!accounts.hasRole(value)) throw new Error('角色不存在');
+    return value;
+  };
+  const roleSettings = () => {
+    const roleAccess = accounts.roleAccess();
+    return { roleAccess, rolePermissions: accounts.rolePermissions(roleAccess) };
+  };
   const mayManageAny = (actor: Actor) => actor.role === 'super_admin' || (actor.role === 'admin' && accounts.allowed('admin', 'accounts'));
 
   app.get('/api/accounts', (_req, res) => {
     const actor = actorOf(res);
     if (!mayManageAny(actor)) { deny(res, '没有管理账号的权限'); return; }
     const all = accounts.list();
+    const settings = roleSettings();
     res.json({
       me: { username: actor.username, role: actor.role, local: Boolean(actor.local) },
       accounts: actor.role === 'super_admin' ? all : all.filter(a => a.role === 'member'),
-      rolePermissions: accounts.rolePermissions(), permissionKeys, permissionLabels, roleAccess: accounts.roleAccess(),
-      assignable: roles.filter(r => accounts.canAssign(actor, r)),
+      ...settings, permissionKeys, permissionLabels,
+      assignable: (Object.keys(settings.roleAccess) as Role[]).filter(role => accounts.canAssign(actor, role)),
       loginLog: actor.role === 'super_admin' ? accounts.loginLog(100) : [],
       recentFailures: actor.role === 'super_admin' ? accounts.recentFailures(60) : 0,
     });
@@ -58,6 +66,11 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
     if (!accounts.canManage(actor, username)) { deny(res, '不能管理这个账号'); return; }
     res.json({ ok: accounts.remove(username) });
   });
+  app.post('/api/roles', (req, res) => {
+    if (actorOf(res).role !== 'super_admin') { deny(res, '只有超级管理员可以新增角色'); return; }
+    const role = accounts.addRole(req.body?.label, req.body?.tabs);
+    res.status(201).json({ role, ...roleSettings() });
+  });
   app.put('/api/roles/:role', (req, res) => {
     if (actorOf(res).role !== 'super_admin') { deny(res, '只有超级管理员可以修改角色权限'); return; }
     const role = roleOf(req.params.role);
@@ -69,7 +82,7 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
       if (permissions !== undefined || (label === undefined && tabs === undefined)) throw new Error('角色设置格式错误');
       accounts.setRoleAccess(role, { label, tabs });
     }
-    res.json({ ok: true, rolePermissions: accounts.rolePermissions(), roleAccess: accounts.roleAccess() });
+    res.json({ ok: true, ...roleSettings() });
   });
   // Change one's own password; other sessions end, this one is renewed.
   app.post('/api/account/password', async (req, res) => {

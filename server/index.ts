@@ -47,6 +47,7 @@ import { tabLabels, type AccountAccess } from '../shared/roles.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
 const port = Number(process.env.PORT || 4317);
+const automaticCollection = process.env.MONITOR_NO_SCHEDULE !== '1';
 // The Mac's Bonjour name, so LAN devices can use http://<name>.local:4317 instead of the IP.
 const access = accessConfig(process.env, (() => { try { return execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { return undefined; } })());
 const store = new Store(path.join(dataDir, 'monitor.sqlite')); store.seed(seed); const resumeAfterRestart = store.recover();
@@ -75,8 +76,9 @@ const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess
 const accounts = new Accounts(store.db);
 // What the page needs to know about who is signed in: role and switched-on permissions.
 const accountView = (a: Pick<Account,'username'|'role'> & { local?: boolean }): AccountAccess => {
-  const { label, tabs } = accounts.roleAccess()[a.role];
-  return { username: a.username, role: a.role, roleLabel: label, local: Boolean(a.local), permissions: accounts.rolePermissions()[a.role], tabs };
+  const access = accounts.roleAccess();
+  const { label, tabs } = access[a.role];
+  return { username: a.username, role: a.role, roleLabel: label, local: Boolean(a.local), permissions: accounts.rolePermissions(access)[a.role], tabs };
 };
 function attachAccount(res: express.Response, actor: Pick<Account,'username'|'role'> & { local?: boolean }) {
   const access = accountView(actor);
@@ -101,7 +103,7 @@ function syncCatalog() {
     if (toPrices.length) { imageWorker.enqueue(toPrices); queue.collectNew(toPrices); console.log(`已同步到关注清单：${toPrices.join(' ')}`); }
   } catch (error) { console.error('我方产品同步失败', error instanceof Error ? error.message : error); }
 }
-setInterval(syncCatalog, 60000).unref();
+if (automaticCollection) setInterval(syncCatalog, 60000).unref();
 const app = express(); app.disable('x-powered-by'); app.use(compression()); const parseJson = express.json({ limit: '64kb' });
 app.use((req, res, next) => {
   if (req.method === 'PUT' && req.path === '/api/logistics/book') return next();
@@ -135,7 +137,7 @@ app.use(async (req, res, next) => {
     return;
   }
   const needed = permissionFor(req.method, req.path, req.body);
-  if (needed && !accounts.allowed(account.role, needed)) { res.status(403).json({ error: `当前账号（${viewer.roleLabel}）没有权限：${needed === 'unknown' ? '此操作仅超级管理员可用' : permissionLabels[needed]}` }); return; }
+  if (needed && account.role !== 'super_admin' && (needed === 'unknown' || !viewer.permissions[needed])) { res.status(403).json({ error: `当前账号（${viewer.roleLabel}）没有权限：${needed === 'unknown' ? '此操作仅超级管理员可用' : permissionLabels[needed]}` }); return; }
   next();
 });
 const range = (query: express.Request['query']) => {
@@ -282,23 +284,20 @@ let listenersReady = 0;
 const onListening = () => {
   if (++listenersReady < (access.lan ? 2 : 1)) return;
   console.log(`本机访问：http://127.0.0.1:${port}（本机免登录，视为超级管理员）${access.lan ? `\n局域网访问：http://${access.host}:${port}${access.names.map(name => ` 或 http://${name}:${port}`).join('')}（账号登录）` : ''}${publicAccess ? `\n公网访问：https://${publicAccess.publicHost}（账号登录）` : ''}\n账号 ${accounts.list().length} 个；管理账号：本机打开页面后进入“账号管理”，或 node scripts/accounts.ts\n本地数据：${dataDir}\n保持此进程运行，定时采集才会执行。`);
+  if (!automaticCollection) return;
   imageWorker.enqueue(store.products().filter(p => !p.image).map(p => p.asin));
   reviewImageWorker.enqueue(reviews.targets().filter(t => !t.image).map(t => t.asin));
   if (resumeAfterRestart) { try { queue.resume(); } catch (e) { console.error('恢复未完成任务失败', e); } }
   if (resumeReviews) { try { reviewQueue.resume(); } catch (e) { console.error('恢复评论任务失败', e); } }
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') {
-    // Start the hidden German/Mexican browsers now, while the user is starting the service,
-    // so scheduled runs never show a window or take focus later.
-    const settings = store.settings();
-    const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible && !onEgo(p.market)).map(p => p.market))];
-    if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
-  }
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') syncCatalog();
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') {
-    // Every newly added product is checked once right away, however it was added.
-    try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
-  }
-  if (process.env.MONITOR_NO_SCHEDULE !== '1') { queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start(); setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref(); }
+  // Prepare the shared Chrome for markets still configured to use it.
+  const settings = store.settings();
+  const parkedMarkets = [...new Set(store.products(false).filter(p => p.active && marketConfig[p.market].requiresVisible && !onEgo(p.market)).map(p => p.market))];
+  if (settings.enabled && settings.silent) for (const market of parkedMarkets) void visitGate.run(async () => { if (!store.activeRun()) { await collector.open(market, true, true); await collector.close(); } }).catch(e => console.error('预先打开后台浏览器失败', e instanceof Error ? e.message.split('\n')[0] : e));
+  syncCatalog();
+  // Every new product is checked once, however it was added.
+  try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
+  queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start();
+  setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref();
 };
 const server = app.listen(port, access.host, onListening);
 const localServer = access.lan ? app.listen(port, '127.0.0.1', onListening) : null;

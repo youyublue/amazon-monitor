@@ -3,9 +3,9 @@ import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
-import { appTabs, permissionKeys, roleLabels, roles, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles.ts';
+import { appTabs, isBuiltInRole, passwordMinimum, permissionKeys, roleLabels, roles, type BuiltInRole, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles.ts';
 export { permissionKeys, permissionLabels, roleLabels, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
-const defaults: Record<Role, Permissions> = {
+const defaults: Record<BuiltInRole, Permissions> = {
   super_admin: Object.fromEntries(permissionKeys.map(k => [k, true])) as Permissions,
   admin: { export: true, add: true, edit: true, remove: true, collect: true, notifications: true, accounts: true },
   member: { export: true, add: false, edit: false, remove: false, collect: false, notifications: false, accounts: false },
@@ -14,7 +14,8 @@ export interface Account { username: string; role: Role; createdAt: string; disa
 export interface LoginRecord { at: string; username: string; ip: string; success: boolean }
 const sessionDays = 7;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-const isRole = (value: unknown): value is Role => roles.includes(value as Role);
+const isCustomRole = (value: unknown): value is `role_${string}` => typeof value === 'string' && /^role_[a-f0-9]{24}$/.test(value);
+type RoleAccess = Record<Role, { label: string; tabs: TabAccess }>;
 
 // The permission a request needs (null: any signed-in account). Unknown writes need 'unknown',
 // which only a super admin has, so a new endpoint is never open by accident.
@@ -39,7 +40,7 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[a-z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';
-  if (p === '/api/accounts' || p.startsWith('/api/accounts/') || p === '/api/roles') return 'accounts';
+  if (p === '/api/accounts' || p.startsWith('/api/accounts/')) return 'accounts';
   return 'unknown';
 }
 
@@ -84,7 +85,7 @@ export class Accounts {
   }
   async add(username: string, password: string, role: Role) {
     if (!/^[a-z0-9][a-z0-9_.-]{1,31}$/.test(username)) throw new Error('用户名只能用 2–32 位小写字母、数字、点、横线或下划线');
-    if (!isRole(role)) throw new Error('角色只能是超级管理员、管理员或普通成员');
+    if (!this.hasRole(role)) throw new Error('角色不存在');
     if (this.row(username)) throw new Error(`账号 ${username} 已存在`);
     this.db.prepare('INSERT INTO accounts(username,role,passwordHash,createdAt) VALUES (?,?,?,?)').run(username, role, await hash(password, role), new Date().toISOString());
   }
@@ -95,7 +96,7 @@ export class Accounts {
   }
   async checkPassword(username: string, password: string) { const row = this.row(username); return Boolean(row && await check(password, String(row.passwordHash))); }
   setRole(username: string, role: Role) {
-    if (!isRole(role)) throw new Error('角色只能是超级管理员、管理员或普通成员');
+    if (!this.hasRole(role)) throw new Error('角色不存在');
     if (!this.row(username)) throw new Error(`账号 ${username} 不存在`);
     if (role !== 'super_admin') this.keepLastSuperAdmin(username);
     this.db.prepare('UPDATE accounts SET role=? WHERE username=?').run(role, username);
@@ -118,7 +119,7 @@ export class Accounts {
     const row = this.row(username);
     // Hash even for unknown names so response time does not reveal which accounts exist.
     const ok = await check(password, row ? String(row.passwordHash) : `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`);
-    if (!row || !ok || row.disabled) return null;
+    if (!row || !ok || row.disabled || !this.hasRole(row.role)) return null;
     const at = new Date().toISOString(); this.db.prepare('UPDATE accounts SET lastLoginAt=? WHERE username=?').run(at, username);
     return { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt), lastLoginAt: at };
   }
@@ -131,7 +132,7 @@ export class Accounts {
   session(token: string | undefined, now = Date.now()): Account | null {
     if (!token) return null;
     const row = this.db.prepare('SELECT a.username, a.role, a.createdAt, a.disabled, s.expiresAt FROM sessions s JOIN accounts a USING(username) WHERE s.tokenHash=?').get(digest(token));
-    return row && !row.disabled && String(row.expiresAt) > new Date(now).toISOString() ? { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt) } : null;
+    return row && !row.disabled && this.hasRole(row.role) && String(row.expiresAt) > new Date(now).toISOString() ? { username: String(row.username), role: row.role as Role, createdAt: String(row.createdAt) } : null;
   }
   endSession(token: string | undefined) { if (token) this.db.prepare('DELETE FROM sessions WHERE tokenHash=?').run(digest(token)); }
 
@@ -151,48 +152,81 @@ export class Accounts {
   }
   recentFailures(minutes = 60, now = Date.now()) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM login_log WHERE success=0 AND at>?').get(new Date(now - minutes * 60000).toISOString())?.n || 0); }
 
-  roleAccess() {
+  roleAccess(): RoleAccess {
     const row = this.db.prepare("SELECT value FROM meta WHERE key='role-access'").get();
-    const saved = row ? JSON.parse(String(row.value)) as Partial<Record<Role, { label: string; tabs: Partial<TabAccess> }>> : {};
-    return Object.fromEntries(roles.map(role => [role, {
+    const saved = row ? JSON.parse(String(row.value)) as Partial<Record<Role, { label: string; tabs?: Partial<TabAccess> }>> : {};
+    const builtIns = roles.map(role => [role, {
       label: saved[role]?.label ?? roleLabels[role],
-      tabs: Object.fromEntries(appTabs.map(tab => [tab, role === 'super_admin' || (saved[role]?.tabs?.[tab] ?? true)])) as TabAccess,
-    }])) as Record<Role, { label: string; tabs: TabAccess }>;
+      tabs: Object.fromEntries(appTabs.map(tab => [tab, role === 'super_admin' || (saved[role]?.tabs?.[tab] ?? true)])),
+    }] as const);
+    const custom = Object.keys(saved).filter(isCustomRole).map(role => [role, {
+      label: saved[role]!.label,
+      tabs: Object.fromEntries(appTabs.map(tab => [tab, saved[role]?.tabs?.[tab] === true])),
+    }] as const);
+    return Object.fromEntries([...builtIns, ...custom]) as RoleAccess;
+  }
+  hasRole(role: unknown): role is Role {
+    return isBuiltInRole(role) || (isCustomRole(role) && Object.hasOwn(this.roleAccess(), role));
+  }
+  private cleanRoleLabel(input: unknown, all: RoleAccess, except?: Role) {
+    if (typeof input !== 'string' || !input.trim() || input.trim().length > 24 || /[\u0000-\u001f\u007f]/.test(input)) throw new Error('角色名称须为 1–24 个字符');
+    const label = input.trim();
+    if (Object.entries(all).some(([role, access]) => role !== except && access.label.toLowerCase() === label.toLowerCase())) throw new Error('角色名称已被使用');
+    return label;
+  }
+  private mergeTabAccess(current: TabAccess, tabs: unknown) {
+    if (!tabs || typeof tabs !== 'object' || Array.isArray(tabs)) throw new Error('标签权限格式错误');
+    const next = { ...current };
+    for (const [tab, allowed] of Object.entries(tabs)) {
+      if (!appTabs.includes(tab as AppTab) || typeof allowed !== 'boolean') throw new Error('标签权限格式错误');
+      next[tab as AppTab] = allowed;
+    }
+    return next;
+  }
+  private saveRoleAccess(all: RoleAccess) {
+    this.db.prepare("INSERT INTO meta VALUES ('role-access', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+  }
+  addRole(label: unknown, tabs: unknown = {}) {
+    const all = this.roleAccess();
+    const role = `role_${randomBytes(12).toString('hex')}` as const;
+    const closed = Object.fromEntries(appTabs.map(tab => [tab, false])) as TabAccess;
+    all[role] = { label: this.cleanRoleLabel(label, all), tabs: this.mergeTabAccess(closed, tabs) };
+    this.saveRoleAccess(all);
+    return role;
   }
   setRoleAccess(role: Role, input: { label?: unknown; tabs?: unknown }) {
     const all = this.roleAccess();
-    if (input.label !== undefined) {
-      if (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 24 || /[\u0000-\u001f\u007f]/.test(input.label)) {
-        throw new Error('角色名称须为 1–24 个字符');
-      }
-      const label = input.label.trim();
-      if (roles.some(other => other !== role && all[other].label.toLowerCase() === label.toLowerCase())) throw new Error('角色名称已被使用');
-      all[role].label = label;
-    }
-    if (input.tabs !== undefined) {
+    if (!Object.hasOwn(all, role)) throw new Error('角色不存在');
+    const { label, tabs } = input;
+    if (label !== undefined) all[role].label = this.cleanRoleLabel(label, all, role);
+    if (tabs !== undefined) {
       if (role === 'super_admin') throw new Error('超级管理员始终可以访问全部标签');
-      if (!input.tabs || typeof input.tabs !== 'object' || Array.isArray(input.tabs)) throw new Error('标签权限格式错误');
-      for (const [tab, allowed] of Object.entries(input.tabs)) {
-        if (!appTabs.includes(tab as AppTab) || typeof allowed !== 'boolean') throw new Error('标签权限格式错误');
-        all[role].tabs[tab as AppTab] = allowed;
-      }
+      all[role].tabs = this.mergeTabAccess(all[role].tabs, tabs);
     }
-    this.db.prepare("INSERT INTO meta VALUES ('role-access', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+    this.saveRoleAccess(all);
   }
 
-  // Permissions per role; the super admin always has all of them.
-  rolePermissions(): Record<Role, Permissions> {
+  // Custom roles start with no operation permissions. Only built-in administrators can manage accounts.
+  rolePermissions(access = this.roleAccess()): Record<Role, Permissions> {
     const saved = this.db.prepare("SELECT value FROM meta WHERE key='role-permissions'").get();
     const stored = saved ? JSON.parse(String(saved.value)) as Partial<Record<Role, Partial<Permissions>>> : {};
-    const pick = (role: 'admin' | 'member') => Object.fromEntries(permissionKeys.map(k => [k, stored[role]?.[k] ?? defaults[role][k]])) as Permissions;
-    return { super_admin: defaults.super_admin, admin: pick('admin'), member: pick('member') };
+    const entries = (Object.keys(access) as Role[]).map(role => {
+      if (role === 'super_admin') return [role, defaults.super_admin];
+      const fallback = isBuiltInRole(role) ? defaults[role] : undefined;
+      const permissions = Object.fromEntries(permissionKeys.map(key => {
+        const allowed = key === 'accounts' && role !== 'admin' ? false : stored[role]?.[key] ?? fallback?.[key] ?? false;
+        return [key, allowed];
+      }));
+      return [role, permissions];
+    });
+    return Object.fromEntries(entries) as Record<Role, Permissions>;
   }
   setRolePermissions(role: Role, permissions: Partial<Permissions>) {
     if (role === 'super_admin') throw new Error('超级管理员始终拥有全部权限');
-    if (!isRole(role)) throw new Error('角色错误');
-    const clean = Object.fromEntries(permissionKeys.map(k => [k, Boolean(permissions[k])])) as Permissions;
-    const all = this.rolePermissions(); all[role] = clean;
-    this.db.prepare("INSERT INTO meta VALUES ('role-permissions', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ admin: all.admin, member: all.member }));
+    const { super_admin: _super, ...all } = this.rolePermissions();
+    if (!Object.hasOwn(all, role)) throw new Error('角色不存在');
+    all[role] = Object.fromEntries(permissionKeys.map(key => [key, Boolean(permissions[key]) && (key !== 'accounts' || role === 'admin')])) as Permissions;
+    this.db.prepare("INSERT INTO meta VALUES ('role-permissions', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
   }
   allowed(role: Role, permission: Permission | 'unknown') {
     if (role === 'super_admin') return true;
@@ -209,7 +243,7 @@ export class Accounts {
 
 async function hash(password: string, role: Role) {
   if (typeof password !== 'string' || password.length < 8) throw new Error('密码至少 8 位');
-  if (role !== 'member' && password.length < 12) throw new Error('管理员和超级管理员的密码至少 12 位');
+  if (passwordMinimum(role) === 12 && password.length < 12) throw new Error('管理员和超级管理员的密码至少 12 位');
   if (password.length > 200) throw new Error('密码最多 200 位');
   // At least two kinds of: upper-case letters, lower-case letters, digits, symbols.
   const kinds = [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(kind => kind.test(password)).length;
