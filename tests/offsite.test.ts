@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { OffsiteMonitor } from '../server/offsite.ts';
 import { offerPrice, readFeed, readTelegram } from '../server/offsite-sources.ts';
 import { postIdentity } from '../shared/offsite.ts';
 import { permissionFor } from '../server/auth.ts';
-import { SlickdealsVerification, slickdealsSource } from '../server/offsite-slickdeals.ts';
+import { SlickdealsVerification, slickdealsScript, slickdealsSource } from '../server/offsite-slickdeals.ts';
 
 test('original post IDs survive tracking and mobile versions; separate publications remain distinct', () => {
   assert.equal(postIdentity('https://m.facebook.com/permalink.php?id=123&story_fbid=45&fbclid=xy'), postIdentity('https://www.facebook.com/123/posts/45'));
@@ -54,6 +55,13 @@ test('repeat scans, cross-posts, failed source and restart preserve evidence and
   assert.equal(new OffsiteMonitor(db).view().entries.length,view.entries.length);
   assert.equal(permissionFor('POST','/api/offsite/scan',{}),'collect'); assert.equal(permissionFor('POST','/api/offsite/entries',{}),'add');
   db.close();
+});
+
+test('the Slickdeals browser script parses as an ES module', () => {
+  const check = spawnSync(process.execPath, ['--check','--input-type=module'], {
+    input: slickdealsScript('ILIFE','inspect'), encoding:'utf8',
+  });
+  assert.equal(check.status,0,check.stderr);
 });
 
 test('Slickdeals verification is actionable and a successful retry preserves other sources and the full scan schedule', async () => {

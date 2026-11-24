@@ -70,10 +70,11 @@ export function parseSlickdeals(page: SearchPage, brand: string) {
 
 type SlickdealsResult = { pages?: SearchPage[]; error?: string; needsVerification?: boolean };
 
-async function runSlickdeals(brand: string, mode: 'collect' | 'inspect' | 'resume', signal: AbortSignal) {
+export function slickdealsScript(brand: string, mode: 'collect' | 'inspect' | 'resume') {
   const spaceName = '星图站外推广 · Slickdeals';
   const pages = [1,2,3].map(n => slickdealsUrl(brand,n));
-  const script = `
+  return `
+  async function main() {
     const out = value => console.log('__STARMAP_EGO__' + JSON.stringify(value));
     const name = ${JSON.stringify(spaceName)};
     const mode = ${JSON.stringify(mode)};
@@ -145,9 +146,14 @@ async function runSlickdeals(brand: string, mode: 'collect' | 'inspect' | 'resum
         if ((await listTaskSpaces()).find(s=>s.id===task.spaceId)?.ownership === 'agent') await task.finish({keep:[]});
       }
     } catch(error) { out({error:String(error?.message || error).slice(0,200)}); }
+  }
+  await main();
   `;
+}
+
+async function runSlickdeals(brand: string, mode: 'collect' | 'inspect' | 'resume', signal: AbortSignal) {
   signal.throwIfAborted();
-  const result = parseEgoOutput(await runEgo(script, mode === 'inspect' ? 25000 : 75000, signal)) as SlickdealsResult;
+  const result = parseEgoOutput(await runEgo(slickdealsScript(brand,mode), mode === 'inspect' ? 25000 : 75000, signal)) as SlickdealsResult;
   signal.throwIfAborted();
   if (result.error) throw new Error(result.error);
   return result;
