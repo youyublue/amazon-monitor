@@ -37,7 +37,10 @@ export function WarehouseForm({book,saving,save,close}) {
   const choices=rows.some(w=>w.region==='unknown')?{...regions,unknown:'待归区'}:regions;
   const local=rows.filter(w=>w.region===region);
   const preset=local.find(w=>w.kind==='region');
-  function update(code,key,value){setRows(rows.map(w=>w.code===code?{...w,[key]:value}:w));}
+  function update(code,key,value){setRows(current=>current.map(w=>w.code===code?{...w,[key]:value}:w));}
+  function updateRegionTime(key,value){
+    setRows(current=>current.map(w=>w.region===region?{...w,[key]:value}:w));
+  }
   function add(kind){
     setRows([...rows,{code:newId(),name:'',address:'',days:preset.days,kind,region}]);
   }
@@ -48,19 +51,23 @@ export function WarehouseForm({book,saving,save,close}) {
     if(invalid){setRegion(invalid.region);setError('请填好本区的仓名、地址和运输天数。');return;}
     try{await save({...book,warehouses});close();}catch(err){setError(err.message);}
   }
-  function portField(w){
+  function portField(w,onChange){
     const parent=w.kind==='region'?null:preset;
     const inherited=seaLane({...w,seaDays:undefined},parent?.seaDays?parent:null,book.lingxing?.seaDays??25);
-    return <label>海运到港（天）<input type="number" min="1" max="365" step="1" value={w.seaDays??''} placeholder={inherited.days+' · '+inherited.source} onChange={e=>update(w.code,'seaDays',e.target.value)}/></label>;
+    return <label>海运到港（天）<input type="number" min="1" max="365" step="1" value={w.seaDays??''} placeholder={inherited.days+' · '+inherited.source} onChange={e=>onChange(e.target.value)}/></label>;
   }
   return <Modal title="仓库与时效" onClose={close} wide><form onSubmit={submit}>
     <div className="regionTabs">{Object.entries(choices).map(([key,label])=><button type="button" key={key} aria-pressed={key===region} onClick={()=>setRegion(key)}>{label}</button>)}</div>
-    {preset&&<div className="regionalDefault"><label>{regionLabel(region)}发货至到仓（天）<input type="number" min="1" max="999" required value={preset.days} onChange={e=>update(preset.code,'days',e.target.value)}/></label>{portField(preset)}<p className="hint">具体仓未填海运到港天数时沿用分区估值。可按货代实际航线调整。</p></div>}
+    {preset&&<div className="regionalDefault">
+      <label>{regionLabel(region)}发货至到仓（天）<input type="number" min="1" max="999" required value={preset.days} onChange={e=>updateRegionTime('days',e.target.value)}/></label>
+      {portField(preset,value=>updateRegionTime('seaDays',value))}
+      <p className="hint">修改顶部任一项会同步到本区所有仓库，之后可以单独调整。海运到港留空时沿用分区估值。</p>
+    </div>}
     {local.filter(w=>w.kind!=='region').map(w=><div className="warehouseConfig" key={w.code}>
       <label>类型<select value={w.kind} onChange={e=>update(w.code,'kind',e.target.value)}>{Object.entries(warehouseKinds).filter(([key])=>key!=='unknown'||w.kind==='unknown').map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
       <label>{w.kind==='thirdParty'?'第三方仓名称':'仓库名称 / 代码'}<input required value={w.name??w.code} placeholder={w.kind==='thirdParty'?'例如 洛杉矶中转仓':'例如 ONT8'} onChange={e=>update(w.code,'name',e.target.value)}/></label>
       <label>地址<input required value={w.address} onChange={e=>update(w.code,'address',e.target.value)} placeholder="填写地址或城市"/></label>
-      {portField(w)}<label>发货至到仓（天）<input type="number" min="1" max="999" required value={w.days} onChange={e=>update(w.code,'days',e.target.value)}/></label>
+      {portField(w,value=>update(w.code,'seaDays',value))}<label>发货至到仓（天）<input type="number" min="1" max="999" required value={w.days} onChange={e=>update(w.code,'days',e.target.value)}/></label>
       <label>分区<select value={w.region} onChange={e=>update(w.code,'region',e.target.value)}>{Object.entries(w.region==='unknown'?choices:regions).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
     </div>)}
     {preset&&<div className="warehouseActions"><button type="button" className="link" onClick={()=>add('thirdParty')}>＋ 自定义第三方仓</button><button type="button" onClick={()=>add('amazon')}>＋ 添加亚马逊仓</button></div>}
