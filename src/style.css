@@ -513,6 +513,8 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .account-form label,.account-field{display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--text-2);font-size:13px}
 .account-form>.button{grid-column:1/-1;justify-self:start}
 .account-form small{color:var(--muted);font-size:12px}
+.account-password-input{display:flex;gap:8px}
+.account-password-input input{min-width:0;flex:1}
 .role-name-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
 .role-name-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .role-create-tabs{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0 8px;padding:0;border:0}

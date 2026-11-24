@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { appTabs, isBuiltInRole, passwordMinimum, permissionKeys, permissionLabels, roleLabels, tabLabels, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles';
 
 type RoleSettings = Pick<AccountsData, 'roleAccess' | 'rolePermissions'>;
@@ -25,15 +25,31 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   return <dialog ref={ref} className="modal" onClose={close} onCancel={close}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭">×</button></div>{children}</dialog>;
 }
 
+function NewPasswordField({ label, value, onChange, allowReveal, children }: {
+  label: string; value: string; onChange: (value: string) => void; allowReveal: boolean; children?: React.ReactNode;
+}) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  const toggleLabel = visible ? '隐藏' : '显示';
+  return <div className="account-field">
+    <label htmlFor={id}>{label}</label>
+    <div className="account-password-input">
+      <input id={id} type={visible ? 'text' : 'password'} autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={value} onChange={e => onChange(e.target.value)}/>
+      {allowReveal && <button type="button" className="button" aria-label={`${toggleLabel}${label}`} aria-controls={id} onClick={() => setVisible(show => !show)}>{toggleLabel}</button>}
+    </div>
+    {children}
+  </div>;
+}
+
 // Two password fields that must match; used for new accounts, resets and one's own change.
-function NewPassword({ role, onSubmit, busy, submitLabel, extra }: { role: Role; onSubmit: (password: string) => void; busy: boolean; submitLabel: string; extra?: React.ReactNode }) {
+function NewPassword({ role, onSubmit, busy, submitLabel, extra, allowReveal = false }: { role: Role; onSubmit: (password: string) => void; busy: boolean; submitLabel: string; extra?: React.ReactNode; allowReveal?: boolean }) {
   const [first, setFirst] = useState(''); const [second, setSecond] = useState('');
   const mismatch = second.length > 0 && first !== second;
   const ready = !busy && first.length > 0 && first === second;
   return <form className="account-form" onSubmit={e => { e.preventDefault(); if (ready) onSubmit(first); }}>
     {extra}
-    <label>新密码<input type="password" autoComplete="new-password" required value={first} onChange={e => setFirst(e.target.value)}/><small>{passwordRule(role)}</small></label>
-    <label>再输入一次<input type="password" autoComplete="new-password" required value={second} onChange={e => setSecond(e.target.value)}/>{mismatch && <small className="error">两次输入不一致</small>}</label>
+    <NewPasswordField label="新密码" value={first} onChange={setFirst} allowReveal={allowReveal}><small>{passwordRule(role)}</small></NewPasswordField>
+    <NewPasswordField label="确认密码" value={second} onChange={setSecond} allowReveal={allowReveal}>{mismatch && <small className="error">两次输入不一致</small>}</NewPasswordField>
     <button className="button primary" type="submit" disabled={!ready}>{submitLabel}</button>
   </form>;
 }
@@ -128,7 +144,7 @@ export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }
     {!data && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取账号"><i/></div>}
 
     {creating && data && <section className="account-card account-create"><h2>新建账号</h2>
-      <NewPassword role={newRole} busy={busy} submitLabel="创建账号" extra={<>
+      <NewPassword role={newRole} busy={busy} submitLabel="创建账号" allowReveal extra={<>
         <label>用户名<input required autoCapitalize="none" pattern="[a-z0-9][a-z0-9_.\-]{1,31}" title="2–32 位小写字母、数字、点、横线或下划线" value={newName} onChange={e => setNewName(e.target.value.toLowerCase())}/><small>2–32 位小写字母、数字、点、横线或下划线</small></label>
         <label>角色<select value={newRole} onChange={e => setNewRole(e.target.value as Role)}>{data.assignable.map(r => <option key={r} value={r}>{roleName(r)}</option>)}</select></label>
       </>} onSubmit={password => act(() => request('/api/accounts', 'POST', { username: newName, role: newRole, password }), `已创建 ${newName}（${roleName(newRole)}）`).then(ok => { if (ok) { setCreating(false); setNewName(''); } })}/>
