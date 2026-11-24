@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../server/store.ts';
-import { Accounts, permissionFor, permissionKeys } from '../server/auth.ts';
+import { Accounts, permissionFor, permissionKeys, tabsForPath } from '../server/auth.ts';
 
 test('accounts store a salted password hash and log in only with the right password', async () => {
   const store = new Store(':memory:'); const accounts = new Accounts(store.db);
@@ -91,6 +91,7 @@ test('each request needs one permission; super admins have all, the others what 
     assert.equal(permissionFor('POST', '/api/sales/refresh', {}), 'collect');
     assert.equal(permissionFor('PUT', '/api/sales/rules', {}), 'unknown');
     assert.equal(permissionFor('PUT', '/api/sales/lingxing', {}), 'unknown');
+    assert.equal(permissionFor('GET', '/API/SALES/LINGXING/', {}), 'unknown');
     assert.equal(permissionFor('GET', '/api/sales/lingxing', {}), 'unknown');   // LingXing config is never shown to others
     assert.ok(!(permissionKeys as readonly string[]).includes('settings'));
     assert.equal(permissionFor('DELETE', '/api/something-new', {}), 'unknown');   // unknown writes: super admin only
@@ -136,4 +137,34 @@ test('AliExpress actions use the same permissions as Amazon ones; its settings a
   assert.equal(permissionFor('POST', '/api/aliexpress/runs/resume', {}), 'collect');
   assert.equal(permissionFor('POST', '/api/aliexpress/verify', {}), 'collect');
   assert.equal(permissionFor('PUT', '/api/aliexpress/settings', {}), 'unknown');
+});
+
+
+test('role display names and tab access persist independently of operation permissions', () => {
+  const store = new Store(':memory:'); const accounts = new Accounts(store.db);
+  try {
+    assert.ok(Object.values(accounts.roleAccess().member.tabs).every(Boolean));
+    const memberPermissions = accounts.rolePermissions().member;
+    accounts.setRoleAccess('member', { label: '  物流同事  ', tabs: { overview: false, sales: false } });
+    accounts.setRoleAccess('member', { tabs: { offsite: false } });
+    const role = new Accounts(store.db).roleAccess().member;
+    assert.deepEqual(role, { label: '物流同事', tabs: { overview: false, reviews: true, sales: false, offsite: false, logistics: true } });
+    assert.deepEqual(accounts.rolePermissions().member, memberPermissions);
+    assert.throws(() => accounts.setRoleAccess('admin', { label: '物流同事' }), /已被使用/);
+    assert.throws(() => accounts.setRoleAccess('member', { label: '其他', tabs: { sales: 'yes' } }), /格式错误/);
+    assert.throws(() => accounts.setRoleAccess('super_admin', { tabs: { overview: false } }), /超级管理员/);
+    assert.deepEqual(accounts.roleAccess().member, role);
+    assert.ok(Object.values(accounts.roleAccess().super_admin.tabs).every(Boolean));
+  } finally { store.close(); }
+});
+
+test('module routes and images belong to the appropriate tabs', () => {
+  for (const [path, tab] of [
+    ['/api/dashboard', 'overview'], ['/API/EXPORT/', 'overview'], ['/api/aliexpress/shots/1', 'overview'],
+    ['/api/reviews/image', 'reviews'], ['/api/sales/rules', 'sales'], ['/api/offsite/brief/read', 'offsite'],
+    ['/api/logistics/book', 'logistics'],
+  ]) assert.deepEqual(tabsForPath(path), [tab]);
+  assert.deepEqual(tabsForPath('/thumb/product-images/x.jpg'), ['overview', 'sales']);
+  assert.deepEqual(tabsForPath('/thumb/review-product-images/x.jpg'), ['reviews', 'sales']);
+  assert.deepEqual(tabsForPath('/api/account'), []);
 });

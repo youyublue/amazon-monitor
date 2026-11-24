@@ -19,13 +19,13 @@ export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queu
   });
   app.get('/api/review-events', (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
-    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', readOnly: req.query.read === '1', limit }), unread: events.unreadCount(), targets: reviews.targets() });
+    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', readOnly: req.query.read === '1', limit, scope: res.locals.notificationScope }), unread: events.unreadCount(res.locals.notificationScope), targets: res.locals.notificationScope?.reviews === false ? [] : reviews.targets() });
   });
   app.post('/api/review-events/read', (req, res) => {
-    if (req.body?.all === true) events.markRead('all');
-    else if (Array.isArray(req.body?.ids) && req.body.ids.every((id: unknown) => Number.isSafeInteger(id))) events.markRead(req.body.ids);
+    if (req.body?.all === true) events.markRead('all', res.locals.notificationScope);
+    else if (Array.isArray(req.body?.ids) && req.body.ids.every((id: unknown) => Number.isSafeInteger(id))) events.markRead(req.body.ids, res.locals.notificationScope);
     else throw new Error('请指定要标为已读的通知');
-    res.json({ unread: events.unreadCount() });
+    res.json({ unread: events.unreadCount(res.locals.notificationScope) });
   });
   app.post('/api/reviews/targets', (req, res) => {
     const asin = typeof req.body?.asin === 'string' ? req.body.asin.trim().toUpperCase() : '';

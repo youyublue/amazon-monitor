@@ -6,12 +6,12 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { cachePolicy, thumbnailFile, thumbUrl } from '../server/http-cache.ts';
 
-test('scripts, images and screenshots may be cached by the browser; data and pages are always fresh', () => {
+test('hashed scripts can be reused while protected images revalidate with the server', () => {
   assert.equal(cachePolicy('/assets/index-kTTc_5j-.js'), 'private, max-age=31536000, immutable');
-  assert.equal(cachePolicy('/api/evidence/3859/image'), 'private, max-age=2592000, immutable');
-  assert.equal(cachePolicy('/api/reviews/image'), 'private, max-age=2592000, immutable');
-  assert.equal(cachePolicy('/thumb/product-images/B0F4DKGRDN.png'), 'private, max-age=2592000, immutable');
-  assert.equal(cachePolicy('/product-images/B0F4DKGRDN.png'), 'private, max-age=604800');
+  assert.equal(cachePolicy('/api/evidence/3859/image'), 'private, no-cache');
+  assert.equal(cachePolicy('/api/reviews/image'), 'private, no-cache');
+  assert.equal(cachePolicy('/thumb/product-images/B0F4DKGRDN.png'), 'private, no-cache');
+  assert.equal(cachePolicy('/product-images/B0F4DKGRDN.png'), 'private, no-cache');
   for (const p of ['/', '/login', '/api/dashboard', '/api/reviews/dashboard', '/api/evidence/1/other']) assert.equal(cachePolicy(p), 'no-store', p);
 });
 

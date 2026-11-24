@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import type { AccountAccess, TabAccess } from '../shared/roles.ts';
 import type { Market } from '../shared/types.ts';
 import { isOwnBrand } from '../shared/catalog.ts';
 import { channelConfig, fixedChannels, isSalesChannel, isStoreChannel, localDay, salesPlatforms, shiftDay, storeChannelConfig, type ChannelView, type SalesAlert, type SalesChannel, type SalesMetrics, type SalesRow, type SalesView } from '../shared/sales.ts';
@@ -49,7 +50,7 @@ function channelList(deps: SalesApiDeps): ChannelView[] {
 }
 const knownChannel = (deps: SalesApiDeps, value: unknown): value is SalesChannel => isSalesChannel(value) && deps.sales.channel(value) != null;
 
-export function salesView(deps: SalesApiDeps, market: SalesChannel, historyDays = 30): SalesView {
+export function salesView(deps: SalesApiDeps, market: SalesChannel, historyDays = 30, tabs?: Pick<TabAccess, 'overview' | 'reviews'>): SalesView {
   const now = deps.now?.() ?? new Date(); const today = localDay(market, now);
   const days = Array.from({ length: historyDays }, (_, i) => shiftDay(today, i - historyDays + 1));
   const targets = new Map(deps.reviews.targets().map(t => [t.asin, t]));
@@ -68,9 +69,9 @@ export function salesView(deps: SalesApiDeps, market: SalesChannel, historyDays 
   const from = shiftDay(yesterday, -16);
   // Only the products with an alert need their price records (and none when there is no alert).
   const alerted = [...new Set(alerts.map(a => a.asin))];
-  const cells = alerted.length ? deps.store.daily(from, yesterday, alerted) : [];
-  const negatives = deps.store.db.prepare("SELECT COUNT(*) AS n FROM review_events WHERE type='new_negative' AND asin=? AND day BETWEEN ? AND ?");
-  const withContext: SalesAlert[] = alerts.map(a => ({ ...a, context: periodChanges(cells.filter(c => c.asin === a.asin), Number(negatives.get(a.asin, from, yesterday)?.n || 0)) }));
+  const cells = tabs?.overview !== false && alerted.length ? deps.store.daily(from, yesterday, alerted) : [];
+  const negatives = tabs?.reviews === false ? null : deps.store.db.prepare("SELECT COUNT(*) AS n FROM review_events WHERE type='new_negative' AND asin=? AND day BETWEEN ? AND ?");
+  const withContext: SalesAlert[] = alerts.map(a => ({ ...a, context: periodChanges(cells.filter(c => c.asin === a.asin), Number(negatives?.get(a.asin, from, yesterday)?.n || 0)) }));
   const channels = channelList(deps); const info = deps.sales.channel(market)!;
   const alertCounts = Object.fromEntries(channels.map(({ id }) => [id, id === market ? new Set(alerts.map(a => a.asin)).size : new Set(alertsFor(deps, id, now).alerts.map(a => a.asin)).size]));
   const state = deps.sales.state().markets[market];
@@ -85,7 +86,7 @@ export function salesApi(app: Express, deps: SalesApiDeps) {
     if (!knownChannel(deps, market)) throw new Error('站点不正确');
     const historyDays = req.query.days === undefined ? 30 : Number(req.query.days);
     if (![30, 91, 366].includes(historyDays)) throw new Error('销量历史范围不正确');
-    res.json(salesView(deps, market, historyDays));
+    res.json(salesView(deps, market, historyDays, (res.locals.accountAccess as AccountAccess | undefined)?.tabs));
   });
   app.post('/api/sales/refresh', async (req, res) => {
     const market = req.body?.market;

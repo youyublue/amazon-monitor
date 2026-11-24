@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
-import { permissionKeys, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
+import { appTabs, permissionKeys, roleLabels, roles, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles.ts';
 export { permissionKeys, permissionLabels, roleLabels, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
 const defaults: Record<Role, Permissions> = {
   super_admin: Object.fromEntries(permissionKeys.map(k => [k, true])) as Permissions,
@@ -19,15 +19,15 @@ const isRole = (value: unknown): value is Role => roles.includes(value as Role);
 // The permission a request needs (null: any signed-in account). Unknown writes need 'unknown',
 // which only a super admin has, so a new endpoint is never open by accident.
 export function permissionFor(method: string, urlPath: string, body: Record<string, unknown> | undefined): Permission | 'unknown' | null {
-  const p = urlPath.split('?')[0];
+  const p = urlPath.split('?')[0].replace(/\/+$/, '').toLowerCase();
   // Collection settings and the LingXing config (even reading it) are for the super admin only.
   if (p === '/api/settings' && method !== 'GET' || p === '/api/sales/rules' && method !== 'GET' || p === '/api/sales/lingxing') return 'unknown';
   if (method === 'GET' || method === 'HEAD') return p === '/api/export' ? 'export' : null;
   if (method === 'POST' && p === '/api/offsite/brief/read') return null;
   if (p === '/api/login' || p === '/api/logout' || p === '/api/account/password') return null;
   if (p === '/api/products' || p === '/api/reviews/targets' || p === '/api/reviews/targets/import-own') return 'add';
-  if (/^\/api\/products\/[A-Z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
-  if (/^\/api\/reviews\/targets\/[A-Z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
+  if (/^\/api\/products\/[a-z0-9]{10}$/.test(p)) return body?.removed === true ? 'remove' : 'edit';
+  if (/^\/api\/reviews\/targets\/[a-z0-9]{10}$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
   if (p === '/api/aliexpress/settings') return 'unknown';
   if (p === '/api/aliexpress/products') return 'add';
   if (/^\/api\/aliexpress\/products\/\d+$/.test(p)) return method === 'DELETE' ? 'remove' : 'edit';
@@ -37,10 +37,25 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (method === 'PUT' && p === '/api/logistics/book') return 'edit';
   if (p === '/api/offsite/scan') return 'collect';
   if (p === '/api/sales/refresh') return 'collect';
-  if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[A-Z0-9]{10}\/image$/.test(p)) return 'collect';
+  if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[a-z0-9]{10}\/image$/.test(p)) return 'collect';
   if (p === '/api/review-events/read') return 'notifications';
   if (p === '/api/accounts' || p.startsWith('/api/accounts/') || p === '/api/roles') return 'accounts';
   return 'unknown';
+}
+
+// Both product-image folders supply images to the sales page.
+export function tabsForPath(path: string): AppTab[] {
+  let decoded = path;
+  try { decoded = decodeURIComponent(path); } catch { /* Express handles malformed paths. */ }
+  const p = decoded.toLowerCase();
+  if (/^\/api\/reviews(?:\/|$)/.test(p)) return ['reviews'];
+  if (/^\/(?:thumb\/)?review-product-images(?:\/|$)/.test(p)) return ['reviews', 'sales'];
+  if (/^\/api\/sales(?:\/|$)/.test(p)) return ['sales'];
+  if (/^\/api\/offsite(?:\/|$)/.test(p)) return ['offsite'];
+  if (/^\/api\/logistics(?:\/|$)/.test(p)) return ['logistics'];
+  if (/^\/(?:thumb\/)?product-images(?:\/|$)/.test(p)) return ['overview', 'sales'];
+  if (/^\/api\/(?:dashboard|products|history|evidence|runs|browser|export|settings|aliexpress)(?:\/|$)/.test(p)) return ['overview'];
+  return [];
 }
 
 // Login accounts. Passwords are salted scrypt hashes and sessions hashes of random tokens,
@@ -135,6 +150,35 @@ export class Accounts {
     return this.db.prepare('SELECT at, username, ip, success FROM login_log ORDER BY id DESC LIMIT ?').all(limit).map(r => ({ at: String(r.at), username: String(r.username), ip: String(r.ip), success: Boolean(r.success) }));
   }
   recentFailures(minutes = 60, now = Date.now()) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM login_log WHERE success=0 AND at>?').get(new Date(now - minutes * 60000).toISOString())?.n || 0); }
+
+  roleAccess() {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='role-access'").get();
+    const saved = row ? JSON.parse(String(row.value)) as Partial<Record<Role, { label: string; tabs: Partial<TabAccess> }>> : {};
+    return Object.fromEntries(roles.map(role => [role, {
+      label: saved[role]?.label ?? roleLabels[role],
+      tabs: Object.fromEntries(appTabs.map(tab => [tab, role === 'super_admin' || (saved[role]?.tabs?.[tab] ?? true)])) as TabAccess,
+    }])) as Record<Role, { label: string; tabs: TabAccess }>;
+  }
+  setRoleAccess(role: Role, input: { label?: unknown; tabs?: unknown }) {
+    const all = this.roleAccess();
+    if (input.label !== undefined) {
+      if (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 24 || /[\u0000-\u001f\u007f]/.test(input.label)) {
+        throw new Error('角色名称须为 1–24 个字符');
+      }
+      const label = input.label.trim();
+      if (roles.some(other => other !== role && all[other].label.toLowerCase() === label.toLowerCase())) throw new Error('角色名称已被使用');
+      all[role].label = label;
+    }
+    if (input.tabs !== undefined) {
+      if (role === 'super_admin') throw new Error('超级管理员始终可以访问全部标签');
+      if (!input.tabs || typeof input.tabs !== 'object' || Array.isArray(input.tabs)) throw new Error('标签权限格式错误');
+      for (const [tab, allowed] of Object.entries(input.tabs)) {
+        if (!appTabs.includes(tab as AppTab) || typeof allowed !== 'boolean') throw new Error('标签权限格式错误');
+        all[role].tabs[tab as AppTab] = allowed;
+      }
+    }
+    this.db.prepare("INSERT INTO meta VALUES ('role-access', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+  }
 
   // Permissions per role; the super admin always has all of them.
   rolePermissions(): Record<Role, Permissions> {

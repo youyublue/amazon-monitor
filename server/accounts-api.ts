@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from 'express';
-import { Accounts, permissionKeys, permissionLabels, roleLabels, roles, type Account, type Permissions, type Role } from './auth.ts';
+import { Accounts, permissionKeys, permissionLabels, roles, type Account, type Permissions, type Role } from './auth.ts';
 
 type Actor = Account & { local?: boolean };
 const actorOf = (res: Response) => res.locals.account as Actor;
@@ -18,7 +18,7 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
     res.json({
       me: { username: actor.username, role: actor.role, local: Boolean(actor.local) },
       accounts: actor.role === 'super_admin' ? all : all.filter(a => a.role === 'member'),
-      rolePermissions: accounts.rolePermissions(), permissionKeys, permissionLabels, roleLabels,
+      rolePermissions: accounts.rolePermissions(), permissionKeys, permissionLabels, roleAccess: accounts.roleAccess(),
       assignable: roles.filter(r => accounts.canAssign(actor, r)),
       loginLog: actor.role === 'super_admin' ? accounts.loginLog(100) : [],
       recentFailures: actor.role === 'super_admin' ? accounts.recentFailures(60) : 0,
@@ -26,7 +26,7 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
   });
   app.post('/api/accounts', async (req, res) => {
     const actor = actorOf(res); const role = roleOf(req.body?.role);
-    if (!accounts.canAssign(actor, role)) { deny(res, `不能创建${roleLabels[role]}账号`); return; }
+    if (!accounts.canAssign(actor, role)) { deny(res, `不能创建${accounts.roleAccess()[role].label}账号`); return; }
     const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
     await accounts.add(username, typeof req.body?.password === 'string' ? req.body.password : '', role);
     res.json({ ok: true, username });
@@ -36,7 +36,7 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
     if (!accounts.canManage(actor, username)) { deny(res, '不能管理这个账号'); return; }
     if (req.body?.role !== undefined) {
       const role = roleOf(req.body.role);
-      if (!accounts.canAssign(actor, role)) { deny(res, `不能设为${roleLabels[role]}`); return; }
+      if (!accounts.canAssign(actor, role)) { deny(res, `不能设为${accounts.roleAccess()[role].label}`); return; }
       accounts.setRole(username, role);
     }
     if (req.body?.disabled !== undefined) {
@@ -60,10 +60,16 @@ export function accountsApi(app: Express, accounts: Accounts, cookieFor: (req: R
   });
   app.put('/api/roles/:role', (req, res) => {
     if (actorOf(res).role !== 'super_admin') { deny(res, '只有超级管理员可以修改角色权限'); return; }
-    const permissions = req.body?.permissions as Partial<Permissions> | undefined;
-    if (!permissions || typeof permissions !== 'object') throw new Error('权限格式错误');
-    accounts.setRolePermissions(roleOf(req.params.role), permissions);
-    res.json({ ok: true, rolePermissions: accounts.rolePermissions() });
+    const role = roleOf(req.params.role);
+    const { permissions, label, tabs } = req.body || {};
+    if (permissions !== undefined && label === undefined && tabs === undefined) {
+      if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) throw new Error('权限格式错误');
+      accounts.setRolePermissions(role, permissions as Partial<Permissions>);
+    } else {
+      if (permissions !== undefined || (label === undefined && tabs === undefined)) throw new Error('角色设置格式错误');
+      accounts.setRoleAccess(role, { label, tabs });
+    }
+    res.json({ ok: true, rolePermissions: accounts.rolePermissions(), roleAccess: accounts.roleAccess() });
   });
   // Change one's own password; other sessions end, this one is renewed.
   app.post('/api/account/password', async (req, res) => {

@@ -197,6 +197,22 @@ test('notifications list high severity first and can be marked read', () => {
     assert.equal(events.list({ unreadOnly: false }).length, 2);
   } finally { store.close(); }
 });
+test('notifications can only be listed or marked read for available modules', () => {
+  const { store, events } = setup();
+  try {
+    events.add('new_review', 'B0F4DKGRDN', '2026-11-24', {});
+    events.add('sales_alerts', '-', '2026-11-24', {});
+    events.add('login_failures', '-', '2026-11-24', {});
+    const reviewsOnly = { reviews: true, sales: false, system: false };
+    assert.equal(events.unreadCount(reviewsOnly), 1);
+    assert.deepEqual(events.list({ scope: reviewsOnly }).map(e => e.type), ['new_review']);
+    events.markRead(events.list({}).filter(e => e.type !== 'new_review').map(e => e.id), reviewsOnly);
+    assert.equal(events.unreadCount(), 3);
+    events.markRead('all', reviewsOnly);
+    assert.deepEqual(events.list({ unreadOnly: true }).map(e => e.type), ['login_failures', 'sales_alerts']);
+    assert.equal(events.unreadCount({ reviews: false, sales: false, system: false }), 0);
+  } finally { store.close(); }
+});
 test('a finished review run records its events through the queue', async () => {
   const { ReviewQueue } = await import('../server/review-queue.ts');
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);

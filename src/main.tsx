@@ -8,7 +8,7 @@ import { availabilitySignal } from '../shared/availability';
 import { ReviewPanel } from './reviews';
 import { NotificationBell } from './notifications';
 import { thumbUrl } from '../shared/thumb';
-import { roleLabels as roleNames } from '../shared/roles';
+import { appTabs, tabLabels, type AccountAccess, type AppTab } from '../shared/roles';
 import { AccountsPanel, PasswordDialog } from './accounts';
 import { SalesPanel, SalesSettings } from './sales';
 import { AliExpressPanel } from './aliexpress';
@@ -106,7 +106,37 @@ function History({ product, day, close }: { product: Product; day: string; close
   </Modal>;
 }
 function App() {
-  const [view, setView] = useState<'overview' | 'reviews' | 'sales' | 'offsite' | 'logistics' | 'accounts'>('overview');
+  const [requestedView, setView] = useState<AppTab | 'accounts'>('overview');
+  const [session, setSession] = useState<{ account: AccountAccess; reviewUnread: number } | null>(null);
+  const [sessionError, setSessionError] = useState('');
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const refreshSession = () => setSessionRevision(value => value + 1);
+  const account = session?.account;
+  const isSuperAdmin = account?.role === 'super_admin';
+  const canManageAccounts = isSuperAdmin || (account?.role === 'admin' && account.permissions.accounts);
+  const pages = appTabs.filter(tab => account?.tabs[tab]);
+  const view = (requestedView === 'accounts' ? canManageAccounts : pages.includes(requestedView))
+    ? requestedView : (pages[0] ?? (canManageAccounts ? 'accounts' : null));
+  const overviewAllowed = Boolean(account?.tabs.overview);
+  useEffect(() => {
+    let disposed = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await api<{ account: AccountAccess; reviewUnread: number }>('/api/account');
+        if (!disposed) { setSession(result); setSessionError(''); }
+      } catch (e) {
+        if (!disposed) setSessionError((e as Error).message);
+      } finally { pending = false; }
+    };
+    void refresh();
+    const interval = setInterval(refresh, 4000);
+    window.addEventListener('focus', refresh);
+    return () => { disposed = true; clearInterval(interval); window.removeEventListener('focus', refresh); };
+  }, [sessionRevision]);
+  useEffect(() => { if (view && view !== requestedView) setView(view); }, [view, requestedView]);
   // The AliExpress tab sits beside the Amazon marketplaces in 前台监控.
   const [aliOpen, setAliOpen] = useState(() => { try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ } }, [aliOpen]);
@@ -137,6 +167,14 @@ function App() {
   const query = `from=${from}&to=${to}&archived=${archived}`;
   const dataRef = useRef<Dashboard | null>(null);
   useEffect(() => {
+    if (!overviewAllowed) {
+      dataRef.current = null;
+      setData(null);
+      setDialog(null);
+      setHistory(null);
+      setTableFocused(false);
+      return;
+    }
     // Full load on open, range change, after an action and every 5 minutes; polls in between fetch today only.
     let disposed = false; let pending = false; let lastFull = 0;
     const load = async (full: boolean): Promise<void> => {
@@ -150,7 +188,7 @@ function App() {
     };
     const refresh = async () => { if (pending) return; pending = true; try { await load(!lastFull || Date.now() - lastFull > 5 * 60000); } catch (e) { if (!disposed) setError((e as Error).message); } finally { pending = false; } };
     void refresh(); const interval = setInterval(refresh, 4000); return () => { disposed = true; clearInterval(interval); };
-  }, [query, revision]);
+  }, [query, revision, overviewAllowed]);
   useEffect(() => { const key = `${from}:${to}:${newestFirst}`; if (data && scrollRef.current && scrollKey.current !== key) { scrollRef.current.scrollLeft = newestFirst ? 0 : scrollRef.current.scrollWidth; scrollKey.current = key; } }, [data, from, to, newestFirst]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
@@ -286,11 +324,8 @@ function App() {
       </button>
     </td>;
   }
-  const account = data?.account;
   // Buttons for what this account may not do are hidden (the server refuses them anyway).
   const denied = account ? (Object.entries(account.permissions) as [string, boolean][]).filter(([, on]) => !on).map(([key]) => ` no-${key}`).join('') : '';
-  const isSuperAdmin = !account || account.local || account.role === 'super_admin';
-  const canManageAccounts = Boolean(account && (account.role === 'super_admin' || (account.role === 'admin' && account.permissions.accounts)));
   const nextRun = (() => {
     if (!data) return null;
     const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
@@ -305,27 +340,35 @@ function App() {
   // Under the title: the products the last run could not collect, by site; each opens that day's record (with the reason).
   const failedProducts = (data?.products || []).filter(p => retryAsins.includes(p.asin));
   const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { setMarket(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
-  const pages = [['overview', '前台监控'], ['reviews', '评论监控'], ['sales', '销量罗盘'], ['offsite', '站外推广'], ['logistics', '物流']] as const;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
       <div className="brand"><img className="brand-mark" src="/logo.svg" alt=""/>星图</div>
-      <nav className="main-nav" aria-label="页面">{pages.map(([key, label]) => <button key={key} type="button" className={view === key ? 'selected' : ''} aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); if (key !== 'overview') setTableFocused(false); }}>{label}</button>)}</nav>
+      <nav className="main-nav" aria-label="页面">{pages.map(key => <button key={key} type="button" className={view === key ? 'selected' : ''} aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); if (key !== 'overview') setTableFocused(false); }}>{tabLabels[key]}</button>)}</nav>
       <div className="top-right">
-        <button type="button" className={`top-link${menu || view === 'accounts' ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}>设置</button>
-        {account && <span className="account-chip" title={account.local ? '本机 · 超级管理员' : roleNames[account.role]}>{account.local ? '本机' : account.username}</span>}
-        <NotificationBell readOnly={!account?.permissions.notifications} unread={data?.reviewUnread ?? 0} onChanged={() => setRevision(v => v + 1)} onOpenEvent={event => { if (event.type.startsWith('sales_')) { setView('sales'); if (isSalesChannel(event.payload.market)) setSalesMarket(event.payload.market); return; } setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }}/>
+        {account && <button type="button" className={`top-link${menu || view === 'accounts' ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={openMenu}>设置</button>}
+        {account && <span className="account-chip" title={account.local ? `本机 · ${account.roleLabel}` : account.roleLabel}>{account.local ? '本机' : account.username}</span>}
+        {account && (isSuperAdmin || account.tabs.reviews || account.tabs.sales) && <NotificationBell key={`${account.tabs.reviews}:${account.tabs.sales}:${isSuperAdmin}`} readOnly={!account.permissions.notifications} unread={session?.reviewUnread ?? 0} onChanged={refreshSession} onOpenEvent={event => {
+          if (event.type === 'login_failures') { if (canManageAccounts) setView('accounts'); return; }
+          if (event.type.startsWith('sales_')) {
+            if (account.tabs.sales) { setView('sales'); if (isSalesChannel(event.payload.market)) setSalesMarket(event.payload.market); }
+            return;
+          }
+          if (account.tabs.reviews) { setView('reviews'); setReviewFocus({ asin: event.asin, reviewId: event.reviewId, nonce: Date.now() }); }
+        }}/>}
       </div>
     </header>
     {menu && <><div className="menu-backdrop" onClick={() => setMenu(null)}/><div className="settings-menu" role="menu" style={{ top: menu.top, left: menu.left }}>
-      {account && <div className="menu-who">{account.local ? '本机 · 超级管理员' : `${account.username} · ${roleNames[account.role]}`}</div>}
-      <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button>
+      {account && <div className="menu-who">{`${account.username} · ${account.roleLabel}`}</div>}
+      {overviewAllowed && <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button>}
       {isSuperAdmin && <button role="menuitem" onClick={fromMenu(openSettings)}>采集设置</button>}
       {canManageAccounts && <button role="menuitem" className={view === 'accounts' ? 'selected' : ''} onClick={fromMenu(() => setView('accounts'))}>账号管理</button>}
       {account && !account.local && <><hr/><button role="menuitem" onClick={fromMenu(() => setPasswordOpen(true))}>修改密码</button><button role="menuitem" onClick={fromMenu(async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; })}>退出登录</button></>}
     </div></>}
     {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}
     <main>
-      {view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'offsite' ? <OffsitePanel permissions={account?.permissions}/> : view === 'logistics' ? <LogisticsPanel permissions={account?.permissions}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel/> : <div className="content">
+      {!account ? <div className="content">{sessionError ? <div className="alert" role="alert">{sessionError}<button type="button" onClick={refreshSession}>重试</button></div> : <div className="loading-bar" role="progressbar" aria-label="正在读取账号权限"><i/></div>}</div>
+        : !view ? <div className="content"><p className="empty-message">当前角色未获准访问业务标签，请联系超级管理员。</p></div>
+        : view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'offsite' ? <OffsitePanel permissions={account?.permissions}/> : view === 'logistics' ? <LogisticsPanel permissions={account?.permissions}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel onAccessChange={refreshSession}/> : <div className="content">
         <div className="page-heading"><div><h1>前台监控</h1>{(nextRun || finding) && <p className="finding">{nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}{nextRun && finding ? ' · ' : ''}{finding}</p>}</div>
           {!aliOpen && <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
@@ -379,7 +422,7 @@ function App() {
         </section></>}
       </div>}
     </main>{notice && <div className="toast" role="status">{notice}</div>}
-    {dialog === 'add' && <Modal title="新增关注商品" close={closeAdd}>
+    {overviewAllowed && dialog === 'add' && <Modal title="新增关注商品" close={closeAdd}>
       <p className="muted">每行一个 ASIN 或商品链接；链接自动识别站点，只填 ASIN 的按下方站点添加。</p>
       <form onSubmit={async e => {
         e.preventDefault();
@@ -397,7 +440,7 @@ function App() {
         <div className="modal-actions"><span className="muted small">每个站点最多关注 50 个 ASIN</span><div className="modal-actions-buttons"><button className="button" type="button" onClick={closeAdd}>{addFromManage ? '返回清单' : '取消'}</button><button className="button primary" disabled={busy}>确认新增</button></div></div>
       </form>
     </Modal>}
-    {dialog === 'manage' && <Modal title="关注清单" close={() => setDialog(null)} wide>
+    {overviewAllowed && dialog === 'manage' && <Modal title="关注清单" close={() => setDialog(null)} wide>
       <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {data?.products.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {data?.products.filter(p => !p.removed && !p.active && p.market === market).length ?? 0}</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
       <div className="row-between manage-options"><span/><label className="check-label"><input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)}/>显示已移除</label></div>
       <div className="manage-list">{data?.products.filter(p => p.market === market).map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
@@ -405,7 +448,7 @@ function App() {
     </Modal>}
     {dialog === 'settings' && settings && isSuperAdmin && <Modal title="采集设置" close={() => setDialog(null)}><form onSubmit={async e => { e.preventDefault(); if (await action(() => api('/api/settings', 'PUT', settings), '设置已保存')) setDialog(null); }}>{markets.map(m => <label className="field-label" key={m}>{marketConfig[m].label}配送邮编<input value={settings.zips?.[m] ?? ''} required pattern={marketConfig[m].zipPattern.source.replace(/^\^|\$$/g, '')} aria-label={`${marketConfig[m].label}配送邮编`} onChange={e => setSettings({ ...settings, zips: { ...settings.zips, [m]: e.target.value } })}/><small>{marketConfig[m].zipHint}</small></label>)}<label className="field-label">评论采集时间<input value={reviewTimesText ?? settings.reviewTimes.join(', ')} required pattern="^\s*([01]\d|2[0-3]):[0-5]\d(\s*[,，、]\s*([01]\d|2[0-3]):[0-5]\d){0,3}\s*$" aria-label="评论采集时间" onChange={e => { setReviewTimesText(e.target.value); setSettings({ ...settings, reviewTimes: e.target.value.split(/[,，、\s]+/).filter(Boolean) }); }}/><small>北京时间，最多 4 个，用逗号分隔</small></label><label className="field-label">巡检基准时间<input type="time" value={settings.time} required onChange={e => setSettings({ ...settings, time: e.target.value })}/><small>北京时间</small></label><label className="field-label">价格巡检间隔<select value={settings.priceIntervalHours || 24} onChange={e => setSettings({ ...settings, priceIntervalHours: Number(e.target.value) as Settings['priceIntervalHours'] })}><option value={24}>每天一次</option><option value={4}>每 4 小时</option><option value={2}>每 2 小时</option><option value={1}>每 1 小时</option></select><small>只用于价格与活动</small></label><label className="check-label setting-check"><input type="checkbox" checked={settings.enabled} onChange={e => setSettings({ ...settings, enabled: e.target.checked })}/>启用自动采集</label><label className="check-label setting-check"><input type="checkbox" checked={settings.silent} onChange={e => setSettings({ ...settings, silent: e.target.checked })}/>静默采集（不弹出浏览器窗口）</label><fieldset className="field-label ego-markets"><legend>用 ego 浏览器采集价格</legend>{markets.map(m => <label className="check-label" key={m}><input type="checkbox" checked={Boolean(settings.egoMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoMarkets: e.target.checked ? [...(settings.egoMarkets || []), m] : (settings.egoMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 资料名称<input value={settings.egoProfile ?? '采集专用'} maxLength={40} aria-label="ego 资料名称" onChange={e => setSettings({ ...settings, egoProfile: e.target.value })}/><small>不要在这个资料里登录亚马逊；没勾选的站点仍用原来的 Chrome</small></label><span className="ego-legend-line">评论用 ego 采集：</span>{markets.map(m => <label className="check-label" key={`review-${m}`}><input type="checkbox" checked={Boolean(settings.egoReviewMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoReviewMarkets: e.target.checked ? [...(settings.egoReviewMarkets || []), m] : (settings.egoReviewMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 评论资料名称<input value={settings.egoReviewProfile ?? '星图评论'} maxLength={40} aria-label="ego 评论资料名称" onChange={e => setSettings({ ...settings, egoReviewProfile: e.target.value })}/><small>这个资料要登录各站点的亚马逊；没勾选的站点评论仍用原来的评论浏览器</small></label></fieldset><fieldset className="field-label ego-markets"><legend>评论暂停到（亚马逊限制评论访问时用，到期次日自动恢复）</legend>{markets.map(m => <label className="field-label" key={`pause-${m}`} style={{ flexBasis: 'auto' }}>{marketConfig[m].shortLabel}{settings.reviewPausedUntil?.[m] === pauseUntilResumed ? <span className="ego-legend-line">暂停中，等手动恢复</span> : <input type="date" value={settings.reviewPausedUntil?.[m] ?? ''} min={today()} max="2099-12-30" aria-label={`${marketConfig[m].label}评论暂停到`} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.value } })}/>}<label className="check-label"><input type="checkbox" checked={settings.reviewPausedUntil?.[m] === pauseUntilResumed} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.checked ? pauseUntilResumed : '' } })}/>暂停到手动恢复</label></label>)}</fieldset>{run && <p className="warning-text">请先结束当前采集任务，再修改设置。</p>}{error && <p className="error">{error}</p>}<div className="modal-actions"><button className="button" type="button" onClick={() => action(() => api('/api/browser/open', 'POST'))}>打开采集浏览器</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || data?.settings.priceIntervalHours == null} title={data?.settings.priceIntervalHours == null ? "后台服务重启后可保存巡检间隔" : undefined}>保存设置</button></div></form><SalesSettings/></Modal>}
     <datalist id="product-groups">{allGroups.map(g => <option key={g} value={g}/>)}</datalist>
-    {history && <History {...history} close={() => setHistory(null)}/>}
+    {overviewAllowed && history && <History {...history} close={() => setHistory(null)}/>}
     {passwordOpen && account && <PasswordDialog role={account.role} close={() => setPasswordOpen(false)}/>}
   </div>;
 }

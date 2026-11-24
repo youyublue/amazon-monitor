@@ -508,9 +508,13 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .account-card{margin-bottom:20px}
 .account-card h2{font-size:16px;font-weight:700}
 .account-card>.row-between{margin-bottom:10px}
-.account-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-top:10px}
-.account-form label{display:flex;flex-direction:column;gap:4px;min-width:200px;color:var(--text-2);font-size:13px}
-.account-form small{color:var(--faint);font-size:12px}
+.account-create{max-width:760px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.account-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px 16px;margin-top:12px}
+.account-form label,.account-field{display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--text-2);font-size:13px}
+.account-form>.button{grid-column:1/-1;justify-self:start}
+.account-form small{color:var(--muted);font-size:12px}
+.role-name-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.role-name-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .account-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .account-table{width:100%;border-collapse:collapse;font-size:13px}
 .account-table th{padding:10px 12px 8px;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:400;text-align:left;white-space:nowrap}
@@ -522,6 +526,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .account-actions{white-space:nowrap}
 .account-state{padding:1px 7px;border-radius:4px;font-size:12px;font-weight:500;white-space:nowrap}
 .account-state.on{background:var(--pos-wash);color:#04250e}.account-state.off{background:var(--neg-wash);color:var(--neg-ink)}
+.permission-table th:not(:first-child){overflow-wrap:anywhere;white-space:normal}
 .permission-table td:not(:first-child),.permission-table th:not(:first-child){width:120px;text-align:center}
 .switch{position:relative;display:inline-block;width:34px;height:20px;vertical-align:middle}
 .switch input{width:0;height:0;opacity:0}
@@ -620,7 +625,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
   .sales-table td[data-label]::before{content:attr(data-label);margin-bottom:2px;color:var(--faint);font-size:11px}
   .sales-table td.sales-name,.sales-table td.sales-trend,.sales-table td.sales-empty{grid-column:1/-1}
   .sales-table td.sales-trend{order:10}.sales-table td.sales-trend::before{display:none}.sales-table td.sales-trend svg{width:100%;height:26px}
-  .account-form label{min-width:0;width:100%}
+  .account-form{grid-template-columns:minmax(0,1fr)}
 }
 .ego-markets{border:1px solid var(--border);border-radius:var(--radius-control);padding:8px 12px 10px;margin:4px 0;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
 .ego-markets legend{padding:0 4px}

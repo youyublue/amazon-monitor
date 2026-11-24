@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { permissionKeys, permissionLabels, roleLabels, type Permission, type Permissions, type Role } from '../shared/roles';
+import { appTabs, permissionKeys, permissionLabels, roleLabels, roles, tabLabels, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles';
 
 interface AccountRow { username: string; role: Role; createdAt: string; disabled?: boolean; lastLoginAt?: string | null }
 interface LoginRecord { at: string; username: string; ip: string; success: boolean }
 interface AccountsData {
   me: { username: string; role: Role; local: boolean }; accounts: AccountRow[]; rolePermissions: Record<Role, Permissions>;
+  roleAccess: Record<Role, { label: string; tabs: TabAccess }>;
   assignable: Role[]; loginLog: LoginRecord[]; recentFailures: number;
 }
 const stamp = (s: string | null | undefined) => s ? new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
@@ -24,12 +25,14 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
 
 // Two password fields that must match; used for new accounts, resets and one's own change.
 function NewPassword({ role, onSubmit, busy, submitLabel, extra }: { role: Role; onSubmit: (password: string) => void; busy: boolean; submitLabel: string; extra?: React.ReactNode }) {
-  const [first, setFirst] = useState(''); const [second, setSecond] = useState(''); const mismatch = second.length > 0 && first !== second;
-  return <form className="account-form" onSubmit={e => { e.preventDefault(); if (!mismatch) onSubmit(first); }}>
+  const [first, setFirst] = useState(''); const [second, setSecond] = useState('');
+  const mismatch = second.length > 0 && first !== second;
+  const ready = !busy && first.length > 0 && first === second;
+  return <form className="account-form" onSubmit={e => { e.preventDefault(); if (ready) onSubmit(first); }}>
     {extra}
     <label>新密码<input type="password" autoComplete="new-password" required value={first} onChange={e => setFirst(e.target.value)}/><small>{passwordRule(role)}</small></label>
     <label>再输入一次<input type="password" autoComplete="new-password" required value={second} onChange={e => setSecond(e.target.value)}/>{mismatch && <small className="error">两次输入不一致</small>}</label>
-    <button className="button primary" disabled={busy || mismatch || !first}>{submitLabel}</button>
+    <button className="button primary" type="submit" disabled={!ready}>{submitLabel}</button>
   </form>;
 }
 
@@ -43,18 +46,34 @@ export function PasswordDialog({ role, close }: { role: Role; close: () => void 
   </Dialog>;
 }
 
-export function AccountsPanel() {
+function RoleNameEditor({ role, name, busy, save }: { role: Role; name: string; busy: boolean; save: (value: string) => void }) {
+  const [value, setValue] = useState(name);
+  const nextName = value.trim();
+  return <form className="role-name-form" onSubmit={e => { e.preventDefault(); if (!busy && nextName && nextName !== name) save(nextName); }}>
+    <label className="account-field">{roleLabels[role]}<input value={value} maxLength={24} required onChange={e => setValue(e.target.value)}/></label>
+    <button type="submit" className="button" disabled={busy || !nextName || nextName === name}>保存名称</button>
+  </form>;
+}
+
+export function AccountsPanel({ onAccessChange }: { onAccessChange: () => void }) {
   const [data, setData] = useState<AccountsData | null>(null); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false); const [newName, setNewName] = useState(''); const [newRole, setNewRole] = useState<Role>('member');
   const [resetting, setResetting] = useState<AccountRow | null>(null);
-  useEffect(() => { request<AccountsData>('/api/accounts').then(d => { setData(d); setNewRole(d.assignable.includes('member') ? 'member' : d.assignable[0]); }).catch(e => setError(e.message)); }, [revision]);
+  useEffect(() => { request<AccountsData>('/api/accounts').then(d => { setData(d); setNewRole(current => d.assignable.includes(current) ? current : (d.assignable[0] ?? 'member')); }).catch(e => setError(e.message)); }, [revision]);
   async function act(fn: () => Promise<unknown>, message: string) {
     setBusy(true); setError(''); setNotice('');
     try { await fn(); setNotice(message); setTimeout(() => setNotice(''), 3000); setRevision(v => v + 1); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   }
   const superAdmin = data?.me.role === 'super_admin';
-  const togglePermission = (role: Role, key: Permission, on: boolean) => act(() => request(`/api/roles/${role}`, 'PUT', { permissions: { ...data!.rolePermissions[role], [key]: on } }), `${roleLabels[role]}：${on ? '已开启' : '已关闭'}「${permissionLabels[key]}」`);
+  const roleName = (role: Role) => data?.roleAccess[role].label ?? roleLabels[role];
+  const saveRole = (role: Role, body: { label: string } | { tabs: Partial<TabAccess> } | { permissions: Permissions }, message: string) => act(async () => {
+    const result = await request<Pick<AccountsData, 'roleAccess' | 'rolePermissions'>>(`/api/roles/${role}`, 'PUT', body);
+    setData(current => current && { ...current, ...result });
+    onAccessChange();
+  }, message);
+  const togglePermission = (role: Role, key: Permission, on: boolean) => saveRole(role, { permissions: { ...data!.rolePermissions[role], [key]: on } }, `${roleName(role)}${on ? '已开启' : '已关闭'}「${permissionLabels[key]}」`);
+  const toggleTab = (role: Role, key: AppTab, on: boolean) => saveRole(role, { tabs: { [key]: on } }, `${roleName(role)}${on ? '已开放' : '已关闭'}「${tabLabels[key]}」`);
 
   return <div className="content accounts-content">
     <div className="page-heading"><div><h1>账号管理</h1></div><div className="heading-actions"><button className="button primary" onClick={() => setCreating(v => !v)}>新建账号</button></div></div>
@@ -63,18 +82,18 @@ export function AccountsPanel() {
     {superAdmin && (data?.recentFailures ?? 0) >= 10 && <div className="alert warning-text" role="status">过去 1 小时有 {data!.recentFailures} 次登录失败，请查看下方登录记录确认来源。</div>}
     {!data && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取账号"><i/></div>}
 
-    {creating && data && <section className="account-card"><h2>新建账号</h2>
+    {creating && data && <section className="account-card account-create"><h2>新建账号</h2>
       <NewPassword role={newRole} busy={busy} submitLabel="创建账号" extra={<>
         <label>用户名<input required autoCapitalize="none" pattern="[a-z0-9][a-z0-9_.\-]{1,31}" title="2–32 位小写字母、数字、点、横线或下划线" value={newName} onChange={e => setNewName(e.target.value.toLowerCase())}/><small>2–32 位小写字母、数字、点、横线或下划线</small></label>
-        <label>角色<select value={newRole} onChange={e => setNewRole(e.target.value as Role)}>{data.assignable.map(r => <option key={r} value={r}>{roleLabels[r]}</option>)}</select></label>
-      </>} onSubmit={password => act(() => request('/api/accounts', 'POST', { username: newName, role: newRole, password }), `已创建 ${newName}（${roleLabels[newRole]}）`).then(ok => { if (ok) { setCreating(false); setNewName(''); } })}/>
+        <label>角色<select value={newRole} onChange={e => setNewRole(e.target.value as Role)}>{data.assignable.map(r => <option key={r} value={r}>{roleName(r)}</option>)}</select></label>
+      </>} onSubmit={password => act(() => request('/api/accounts', 'POST', { username: newName, role: newRole, password }), `已创建 ${newName}（${roleName(newRole)}）`).then(ok => { if (ok) { setCreating(false); setNewName(''); } })}/>
     </section>}
 
     {data && <section className="account-card"><div className="row-between"><h2>账号</h2><span className="muted small">{data.accounts.length} 个</span></div>
       <div className="account-table-wrap"><table className="account-table"><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>上次登录</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         {data.accounts.map(a => { const self = a.username === data.me.username; return <tr key={a.username} className={a.disabled ? 'disabled' : ''}>
           <td><strong>{a.username}</strong>{self && <span className="tag">我</span>}</td>
-          <td>{self || !data.assignable.includes(a.role) ? roleLabels[a.role] : <select aria-label={`${a.username} 的角色`} value={a.role} disabled={busy} onChange={e => act(() => request(`/api/accounts/${a.username}`, 'PATCH', { role: e.target.value }), `${a.username} 已改为${roleLabels[e.target.value as Role]}`)}>{data.assignable.map(r => <option key={r} value={r}>{roleLabels[r]}</option>)}</select>}</td>
+          <td>{self || !data.assignable.includes(a.role) ? roleName(a.role) : <select aria-label={`${a.username} 的角色`} value={a.role} disabled={busy} onChange={e => act(() => request(`/api/accounts/${a.username}`, 'PATCH', { role: e.target.value }), `${a.username} 已改为${roleName(e.target.value as Role)}`)}>{data.assignable.map(r => <option key={r} value={r}>{roleName(r)}</option>)}</select>}</td>
           <td>{a.disabled ? <span className="account-state off">已停用</span> : <span className="account-state on">正常</span>}</td>
           <td>{stamp(a.lastLoginAt)}</td><td>{stamp(a.createdAt)}</td>
           <td className="account-actions">{!self && <>
@@ -87,10 +106,23 @@ export function AccountsPanel() {
       {!data.accounts.length && <div className="empty-message">还没有账号</div>}
     </section>}
 
-    {data && superAdmin && <section className="account-card"><div className="row-between"><h2>角色权限</h2><span className="muted small">“查看”所有角色都有；修改后立即生效</span></div>
-      <div className="account-table-wrap"><table className="account-table permission-table"><thead><tr><th>权限</th>{(['super_admin', 'admin', 'member'] as Role[]).map(r => <th key={r}>{roleLabels[r]}</th>)}</tr></thead><tbody>
-        {permissionKeys.map(key => <tr key={key}><td>{permissionLabels[key]}</td>{(['super_admin', 'admin', 'member'] as Role[]).map(r => <td key={r}>
-          <label className="switch"><input type="checkbox" checked={data.rolePermissions[r][key]} disabled={busy || r === 'super_admin' || (key === 'accounts' && r === 'member')} onChange={e => togglePermission(r, key, e.target.checked)} aria-label={`${roleLabels[r]}：${permissionLabels[key]}`}/><span/></label>
+    {data && superAdmin && <section className="account-card">
+      <div className="row-between"><h2>角色名称</h2></div>
+      <div className="role-name-grid">{roles.map(role => <RoleNameEditor key={`${role}:${roleName(role)}`} role={role} name={roleName(role)} busy={busy} save={label => saveRole(role, { label }, '角色名称已保存')}/>)}</div>
+    </section>}
+
+    {data && superAdmin && <section className="account-card"><div className="row-between"><h2>标签访问权限</h2><span className="muted small">对该角色的所有账号生效</span></div>
+      <div className="account-table-wrap"><table className="account-table permission-table"><thead><tr><th>标签</th>{roles.map(r => <th key={r}>{roleName(r)}</th>)}</tr></thead><tbody>
+        {appTabs.map(tab => <tr key={tab}><td>{tabLabels[tab]}</td>{roles.map(r => <td key={r}>
+          <label className="switch"><input type="checkbox" checked={data.roleAccess[r].tabs[tab]} disabled={busy || r === 'super_admin'} onChange={e => toggleTab(r, tab, e.target.checked)} aria-label={`${roleName(r)}访问${tabLabels[tab]}`}/><span/></label>
+        </td>)}</tr>)}
+      </tbody></table></div>
+    </section>}
+
+    {data && superAdmin && <section className="account-card"><div className="row-between"><h2>操作权限</h2></div>
+      <div className="account-table-wrap"><table className="account-table permission-table"><thead><tr><th>权限</th>{roles.map(r => <th key={r}>{roleName(r)}</th>)}</tr></thead><tbody>
+        {permissionKeys.map(key => <tr key={key}><td>{permissionLabels[key]}</td>{roles.map(r => <td key={r}>
+          <label className="switch"><input type="checkbox" checked={data.rolePermissions[r][key]} disabled={busy || r === 'super_admin' || (key === 'accounts' && r === 'member')} onChange={e => togglePermission(r, key, e.target.checked)} aria-label={`${roleName(r)}：${permissionLabels[key]}`}/><span/></label>
         </td>)}</tr>)}
       </tbody></table></div>
     </section>}

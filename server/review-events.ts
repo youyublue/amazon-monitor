@@ -10,6 +10,18 @@ const severityOf: Record<ReviewEventType, ReviewEvent['severity']> = {
 const negative = (rating: number | null | undefined) => rating != null && rating <= 3;
 const brief = (e: ReviewEntry) => ({ reviewId: e.reviewId, rating: e.rating, title: e.title, body: e.body, author: e.author, kind: e.kind, vine: e.vine, verifiedPurchase: e.verifiedPurchase, hasMedia: e.hasMedia, date: e.date, url: e.url, image: e.image });
 
+export interface NotificationScope { reviews: boolean; sales: boolean; system: boolean }
+
+function scopeFilter(scope?: NotificationScope) {
+  if (!scope) return '1';
+  const clauses = [
+    scope.sales && "type GLOB 'sales_*'",
+    scope.reviews && "type NOT GLOB 'sales_*' AND type != 'login_failures'",
+    scope.system && "type = 'login_failures'",
+  ].filter(Boolean);
+  return clauses.length ? '(' + clauses.join(' OR ') + ')' : '0';
+}
+
 // Compares each finished review capture with what was known before and records what changed.
 // A review missing from a complete capture is only suspected; it counts as removed once its own
 // link shows Amazon's not-found page (see confirmLink).
@@ -137,17 +149,23 @@ export class ReviewEvents {
     }, null, run.id);
   }
   // Unread (high severity first), read (most recently read first), or both with the unread first.
-  list(options: { unreadOnly?: boolean; readOnly?: boolean; limit?: number }): ReviewEvent[] {
-    const where = options.unreadOnly ? 'WHERE readAt IS NULL' : options.readOnly ? 'WHERE readAt IS NOT NULL' : '';
+  list(options: { unreadOnly?: boolean; readOnly?: boolean; limit?: number; scope?: NotificationScope }): ReviewEvent[] {
+    const read = options.unreadOnly ? ' AND readAt IS NULL' : options.readOnly ? ' AND readAt IS NOT NULL' : '';
     const order = options.readOnly ? 'readAt DESC, id DESC' : "(readAt IS NOT NULL), CASE severity WHEN 'high' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id DESC";
-    return this.db.prepare(`SELECT * FROM review_events ${where} ORDER BY ${order} LIMIT ?`)
+    return this.db.prepare(`SELECT * FROM review_events WHERE ${scopeFilter(options.scope)}${read} ORDER BY ${order} LIMIT ?`)
       .all(options.limit ?? 200).map(r => ({ ...r, id: Number(r.id), runId: r.runId == null ? null : Number(r.runId), payload: JSON.parse(String(r.payload)) }) as unknown as ReviewEvent);
   }
-  unreadCount() { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM review_events WHERE readAt IS NULL').get()?.n || 0); }
-  markRead(ids: number[] | 'all') {
+  unreadCount(scope?: NotificationScope) {
+    return Number(this.db.prepare(`SELECT COUNT(*) AS n FROM review_events WHERE readAt IS NULL AND ${scopeFilter(scope)}`).get()?.n || 0);
+  }
+  markRead(ids: number[] | 'all', scope?: NotificationScope) {
     const now = new Date().toISOString();
-    if (ids === 'all') this.db.prepare('UPDATE review_events SET readAt=? WHERE readAt IS NULL').run(now);
-    else for (const id of ids) this.db.prepare('UPDATE review_events SET readAt=? WHERE id=? AND readAt IS NULL').run(now, id);
+    const update = `UPDATE review_events SET readAt=? WHERE readAt IS NULL AND ${scopeFilter(scope)}`;
+    if (ids === 'all') this.db.prepare(update).run(now);
+    else {
+      const mark = this.db.prepare(update + ' AND id=?');
+      for (const id of ids) mark.run(now, id);
+    }
   }
   dayCounts(asin: string) {
     return new Map(this.db.prepare("SELECT day, SUM(type='new_negative') AS negative, SUM(type='removed') AS removed FROM review_events WHERE asin=? GROUP BY day").all(asin).map(r => [String(r.day), { negative: Number(r.negative), removed: Number(r.removed) }]));

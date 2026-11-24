@@ -13,7 +13,7 @@ import { exportWorkbook } from './export.ts';
 import { accessConfig, allowedRequestOrigin } from './access.ts';
 import { evidenceImagePattern } from './screenshot-store.ts';
 import { loadPublicAccess, verifyAccessJwt } from './cloudflare-access.ts';
-import { Accounts, permissionFor, permissionLabels, roleLabels, type Account } from './auth.ts';
+import { Accounts, permissionFor, permissionLabels, tabsForPath, type Account } from './auth.ts';
 import { accountsApi } from './accounts-api.ts';
 import { loginPage } from './login-page.ts';
 import { syncOwnCatalog } from './catalog-sync.ts';
@@ -42,6 +42,7 @@ import { aliexpressApi } from './aliexpress-api.ts';
 import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
 import type { Market } from '../shared/types.ts';
+import { tabLabels, type AccountAccess } from '../shared/roles.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.MONITOR_DATA_DIR || path.join(root, 'data');
@@ -73,7 +74,17 @@ const aliQueue = new AliQueue(aliStore, new EgoAliClient(dataDir, () => store.se
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
 const accounts = new Accounts(store.db);
 // What the page needs to know about who is signed in: role and switched-on permissions.
-const accountView = (a: (Account & { local?: boolean }) | undefined) => a ? { username: a.username, role: a.role, local: Boolean(a.local), permissions: accounts.rolePermissions()[a.role] } : null;
+const accountView = (a: Pick<Account,'username'|'role'> & { local?: boolean }): AccountAccess => {
+  const { label, tabs } = accounts.roleAccess()[a.role];
+  return { username: a.username, role: a.role, roleLabel: label, local: Boolean(a.local), permissions: accounts.rolePermissions()[a.role], tabs };
+};
+function attachAccount(res: express.Response, actor: Pick<Account,'username'|'role'> & { local?: boolean }) {
+  const access = accountView(actor);
+  res.locals.account = actor;
+  res.locals.accountAccess = access;
+  res.locals.notificationScope = { reviews: access.tabs.reviews, sales: access.tabs.sales, system: actor.role === 'super_admin' };
+  return access;
+}
 const sessionCookie = 'asin_session';
 const cookie = (req: express.Request, name: string) => req.headers.cookie?.split(';').map(c => c.trim().split('=')).find(([k]) => k === name)?.[1];
 const isPublic = (req: express.Request) => Boolean(publicAccess && req.headers.host?.split(':')[0].toLowerCase() === publicAccess.publicHost);
@@ -109,7 +120,7 @@ app.use(async (req, res, next) => {
     const header = req.headers['cf-access-jwt-assertion'];
     if (!await verifyAccessJwt(typeof header === 'string' ? header : undefined, { publicHost: publicAccess.publicHost, team: publicAccess.team, aud: publicAccess.aud })) { res.status(403).json({ error: '请通过 Cloudflare 登录后访问' }); return; }
   }
-  if (isOwner(req)) { res.locals.account = { username: '本机', role: 'super_admin', local: true }; next(); return; }
+  if (isOwner(req)) { attachAccount(res, { username: '本机', role: 'super_admin', local: true }); next(); return; }
   // Everyone else (LAN and the public address) signs in with an account and gets that role's permissions.
   if ((req.method === 'GET' && (req.path === '/login' || req.path === '/logo.svg')) || (req.method === 'POST' && req.path === '/api/login')) { next(); return; }
   const account = accounts.session(cookie(req, sessionCookie));
@@ -117,9 +128,15 @@ app.use(async (req, res, next) => {
     if (req.method === 'GET' && !req.path.startsWith('/api/')) { res.redirect(302, '/login'); return; }
     res.status(401).json({ error: '登录已失效，请重新登录', login: true }); return;
   }
+  const viewer = attachAccount(res, account);
+  const requiredTabs = tabsForPath(req.path);
+  if (requiredTabs.length && !requiredTabs.some(tab => viewer.tabs[tab])) {
+    res.status(403).json({ error: `当前账号无法访问「${requiredTabs.map(tab => tabLabels[tab]).join(' / ')}」` });
+    return;
+  }
   const needed = permissionFor(req.method, req.path, req.body);
-  if (needed && !accounts.allowed(account.role, needed)) { res.status(403).json({ error: `当前账号（${roleLabels[account.role]}）没有权限：${needed === 'unknown' ? '此操作仅超级管理员可用' : permissionLabels[needed]}` }); return; }
-  res.locals.account = account; next();
+  if (needed && !accounts.allowed(account.role, needed)) { res.status(403).json({ error: `当前账号（${viewer.roleLabel}）没有权限：${needed === 'unknown' ? '此操作仅超级管理员可用' : permissionLabels[needed]}` }); return; }
+  next();
 });
 const range = (query: express.Request['query']) => {
   const today = dayInShanghai(new Date());
@@ -153,13 +170,16 @@ app.post('/api/logout', (req, res) => {
   res.setHeader('Set-Cookie', sessionCookieFor(req, '', 0)); res.json({ ok: true });
 });
 accountsApi(app, accounts, (req, token) => sessionCookieFor(req, token, 7 * 86400));
+app.get('/api/account', (_req, res) => res.json({
+  account: res.locals.accountAccess, reviewUnread: reviewEvents.unreadCount(res.locals.notificationScope),
+}));
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
 app.get('/api/dashboard', (req, res) => {
   const { from, to, days, today } = range(req.query);
   const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
   const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(), account: accountView(res.locals.account as (Account & { local?: boolean }) | undefined) });
+  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(res.locals.notificationScope), account: res.locals.accountAccess });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });

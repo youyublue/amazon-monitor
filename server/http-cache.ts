@@ -7,13 +7,10 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 
-// What the browser may keep. Everything sits behind a login, so it is "private" (no shared caches).
-// Hashed build files, screenshots and thumbnails never change under the same address; product images are
-// re-addressed with ?v= when replaced; data, pages and the login stay uncached.
+// Hashed build assets can be reused. Protected captures and images revalidate with the current account.
 export function cachePolicy(urlPath: string) {
   if (urlPath.startsWith('/assets/')) return 'private, max-age=31536000, immutable';
-  if (/^\/api\/evidence\/\d+\/image$/.test(urlPath) || urlPath === '/api/reviews/image' || urlPath.startsWith('/thumb/')) return 'private, max-age=2592000, immutable';
-  if (urlPath.startsWith('/product-images/') || urlPath.startsWith('/review-product-images/')) return 'private, max-age=604800';
+  if (/^\/api\/evidence\/\d+\/image$|^\/api\/reviews\/image$|^\/(?:thumb|product-images|review-product-images)\//.test(urlPath)) return 'private, no-cache';
   return 'no-store';
 }
 
