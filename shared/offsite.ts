@@ -38,6 +38,7 @@ export interface OffsiteEntry {
 }
 export interface OffsiteBrand { id: number; name: string; active: boolean }
 export const slickdealsSource = 'Slickdeals · 站内最新';
+export const slickdealsWindowHeld = 'Slickdeals 采集窗口等待人工处理';
 export interface SourceResult { source: string; found: number; added: number; error?: string; needsVerification?: boolean }
 export interface OffsiteRun {
   id: number; startedAt: string; finishedAt: string | null; source: string | null;

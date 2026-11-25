@@ -1,9 +1,9 @@
 import { parseEgoOutput, runEgo } from './ego-collector.ts';
-import { slickdealsSource, slickdealsUrl, type OffsiteInput } from '../shared/offsite.ts';
+import { slickdealsSource, slickdealsUrl, slickdealsWindowHeld, type OffsiteInput } from '../shared/offsite.ts';
 
 export { slickdealsSource };
 export class SlickdealsVerification extends Error {
-  constructor() { super('Slickdeals 等待人工验证'); }
+  constructor(pageDetail = '') { super('Slickdeals 等待人工验证' + pageDetail); }
 }
 interface Card { id: string; url: string; title: string; price: string; posted: string; iso?: string; badge: string; votes?: string; comments?: string; views?: string }
 interface SearchPage { heading: string; cards: Card[] }
@@ -68,7 +68,20 @@ export function parseSlickdeals(page: SearchPage, brand: string) {
   return { total, rows };
 }
 
-type SlickdealsResult = { pages?: SearchPage[]; error?: string; needsVerification?: boolean };
+function readPageStatus() {
+  if (location.hostname !== 'slickdeals.net' && location.hostname !== 'www.slickdeals.net') {
+    return { kind: 'other', detail: '' };
+  }
+  const title = document.title.trim();
+  const headings = Array.from(document.querySelectorAll('h1,h2,#challenge-stage'), node => node.textContent?.trim() || '');
+  const text = [title,...headings].join(' ');
+  const human = /verification required|(?:verify|confirm|prove) (?:that )?you (?:are|’re|'re) (?:a )?human/i.test(text);
+  const checking = /^just a moment\b/i.test(title) || /review the security of your connection|checking your browser/i.test(text);
+  const detail = [...new Set([title,headings.find(Boolean)])].filter(Boolean).join(' / ').replace(/\s+/g,' ').slice(0,100);
+  return { kind: human ? 'verification' : checking ? 'checking' : 'other', detail: detail ? ' · 页面显示 ' + detail : '' };
+}
+
+type SlickdealsResult = { pages?: SearchPage[]; error?: string; needsVerification?: boolean; pageDetail?: string };
 
 export function slickdealsScript(brand: string, mode: 'collect' | 'inspect' | 'resume') {
   const spaceName = '星图站外推广 · Slickdeals';
@@ -83,7 +96,7 @@ export function slickdealsScript(brand: string, mode: 'collect' | 'inspect' | 'r
       const existing = (await listTaskSpaces()).find(s => s.name === name);
       const delegated = existing?.ownership === 'agentDelegatedToUser';
       if (delegated && mode !== 'resume') {
-        out(mode === 'inspect' ? {} : {error:'Slickdeals 采集窗口等待人工处理'});
+        out(mode === 'inspect' ? {} : {error:${JSON.stringify(slickdealsWindowHeld)}});
         return;
       }
       if (existing && existing.ownership !== 'agent' && !delegated)
@@ -99,17 +112,14 @@ export function slickdealsScript(brand: string, mode: 'collect' | 'inspect' | 'r
           out({});
           return;
         }
-        const requiresVerification = () => page.evaluate(() =>
-          /verification required|verify (?:that )?you (?:are|’re|'re) (?:a )?human/i.test(
-            [document.title, ...Array.from(document.querySelectorAll('h1,h2,#challenge-stage'), e => e.textContent)].join(' ')
-          )
-        );
-        const handOff = async () => {
+        const pageStatus = () => page.evaluate(${readPageStatus.toString()}).catch(() => null);
+        const handOff = async result => {
           await task.handOff();
-          out({needsVerification:true});
+          out(result);
         };
-        if (delegated && await requiresVerification()) {
-          await handOff();
+        const previousStatus = delegated ? await pageStatus() : null;
+        if (previousStatus?.kind === 'verification') {
+          await handOff({needsVerification:true,pageDetail:previousStatus.detail});
           return;
         }
         const results = [];
@@ -122,12 +132,17 @@ export function slickdealsScript(brand: string, mode: 'collect' | 'inspect' | 'r
               return /Results for/i.test(h) && (/\\(0\\)/.test(h) || Boolean(document.querySelector('#searchPageGrid [data-threadid]')));
             },undefined,{timeout:8000});
           } catch (error) {
-            if (await requiresVerification().catch(() => false)) {
-              await handOff();
+            const status = await pageStatus();
+            if (status?.kind === 'verification') {
+              await handOff({needsVerification:true,pageDetail:status.detail});
+              return;
+            }
+            if (status?.kind === 'checking') {
+              await handOff({error:'Slickdeals 访问检查仍未完成' + status.detail});
               return;
             }
             if (!/timeout|timed out/i.test(String(error?.message || error))) throw error;
-            throw new Error('Slickdeals 搜索结果未加载（等待超时）');
+            throw new Error('Slickdeals 搜索结果未加载（等待超时）' + (status?.detail || ''));
           }
           const current = new URL(await page.url());
           if (current.origin !== 'https://slickdeals.net' || current.searchParams.get('q') !== ${JSON.stringify(brand)} || current.searchParams.get('sort') !== 'recent')
@@ -165,7 +180,7 @@ export async function inspectSlickdeals(brand: string, signal: AbortSignal) {
 
 export async function collectSlickdeals(brand: string, signal: AbortSignal, resume = false): Promise<OffsiteInput[]> {
   const result = await runSlickdeals(brand, resume ? 'resume' : 'collect', signal);
-  if (result.needsVerification) throw new SlickdealsVerification();
+  if (result.needsVerification) throw new SlickdealsVerification(result.pageDetail);
   if (!result.pages?.length) throw new Error('Slickdeals 站内查询没有返回结果');
   return result.pages.flatMap(page => parseSlickdeals(page,brand).rows);
 }

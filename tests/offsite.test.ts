@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
 import { OffsiteMonitor } from '../server/offsite.ts';
 import { offerPrice, readFeed, readTelegram } from '../server/offsite-sources.ts';
-import { postIdentity } from '../shared/offsite.ts';
+import { postIdentity, slickdealsWindowHeld } from '../shared/offsite.ts';
 import { permissionFor } from '../server/auth.ts';
 import { SlickdealsVerification, slickdealsScript, slickdealsSource } from '../server/offsite-slickdeals.ts';
 
@@ -62,6 +63,47 @@ test('the Slickdeals browser script parses as an ES module', () => {
     input: slickdealsScript('ILIFE','inspect'), encoding:'utf8',
   });
   assert.equal(check.status,0,check.stderr);
+});
+
+test('Slickdeals keeps access checks open and reports later brands waiting on the same window', async () => {
+  const cases = [
+    {title:'Just a moment…', heading:'Verify you are human', verification:true, kept:true, message:'Verify you are human'},
+    {title:'Just a moment…', heading:'Checking your browser', verification:false, kept:true, message:'访问检查仍未完成'},
+    {title:'Slickdeals', heading:'Page is temporarily unavailable', verification:false, kept:false, message:'Page is temporarily unavailable'},
+  ];
+  for (const example of cases) {
+    let ownership = 'agent';
+    let requests = 0;
+    let output = '';
+    const page = {
+      goto:async () => { requests++; },
+      waitForFunction:async () => { throw new Error('timed out'); },
+      evaluate:async (read: () => unknown) => read(),
+    };
+    const task = {
+      spaceId:42,
+      pages:async () => [page],
+      handOff:async () => { ownership = 'agentDelegatedToUser'; },
+      finish:async () => { ownership = 'closed'; },
+    };
+    const context = {
+      console:{log:(line: string) => { output = line; }},
+      location:{hostname:'slickdeals.net'},
+      document:{title:example.title,querySelectorAll:() => [{textContent:example.heading}]},
+      listTaskSpaces:async () => [{id:42, name:'星图站外推广 · Slickdeals', ownership}],
+      taskSpace:async () => task,
+    };
+    const collect = async (brand: string) => {
+      await runInNewContext('(async () => {' + slickdealsScript(brand,'collect') + '})()',context);
+      return JSON.parse(output.replace('__STARMAP_EGO__',''));
+    };
+    const result = await collect('ILIFE');
+    assert.equal(Boolean(result.needsVerification),example.verification);
+    assert.ok((result.pageDetail || result.error).includes(example.message));
+    assert.equal(ownership,example.kept ? 'agentDelegatedToUser' : 'closed');
+    if (example.kept) assert.deepEqual(await collect('EASINE'),{error:slickdealsWindowHeld});
+    assert.equal(requests,1);
+  }
 });
 
 test('Slickdeals verification is actionable and a successful retry preserves other sources and the full scan schedule', async () => {

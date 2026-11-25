@@ -107,8 +107,9 @@ export function MorningReport({ onLogs, onRecord }: {
     {data && <>
       {slickdealsIssues.length>0 && <div className="offsite-source-alert">
         <strong>Slickdeals 采集有缺口</strong>
-        <div className="offsite-source-actions">{slickdealsIssues.map(c=><button key={c.brandId} type="button" className="offsite-inline" onClick={()=>onLogs(c.brandId)}>
-          {c.brand} · {c.slickdealsIssue?.needsVerification ? '待人工验证' : '查看并处理'}
+        <p>各品牌共用一个采集窗口。点击品牌可查看最近的采集日志。</p>
+        <div className="offsite-source-actions">{slickdealsIssues.map(c=><button key={c.brandId} type="button" className="offsite-inline" aria-label={`${c.brand} 采集日志`} onClick={()=>onLogs(c.brandId)}>
+          {c.brand}
         </button>)}</div>
       </div>}
       <details className="brief-coverage"><summary>{coverage.length} 个监控品牌 · {incomplete.length ? incomplete.length+' 个品牌的采集有缺口' : '最近采集均已完成'}</summary>

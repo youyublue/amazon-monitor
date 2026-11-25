@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { offsiteQueries, slickdealsUrl, type OffsiteView } from '../shared/offsite';
+import { offsiteQueries, slickdealsUrl, slickdealsWindowHeld, type OffsiteView } from '../shared/offsite';
 import { request, timestamp } from './offsite-api';
 import { offsiteActivity } from '../shared/offsite-activity';
 import { PostHeat, Validity } from './offsite-activity';
@@ -35,7 +35,9 @@ function RunHistory({ runs }: { runs: OffsiteView['runs'] }) {
       <span className="offsite-run-total">新增 {run.details.reduce((n, source) => n + source.added, 0)} 条</span>
     </summary>
     {run.details.length ? <ul>{run.details.map(source => <li key={source.source}>
-      <b>{source.source}</b><span>{source.error ? <span className="warning-text">{source.error}</span> : `发现 ${source.found} 条，新增 ${source.added} 条`}</span>
+      <b>{source.source}</b><span>{source.error ? <span className="warning-text">{
+        source.error === slickdealsWindowHeld ? '共用窗口等待人工处理，本轮未访问 Slickdeals' : source.error
+      }</span> : `发现 ${source.found} 条，新增 ${source.added} 条`}</span>
     </li>)}</ul> : <p className="muted small">暂时没有来源明细。</p>}
   </details>)}</div>;
 }
@@ -276,9 +278,10 @@ function SlickdealsIssue({ issue, canCollect, busy, onInspect, onRetry }: {
   const [opening,setOpening] = useState(false);
   const [opened,setOpened] = useState(false);
   const [error,setError] = useState('');
+  const windowHeld = issue.error === slickdealsWindowHeld;
   return <div className="offsite-source-alert">
-    <strong>{issue.needsVerification ? 'Slickdeals 等待人工验证' : 'Slickdeals 采集未完成'}</strong>
-    {!issue.needsVerification && <p>{issue.error}</p>}
+    <strong>Slickdeals 采集未完成</strong>
+    <p>{windowHeld ? '上次采集时，共用窗口在等待人工处理，该品牌没有访问 Slickdeals。' : issue.error}</p>
     {canCollect && <>
       <p>在运行监控的 Mac 上检查 ego-lite 的 Slickdeals 采集窗口。页面要求验证时，请手动完成后再重试。</p>
       <div className="offsite-source-actions">
@@ -287,7 +290,7 @@ function SlickdealsIssue({ issue, canCollect, busy, onInspect, onRetry }: {
           try { await onInspect(); setOpened(true); }
           catch (e) { setError((e as Error).message); }
           finally { setOpening(false); }
-        }}>{opening ? '正在打开…' : '打开采集窗口'}</button>
+        }}>{opening ? '正在打开…' : '打开共用采集窗口'}</button>
         <button type="button" className="button small-button" disabled={busy || opening} onClick={()=>{
           setOpened(false); setError(''); void onRetry();
         }}>{busy ? '采集中…' : '仅重试 Slickdeals'}</button>
