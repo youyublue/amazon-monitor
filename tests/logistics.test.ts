@@ -26,7 +26,7 @@ test('logistics saves shared data across store instances and refuses stale or in
     assert.equal(reopened.revision, 1);
     assert.deepEqual(reopened.book, book);
     assert.equal(permissionFor('GET', '/api/logistics/book', undefined), null);
-    assert.equal(permissionFor('PUT', '/api/logistics/book', undefined), 'edit');
+    assert.equal(permissionFor('PUT', '/api/logistics/book', undefined), 'logisticsEdit');
   } finally {
     db.close();
   }

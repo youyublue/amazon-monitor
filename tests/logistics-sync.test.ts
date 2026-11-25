@@ -117,6 +117,6 @@ test('logistics waits until 07:30 Beijing, skips duplicate jobs, and leaves the 
     await sync.tick();
     assert.equal(jobs, 3);
     assert.equal(sync.status().error, null);
-    assert.equal(permissionFor('POST', '/api/logistics/sync', undefined), 'collect');
+    assert.equal(permissionFor('POST', '/api/logistics/sync', undefined), 'logisticsSync');
   } finally { db.close(); }
 });

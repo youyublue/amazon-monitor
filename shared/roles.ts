@@ -7,12 +7,16 @@ export const isBuiltInRole = (role: unknown): role is BuiltInRole => roles.inclu
 export const passwordMinimum = (role: Role) => role === 'admin' || role === 'super_admin' ? 12 : 8;
 // What a role may do besides looking. 'accounts' lets an admin manage ordinary members.
 // Collection settings are not here: only the super admin may change them.
-export const permissionKeys = ['export', 'add', 'edit', 'remove', 'collect', 'notifications', 'accounts'] as const;
+export const permissionKeys = ['export', 'add', 'edit', 'remove', 'collect', 'logisticsEdit', 'logisticsExport', 'logisticsSync', 'notifications', 'accounts'] as const;
 export type Permission = typeof permissionKeys[number];
 export type Permissions = Record<Permission, boolean>;
 export const permissionLabels: Record<Permission, string> = {
   export: '导出 Excel', add: '新增 ASIN', edit: '修改商品（品牌 / 分组 / SKU / 型号颜色 / 暂停启用）', remove: '删除 / 移除商品',
-  collect: '发起采集（立即采集、单独更新、评论采集、打开采集 / 评论浏览器）', notifications: '处理通知（标为已读）', accounts: '管理普通成员账号',
+  collect: '发起采集（立即采集、单独更新、评论采集、打开采集 / 评论浏览器）',
+  logisticsEdit: '编辑物流台账（批次、货件、航程、仓库与时效、导入）',
+  logisticsExport: '导出物流台账（JSON）',
+  logisticsSync: '手动同步领星物流数据',
+  notifications: '处理通知（标为已读）', accounts: '管理普通成员账号',
 };
 
 export const tabLabels = {

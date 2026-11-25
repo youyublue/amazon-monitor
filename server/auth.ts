@@ -5,10 +5,15 @@ import type { DatabaseSync } from 'node:sqlite';
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 import { appTabs, isBuiltInRole, passwordMinimum, permissionKeys, roleLabels, roles, type BuiltInRole, type AppTab, type Permission, type Permissions, type Role, type TabAccess } from '../shared/roles.ts';
 export { permissionKeys, permissionLabels, roleLabels, roles, type Permission, type Permissions, type Role } from '../shared/roles.ts';
-const defaults: Record<BuiltInRole, Permissions> = {
+const defaults: Record<BuiltInRole, Partial<Permissions>> = {
   super_admin: Object.fromEntries(permissionKeys.map(k => [k, true])) as Permissions,
   admin: { export: true, add: true, edit: true, remove: true, collect: true, notifications: true, accounts: true },
   member: { export: true, add: false, edit: false, remove: false, collect: false, notifications: false, accounts: false },
+};
+const legacyLogisticsPermissions: Partial<Record<Permission, Permission>> = {
+  logisticsEdit: 'edit',
+  logisticsExport: 'export',
+  logisticsSync: 'collect',
 };
 export interface Account { username: string; role: Role; createdAt: string; disabled?: boolean; lastLoginAt?: string | null }
 export interface LoginRecord { at: string; username: string; ip: string; success: boolean }
@@ -35,8 +40,8 @@ export function permissionFor(method: string, urlPath: string, body: Record<stri
   if (/^\/api\/aliexpress\/(?:runs|verify)(?:\/|$)/.test(p)) return 'collect';
   if (p === '/api/offsite/brands' || p === '/api/offsite/entries') return 'add';
   if (/^\/api\/offsite\/brands\/\d+$/.test(p)) return 'edit';
-  if (method === 'PUT' && p === '/api/logistics/book') return 'edit';
-  if (method === 'POST' && p === '/api/logistics/sync') return 'collect';
+  if (method === 'PUT' && p === '/api/logistics/book') return 'logisticsEdit';
+  if (method === 'POST' && p === '/api/logistics/sync') return 'logisticsSync';
   if (p === '/api/offsite/scan' || p === '/api/offsite/slickdeals/inspect') return 'collect';
   if (p === '/api/sales/refresh') return 'collect';
   if (/^\/api\/(?:runs|reviews\/runs)(?:\/|$)/.test(p) || p === '/api/browser/open' || p === '/api/reviews/browser/open' || /^\/api\/reviews\/targets\/[a-z0-9]{10}\/image$/.test(p)) return 'collect';
@@ -215,7 +220,9 @@ export class Accounts {
       if (role === 'super_admin') return [role, defaults.super_admin];
       const fallback = isBuiltInRole(role) ? defaults[role] : undefined;
       const permissions = Object.fromEntries(permissionKeys.map(key => {
-        const allowed = key === 'accounts' && role !== 'admin' ? false : stored[role]?.[key] ?? fallback?.[key] ?? false;
+        const fallbackKey = legacyLogisticsPermissions[key] ?? key;
+        const allowed = key === 'accounts' && role !== 'admin' ? false
+          : stored[role]?.[key] ?? stored[role]?.[fallbackKey] ?? fallback?.[fallbackKey] ?? false;
         return [key, allowed];
       }));
       return [role, permissions];
@@ -226,7 +233,12 @@ export class Accounts {
     if (role === 'super_admin') throw new Error('超级管理员始终拥有全部权限');
     const { super_admin: _super, ...all } = this.rolePermissions();
     if (!Object.hasOwn(all, role)) throw new Error('角色不存在');
-    all[role] = Object.fromEntries(permissionKeys.map(key => [key, Boolean(permissions[key]) && (key !== 'accounts' || role === 'admin')])) as Permissions;
+    const previous = all[role];
+    all[role] = Object.fromEntries(permissionKeys.map(key => {
+      // A page still using the old permission list must not erase the logistics settings.
+      const allowed = permissions[key] ?? (legacyLogisticsPermissions[key] ? previous[key] : false);
+      return [key, Boolean(allowed) && (key !== 'accounts' || role === 'admin')];
+    })) as Permissions;
     this.db.prepare("INSERT INTO meta VALUES ('role-permissions', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
   }
   allowed(role: Role, permission: Permission | 'unknown') {

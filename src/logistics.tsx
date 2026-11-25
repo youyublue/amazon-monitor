@@ -62,7 +62,7 @@ export function LogisticsPanel({ permissions }: { permissions?: Permissions }) {
       <div><h1>物流</h1><p>美国站 FBA 货件与库存</p></div>
       <div className="heading-actions">
         {data && <button className="button" type="button" title="读取星图服务器上已保存的台账" onClick={() => setReload(n => n + 1)}>重新加载台账</button>}
-        {permissions?.collect && sync?.configured && <button className="button primary" type="button" disabled={starting || sync.busy} onClick={() => void refreshLingxing()}>{starting || sync.busy ? '正在同步领星…' : '立即同步领星'}</button>}
+        {permissions?.logisticsSync && sync?.configured && <button className="button primary" type="button" disabled={starting || sync.busy} onClick={() => void refreshLingxing()}>{starting || sync.busy ? '正在同步领星…' : '立即同步领星'}</button>}
       </div>
     </div>
     {sync && <p className="muted small" role="status">{sync.configured ? `领星每日 ${logisticsSyncTime} 同步 · 北京时间` : '领星接口待配置'}
@@ -74,8 +74,8 @@ export function LogisticsPanel({ permissions }: { permissions?: Permissions }) {
       <button className="text-button" type="button" onClick={() => setReload(n => n + 1)}>重试</button>
     </div> : !data ? <p className="empty-message">正在读取物流台账…</p>
       : <Suspense fallback={<p className="empty-message">正在加载物流看板…</p>}>
-          <LogisticsDashboard initial={data} canEdit={Boolean(permissions?.edit)}
-            canExport={Boolean(permissions?.export)} persist={saveBook}/>
+          <LogisticsDashboard initial={data} canEdit={Boolean(permissions?.logisticsEdit)}
+            canExport={Boolean(permissions?.logisticsExport)} persist={saveBook}/>
         </Suspense>}
   </div>;
 }

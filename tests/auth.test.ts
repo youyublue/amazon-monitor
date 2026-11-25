@@ -110,6 +110,36 @@ test('each request needs one permission; super admins have all, the others what 
   } finally { store.close(); }
 });
 
+test('logistics-only grants keep product and sales operations read-only and preserve legacy access', () => {
+  const store = new Store(':memory:');
+  const accounts = new Accounts(store.db);
+  try {
+    const role = accounts.addRole('物控', { overview: true, sales: true, logistics: true });
+    const legacyRole = accounts.addRole('旧物流组', { logistics: true });
+    store.db.prepare("INSERT INTO meta VALUES('role-permissions',?)").run(JSON.stringify({
+      admin: { edit: false, collect: false },
+      [legacyRole]: { edit: true, collect: true, export: false },
+    }));
+    assert.equal(accounts.allowed('admin', 'logisticsEdit'), false);
+    assert.equal(accounts.allowed('admin', 'logisticsSync'), false);
+    assert.equal(accounts.allowed('member', 'logisticsExport'), true);
+    assert.equal(accounts.allowed(legacyRole, 'logisticsEdit'), true);
+    assert.equal(accounts.allowed(legacyRole, 'logisticsSync'), true);
+    assert.equal(accounts.allowed(legacyRole, 'logisticsExport'), false);
+
+    accounts.setRolePermissions(role, { logisticsEdit: true, logisticsExport: true, logisticsSync: true });
+    accounts.setRolePermissions(role, {}); // Older clients send none of the new permission keys.
+    const grants = accounts.rolePermissions()[role];
+    assert.equal(grants.logisticsEdit, true);
+    assert.equal(grants.logisticsExport, true);
+    assert.equal(grants.logisticsSync, true);
+    assert.equal(grants.edit, false);
+    assert.equal(grants.collect, false);
+    assert.equal(grants.export, false);
+    assert.equal(accounts.allowed(legacyRole, 'logisticsEdit'), true);
+  } finally { store.close(); }
+});
+
 test('admins with account rights manage members only; the last super admin cannot be removed or demoted', async () => {
   const store = new Store(':memory:'); const accounts = new Accounts(store.db);
   try {
