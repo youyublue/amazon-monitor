@@ -1,5 +1,6 @@
 import type { ReviewEvent, ReviewKind } from './reviews.ts';
 import { reviewKindLabels } from './reviews.ts';
+import { isMarket, marketConfig } from './markets.ts';
 import { channelConfig, isStoreChannel, salesAlertLabels, type SalesAlertType } from './sales.ts';
 
 // A sales notice names its channel; store channels carry their name in the payload.
@@ -26,6 +27,7 @@ export function describeEvent(event: ReviewEvent): { title: string; detail: stri
     case 'merge_change': return { title: '统计口径变化（变体合并或拆分）', detail: `ratings ${p.ratingsBefore ?? '—'} → ${p.ratingsAfter ?? '—'}；同系列文字评论 ${p.familyWrittenBefore ?? '—'} → ${p.familyWrittenAfter ?? '—'}` };
     case 'login_required': return { title: '评论浏览器需要重新登录', detail: '在运行服务的 Mac 上点“打开评论浏览器”登录亚马逊，下一个时段会自动重试' };
     case 'verification_required': return { title: '评论页要求验证码', detail: '在运行服务的 Mac 上点“打开评论浏览器”处理，下一个时段会自动重试' };
+    case 'review_limited': return { title: `${isMarket(p.market) ? marketConfig[p.market].label : String(p.market || '评论')}评论疑似被限流，已自动暂停`, detail: `连续 ${p.failures ?? 2} 个商品未能核对评论筛选（常见于精简版限流页），已自动暂停至 ${p.pausedUntil ?? '—'}；可在“采集设置”中调整恢复日期` };
     case 'login_failures': return { title: '网站登录失败次数异常', detail: `过去 ${p.minutes ?? 60} 分钟内有 ${p.failures ?? '多'} 次登录失败，可能有人在尝试密码；可在“账号管理”的登录记录里查看来源` };
     case 'sales_alerts': return { title: `${channelName(p)} ${p.count ?? 0} 个产品销量异动`, detail: [...new Set(((p.items || []) as { type: SalesAlertType }[]).map(i => salesAlertLabels[i.type]))].join('、') };
     case 'sales_sync_failed': return { title: '领星销量更新失败', detail: `${channelName(p)}：${p.error ?? '未知错误'}` };

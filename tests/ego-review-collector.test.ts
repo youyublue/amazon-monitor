@@ -14,6 +14,14 @@ test('every generated review script is valid JavaScript for ego', () => {
   for (const source of [loadScript('星图评论', asin, 'US', 1, ['R1AAA']), shotScript('星图评论', { summary: '/tmp/s.png', reviews: [['R1AAA', '/tmp/r.png']] }, true), checkScript('星图评论', 'DE', 'R1AAA', '/tmp/c.png'), loginScript('星图评论', asin, 'MX', 1)])
     assert.doesNotThrow(() => new Function(`return async () => {${source}}`));
   assert.match(loadScript('星图评论', asin, 'US', 1, []), /taskSpace\("星图评论-星图评论"/);
+  assert.match(loadScript('星图评论', asin, 'US', 1, []), /fullReviewLimit = 100/);
+  assert.match(loadScript('星图评论', asin, 'US', 1, []), /5000 \+ Math\.floor\(Math\.random\(\) \* 4001\)/);
+  assert.match(loadScript('星图评论', asin, 'US', 1, []), /select\[name=/);
+  assert.match(loadScript('星图评论', asin, 'US', 1, []), /article\.arp-review/);
+  assert.match(loadScript('星图评论', asin, 'US', 1, []), /arp-load-more-reviews/);
+  assert.match(shotScript('星图评论', { summary: '/tmp/s.png', reviews: [['R1AAA', '/tmp/r.png']] }, true), /ratings-histogram-view/);
+  assert.match(shotScript('星图评论', { summary: '/tmp/s.png', reviews: [['R1AAA', '/tmp/r.png']] }, true), /data-review-id/);
+  assert.match(checkScript('星图评论', 'JP', 'R1AAA', '/tmp/c.png'), /arp-review-/);
   assert.match(loginScript('星图评论', asin, 'US', 1), /await task\.handOff\(\)/);
   // ego screenshot clips are in page coordinates: element boxes must include the scroll offset.
   assert.match(shotScript('星图评论', { summary: '/tmp/s.png', reviews: [] }, false), /y: r\.y \+ scrollY/);

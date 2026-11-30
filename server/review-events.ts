@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewEntry, ReviewEvent, ReviewEventType, ReviewLinkStatus, ReviewRun } from '../shared/reviews.ts';
 import type { ReviewStore } from './review-store.ts';
+import { normalizeSettings, reviewTimesFor } from './settings.ts';
 
 const severityOf: Record<ReviewEventType, ReviewEvent['severity']> = {
-  new_negative: 'high', removed: 'high', login_required: 'high', verification_required: 'high', login_failures: 'high', sales_sync_failed: 'high',
+  new_negative: 'high', removed: 'high', login_required: 'high', verification_required: 'high', review_limited: 'high', login_failures: 'high', sales_sync_failed: 'high',
   suspected_missing: 'warn', edited: 'warn', count_drop: 'warn', merge_change: 'warn', sales_alerts: 'warn',
   new_review: 'normal', reappeared: 'normal', daily_summary: 'normal',
 };
@@ -41,10 +42,14 @@ export class ReviewEvents {
     this.db.prepare('INSERT INTO review_events(asin,reviewId,runId,day,type,severity,createdAt,readAt,payload) VALUES(?,?,?,?,?,?,?,NULL,?)')
       .run(asin, reviewId, runId, day, type, severity, createdAt, JSON.stringify(payload));
   }
-  // Browser-wide problems (login, CAPTCHA) are reported once per window, not once per product.
+  // Browser-wide problems (login, CAPTCHA, rate limits) are reported once per marketplace per window.
   addOnce(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, windowMs: number, runId: number | null = null) {
     const since = new Date(Date.now() - windowMs).toISOString();
-    if (this.db.prepare('SELECT 1 FROM review_events WHERE type=? AND createdAt>? LIMIT 1').get(type, since)) return;
+    const market = type !== 'sales_sync_failed' && typeof payload.market === 'string' && payload.market ? payload.market : null;
+    const exists = market
+      ? this.db.prepare("SELECT 1 FROM review_events WHERE type=? AND createdAt>? AND json_extract(payload,'$.market')=? LIMIT 1").get(type, since, market)
+      : this.db.prepare('SELECT 1 FROM review_events WHERE type=? AND createdAt>? LIMIT 1').get(type, since);
+    if (exists) return;
     this.add(type, asin, day, payload, null, runId);
   }
   applyRun(run: ReviewRun, complete: boolean) {
@@ -113,12 +118,14 @@ export class ReviewEvents {
       if (!told) this.add('suspected_missing', run.asin, run.day, { ...missing, reason: result.status }, reviewId, run.id);
     }
   }
-  // Incremental products are never read in full, so their Vine and negative reviews are re-checked
-  // by link instead, a few per run, the longest unchecked first.
-  watchList(asin: string, limit: number) {
+  // Incremental products are never read in full, so their Vine and negative reviews are sampled
+  // by link instead, longest unchecked first, skipping reviews already checked within 7 days.
+  watchList(asin: string, limit: number, staleBefore = new Date(Date.now() - 7 * 86400000).toISOString()) {
+    if (limit <= 0) return [];
     return this.db.prepare(`SELECT reviewId FROM review_entries WHERE asin=? AND status='active'
       AND (json_extract(payload,'$.vine')=1 OR json_extract(payload,'$.rating')<=3)
-      ORDER BY linkCheckedAt IS NOT NULL, linkCheckedAt, reviewId LIMIT ?`).all(asin, limit).map(r => String(r.reviewId));
+      AND (linkCheckedAt IS NULL OR linkCheckedAt < ?)
+      ORDER BY linkCheckedAt IS NOT NULL, linkCheckedAt, reviewId LIMIT ?`).all(asin, staleBefore, limit).map(r => String(r.reviewId));
   }
   checkWatched(run: ReviewRun, reviewId: string, result: { status: ReviewLinkStatus; image: string | null }) {
     const row = this.db.prepare('SELECT status,payload FROM review_entries WHERE asin=? AND reviewId=?').get(run.asin, reviewId);
@@ -132,10 +139,12 @@ export class ReviewEvents {
   // After the day's last review slot (and its link checks), one summary per product.
   dailySummary(run: ReviewRun) {
     if (!run.slot) return;
-    const settings = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get();
-    const times: string[] = settings ? JSON.parse(String(settings.value)).reviewTimes || ['08:00', '20:00'] : ['08:00', '20:00'];
-    const last = [...times].sort().pop();
-    if (run.slot !== `${run.day}T${last}`) return;
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get();
+    const settings = normalizeSettings(row ? JSON.parse(String(row.value)) : {});
+    const times = [...reviewTimesFor(settings, run.market || 'US')].sort();
+    const daily = Boolean(this.db.prepare('SELECT daily FROM review_targets WHERE asin=?').get(run.asin)?.daily);
+    const targetTime = daily ? times[0] : times.at(-1);
+    if (!targetTime || run.slot !== `${run.day}T${targetTime}`) return;
     const counts = Object.fromEntries(this.db.prepare('SELECT type, COUNT(*) AS n FROM review_events WHERE asin=? AND day=? GROUP BY type').all(run.asin, run.day).map(r => [String(r.type), Number(r.n)]));
     const vineRemoved = Number(this.db.prepare("SELECT COUNT(*) AS n FROM review_events WHERE asin=? AND day=? AND type='removed' AND json_extract(payload,'$.vine')=1").get(run.asin, run.day)?.n || 0);
     const today = this.reviews.days(run.asin).find(d => d.day === run.day);

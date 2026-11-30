@@ -5,7 +5,8 @@ import { Store } from './store.ts';
 import { ReviewStore } from './review-store.ts';
 import { VisitGate } from './visit-gate.ts';
 import { dayInShanghai } from './domain.ts';
-import { reviewSignature, reviewSlot } from './review-domain.ts';
+import { addBeijingDays, fullReviewLimit, isReviewLimitError, reviewSignature, reviewSlot, reviewSlotJitterMs, reviewSlotOrderKey, reviewSlotStartMs } from './review-domain.ts';
+import { reviewTimesFor } from './settings.ts';
 import type { ReviewEvents } from './review-events.ts';
 
 export interface ReviewClient {
@@ -14,17 +15,25 @@ export interface ReviewClient {
   // known: review id -> signature of what was saved, so incremental runs stop at known reviews and skip unchanged screenshots.
   capture(asin: string, page: number, silent: boolean, market: ReviewMarket, options?: { known?: Map<string, string> }): Promise<ReviewPage>;
 }
-// Link checks per run; any left over are checked after the next run.
+// Link checks per run; incremental sampling is capped lower to keep per-day link traffic low.
 const maxLinkChecks = 10;
+const maxWatchChecks = 2;
+const autoPauseDays = 3;
 export class ReviewQueue {
   store: Store; reviews: ReviewStore; collector: ReviewClient; visitGate: VisitGate; mainBusy: () => boolean;
   processing: Promise<void> | null = null; timer: ReturnType<typeof setInterval> | null = null;
   events: ReviewEvents | null = null;
   // Products still waiting in a manual "collect all".
   pending: string[] = [];
-  // Products are spaced out: a random 30-60 s pause after each one before the next starts.
-  lastFinished = 0; nextGap = 0; waitTimer: ReturnType<typeof setTimeout> | null = null;
-  gapMs = () => 30000 + Math.floor(Math.random() * 30001);
+  // Same-market products drip slowly (default ~20m ±25%); different markets interleave after 2–4m.
+  lastFinished = 0; nextGap = 0; nextCrossGap = 0; waitTimer: ReturnType<typeof setTimeout> | null = null;
+  lastMarketFinished = new Map<ReviewMarket, number>();
+  nextMarketGap = new Map<ReviewMarket, number>();
+  now = () => Date.now();
+  gapMs = (minutes = this.store.settings().reviewGapMinutes ?? 20) => minutes <= 0 ? 30000 + Math.floor(Math.random() * 30001) : Math.round(minutes * 60000 * (0.75 + Math.random() * 0.5));
+  crossGapMs = (minutes = this.store.settings().reviewGapMinutes ?? 20) => minutes <= 0 ? 30000 + Math.floor(Math.random() * 30001) : 120000 + Math.floor(Math.random() * 120001);
+  slotJitterMs = (slot: string, market: ReviewMarket, minutes = this.store.settings().reviewGapMinutes ?? 20) => reviewSlotJitterMs(slot, market, minutes);
+  linkGapMs = () => this.visitGate.intervalMs > 0 ? 10000 + Math.floor(Math.random() * 15001) : 0;
   constructor(store: Store, reviews: ReviewStore, collector: ReviewClient, visitGate = new VisitGate(), mainBusy = () => Boolean(store.activeRun())) { this.store = store; this.reviews = reviews; this.collector = collector; this.visitGate = visitGate; this.mainBusy = mainBusy; }
   // The last paused Beijing day of a marketplace, while it is still paused on `day`.
   pausedUntil(market: ReviewMarket, day = dayInShanghai(new Date())) { const until = this.store.settings().reviewPausedUntil?.[market]; return until && until >= day ? until : null; }
@@ -45,7 +54,8 @@ export class ReviewQueue {
   }
   next() {
     if (!this.pending.length) return;
-    const wait = this.lastFinished + this.nextGap - Date.now();
+    const gap = this.gapMs() === 0 ? 0 : this.nextCrossGap;
+    const wait = this.lastFinished + gap - this.now();
     if (wait > 0) { this.waitTimer = setTimeout(() => { this.waitTimer = null; this.next(); }, wait); this.waitTimer.unref?.(); return; }
     const asin = this.pending.shift(); if (!asin) return;
     try { this.start(asin); } catch (error) { this.pending = []; console.error('全部采集已停止', error instanceof Error ? error.message : '未知错误'); }
@@ -63,11 +73,14 @@ export class ReviewQueue {
     const run = this.reviews.lastRun(asin);
     if (!this.events || !run || (run.status !== 'completed' && run.status !== 'partial')) return;
     const check = this.collector.checkReview?.bind(this.collector);
-    // Reviews missing from a complete list, then (incremental products) a rotating share of Vine and negative reviews.
+    // Reviews missing from a complete list, then (incremental products) a small rotating sample of Vine and negative reviews.
     const suspects = this.events.suspects(asin).slice(0, maxLinkChecks).map(id => ({ id, watched: false }));
-    const watched = run.mode === 'incremental' ? this.events.watchList(asin, maxLinkChecks - suspects.length).map(id => ({ id, watched: true })) : [];
-    if (check) for (const { id: reviewId, watched: isWatched } of [...suspects, ...watched]) {
+    const watched = run.mode === 'incremental' ? this.events.watchList(asin, Math.min(maxWatchChecks, maxLinkChecks - suspects.length)).map(id => ({ id, watched: true })) : [];
+    const checks = [...suspects, ...watched];
+    if (check) for (let i = 0; i < checks.length; i++) {
+      const { id: reviewId, watched: isWatched } = checks[i];
       if (this.mainBusy()) break;
+      if (i > 0) { const wait = this.linkGapMs(); if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait)); }
       const result = await this.visitGate.run(() => check(asin, reviewId, run.market, run.silent)).catch(() => ({ status: 'unknown' as const, image: null }));
       if (isWatched) this.events.checkWatched(run, reviewId, result); else this.events.confirmLink(run, reviewId, result);
       if (result.status === 'login' || result.status === 'captcha') {
@@ -77,18 +90,40 @@ export class ReviewQueue {
     }
     this.events.dailySummary(this.reviews.lastRun(asin)!);
   }
+  private handleLimitFailure(run: ReviewRun) {
+    const { failures, distinctAsins } = this.reviews.consecutiveLimitFailures(run.market);
+    const activeCount = this.reviews.targets().filter(t => t.active && t.market === run.market).length;
+    if (failures < 2 || (activeCount > 1 && distinctAsins < 2)) return;
+    const until = addBeijingDays(run.day, autoPauseDays);
+    const settings = this.store.settings();
+    const current = settings.reviewPausedUntil?.[run.market] || '';
+    const pausedUntil = current && current > until ? current : until;
+    if (pausedUntil !== current) {
+      this.store.setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [run.market]: pausedUntil } });
+    }
+    const marketsByAsin = new Map(this.reviews.targets().map(t => [t.asin, t.market]));
+    this.pending = this.pending.filter(asin => marketsByAsin.get(asin) !== run.market);
+    this.events?.addOnce('review_limited', run.asin, run.day, { market: run.market, failures, pausedUntil }, 24 * 3600000, run.id);
+  }
   finish(run: ReviewRun, status: 'completed' | 'partial' | 'failed' | 'cancelled', message: string) {
     const incremental = run.mode === 'incremental';
+    const now = this.now();
     this.reviews.updateCoverage(run, status === 'completed' ? incremental ? 'incremental' : 'complete' : 'partial');
-    this.reviews.updateRun({ ...run, status, pauseReason: null, message, finishedAt: new Date().toISOString() });
-    this.lastFinished = Date.now(); this.nextGap = this.gapMs();
+    this.reviews.updateRun({ ...run, status, pauseReason: null, message, finishedAt: new Date(now).toISOString() });
+    const marketGap = this.gapMs();
+    const crossGap = Math.min(marketGap, this.crossGapMs());
+    if (status !== 'cancelled') {
+      this.lastFinished = now; this.nextGap = marketGap; this.nextCrossGap = crossGap;
+      this.lastMarketFinished.set(run.market, now); this.nextMarketGap.set(run.market, marketGap);
+    }
+    if (status === 'failed' && isReviewLimitError(message)) this.handleLimitFailure(run);
     // Only a complete read of the list can show that a review disappeared; incremental runs never are.
     if (this.events && (status === 'completed' || status === 'partial')) this.events.applyRun(this.reviews.lastRun(run.asin)!, status === 'completed' && !incremental);
   }
   async process() {
     while (true) {
       let run = this.reviews.activeRun(); if (!run || run.status !== 'running') return;
-      if (run.day !== dayInShanghai(new Date())) { this.finish(run, 'partial', '采集已跨日，已取得记录保留'); return; }
+      if (run.day !== dayInShanghai(new Date(this.now()))) { this.finish(run, 'partial', '采集已跨日，已取得记录保留'); return; }
       if (run.nextPage > 500) { this.finish(run, 'partial', '已到达安全翻页上限，未标为全部完成'); return; }
       this.reviews.updateRun({ ...run, message: `正在采集 ${run.asin} 第 ${run.nextPage} 页，已记录 ${run.reviewIds.length} 条` });
       let result: ReviewPage | null = null;
@@ -128,7 +163,7 @@ export class ReviewQueue {
         run = { ...run, mode: 'incremental' }; this.reviews.updateRun(run);
         const summary = this.reviews.snapshot(run.id);
         const evidence = Boolean(summary?.image && summary.average != null);
-        this.finish(run, evidence ? 'completed' : 'partial', `增量模式（文字评论超过 200 条）：读取最新 ${run.reviewIds.length} 条，首次发现 ${run.newReviews} 条${evidence ? '' : '；评分或分布截图缺失，请核对'}`); return;
+        this.finish(run, evidence ? 'completed' : 'partial', `增量模式（文字评论超过 ${fullReviewLimit} 条）：读取最新 ${run.reviewIds.length} 条，首次发现 ${run.newReviews} 条${evidence ? '' : '；评分或分布截图缺失，请核对'}`); return;
       }
       if (!result.hasNext) {
         const summary = this.reviews.snapshot(run.id);
@@ -142,7 +177,7 @@ export class ReviewQueue {
   resume() {
     if (this.processing || this.mainBusy()) throw new Error('其他采集任务尚未结束，请稍候');
     const run = this.reviews.activeRun(); if (run?.status !== 'paused') throw new Error('没有已暂停的评论任务');
-    if (run.day !== dayInShanghai(new Date())) { this.reviews.recover(); throw new Error('旧任务已跨日，请重新采集今天的评论'); }
+    if (run.day !== dayInShanghai(new Date(this.now()))) { this.reviews.recover(); throw new Error('旧任务已跨日，请重新采集今天的评论'); }
     this.reviews.updateRun({ ...run, status: 'running', pauseReason: null, message: '继续评论采集' }); this.launch();
   }
   async openBrowser(asin: string) {
@@ -153,14 +188,40 @@ export class ReviewQueue {
     await this.visitGate.run(() => this.collector.openForLogin(run?.asin || asin, run?.nextPage || 1, run?.market || target.market));
   }
   async cancel() { this.pending = []; if (this.waitTimer) clearTimeout(this.waitTimer); const run = this.reviews.activeRun(); if (run) this.finish(run, 'cancelled', '评论任务已取消，已有文字和截图保留'); await this.collector.close(); await this.processing; }
-  tick(now = new Date()) {
+  tick(now = new Date(this.now())) {
     if (this.processing || this.mainBusy()) return;
     if (this.reviews.activeRun()) { this.reviews.recover(); return; }
-    if (Date.now() - this.lastFinished < this.nextGap) return;
-    const settings = this.store.settings(); const slot = reviewSlot(now, settings.reviewTimes);
-    if (!settings.enabled || !slot) return;
-    const target = this.reviews.targets().find(t => t.active && !this.pausedUntil(t.market, slot.slice(0, 10)) && !(t.daily ? this.reviews.scheduledToday(t.asin, slot.slice(0, 10)) : this.reviews.scheduledInSlot(t.asin, slot)));
-    if (target) this.start(target.asin, 'scheduled', slot);
+    const nowMs = now.getTime();
+    const settings = this.store.settings();
+    if (!settings.enabled) return;
+    const gapMinutes = settings.reviewGapMinutes ?? 20;
+    const zeroGap = this.gapMs(gapMinutes) === 0;
+    if (!zeroGap && this.lastFinished > 0 && nowMs - this.lastFinished < this.nextCrossGap) return;
+    const byMarket = new Map<ReviewMarket, ReturnType<ReviewStore['targets']>>();
+    for (const t of this.reviews.targets()) {
+      if (!t.active) continue;
+      const list = byMarket.get(t.market) || [];
+      list.push(t);
+      byMarket.set(t.market, list);
+    }
+    let chosen: { target: ReturnType<ReviewStore['targets']>[number]; slot: string; last: number } | null = null;
+    for (const [market, targets] of byMarket) {
+      const slot = reviewSlot(now, reviewTimesFor(settings, market));
+      if (!slot || this.pausedUntil(market, slot.slice(0, 10))) continue;
+      if (!zeroGap && nowMs < reviewSlotStartMs(slot) + this.slotJitterMs(slot, market, gapMinutes)) continue;
+      const last = this.lastMarketFinished.get(market) ?? this.reviews.lastFinishedAt(market, nowMs);
+      if (!zeroGap && last != null) {
+        if (!this.nextMarketGap.has(market)) this.nextMarketGap.set(market, this.gapMs(gapMinutes));
+        if (nowMs - last < this.nextMarketGap.get(market)!) continue;
+      }
+      const day = slot.slice(0, 10);
+      const ready = targets.filter(t => !(t.daily ? this.reviews.scheduledToday(t.asin, day) : this.reviews.scheduledInSlot(t.asin, slot)));
+      if (!ready.length) continue;
+      ready.sort((a, b) => reviewSlotOrderKey(slot, a.asin).localeCompare(reviewSlotOrderKey(slot, b.asin)));
+      const candidate = { target: ready[0], slot, last: last ?? 0 };
+      if (!chosen || candidate.last < chosen.last) chosen = candidate;
+    }
+    if (chosen) this.start(chosen.target.asin, 'scheduled', chosen.slot);
   }
   startScheduler() { this.timer = setInterval(() => { try { this.tick(); } catch (e) { console.error('评论定时检查失败', e instanceof Error ? e.message : '未知错误'); } }, 30000); this.timer.unref(); }
   async stop() { this.pending = []; if (this.waitTimer) clearTimeout(this.waitTimer); if (this.timer) clearInterval(this.timer); const run = this.reviews.activeRun(); if (run?.status === 'running') this.reviews.updateRun({ ...run, status: 'paused', pauseReason: 'interrupted', message: '程序停止，启动后从未完成页恢复' }); await this.collector.close(); await this.processing; }

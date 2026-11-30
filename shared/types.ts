@@ -35,7 +35,11 @@ export interface Settings { zip: string; deZip: string; zips: Record<Market, str
   // Review marketplaces read in the ego browser, in a profile signed in to Amazon.
   egoReviewMarkets?: Market[]; egoReviewProfile?: string;
   // Review collection of a marketplace stops through this Beijing day (YYYY-MM-DD), e.g. after an Amazon review limit.
-  reviewPausedUntil?: Partial<Record<Market, string>> }
+  reviewPausedUntil?: Partial<Record<Market, string>>;
+  // Average minutes between review products in the same marketplace (0 = legacy 30-60s).
+  reviewGapMinutes?: number;
+  // Optional per-marketplace review schedule times (HH:mm in Beijing time), overriding reviewTimes.
+  reviewMarketTimes?: Partial<Record<Market, string[]>> }
 export interface Run {
   id: number; kind: 'manual' | 'scheduled'; day: string; status: 'running' | 'paused' | 'completed' | 'cancelled';
   pauseReason?: 'interrupted' | 'verification' | null;

@@ -13,6 +13,8 @@ test('events read as one line each', () => {
   assert.equal(describeEvent(event('edited', { before: { rating: 5 }, after: { rating: 2 } })).title, '评论被修改 5★→2★');
   assert.equal(describeEvent(event('count_drop', { writtenDelta: -2 })).title, '文字评论减少 2 条，待确认具体评论');
   assert.equal(describeEvent(event('login_required', {})).title, '评论浏览器需要重新登录');
+  assert.deepEqual(describeEvent(event('review_limited', { market: 'US', failures: 2, pausedUntil: '2026-12-01' })),
+    { title: '美国站评论疑似被限流，已自动暂停', detail: '连续 2 个商品未能核对评论筛选（常见于精简版限流页），已自动暂停至 2026-12-01；可在“采集设置”中调整恢复日期' });
   assert.equal(describeEvent(event('daily_summary', { newReviews: 3, newNegative: 1, removed: 1, vineRemoved: 1, ratingOnlyDelta: 2 })).detail, '新增 3 条（差评 1）· 掉评 1（Vine 1）· 点星 +2');
   assert.equal(describeEvent(event('daily_summary', { newReviews: 0, newNegative: 0, removed: 0, vineRemoved: 0, ratingOnlyDelta: null })).detail, '新增 0 条（差评 0）· 掉评 0（Vine 0）· 点星 未取得');
 });

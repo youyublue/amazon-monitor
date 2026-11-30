@@ -88,9 +88,13 @@ test('Japanese and Mexican targets are supported; their review text is parsed fr
   // Japan
   assert.equal(exactReviewCount('3,604 件のグローバル評価', 'ratings'), 3604);
   assert.equal(exactReviewCount('3,604グローバルレーティング', 'ratings'), 3604);
+  assert.equal(exactReviewCount('5つ星の中3.8つ、174件の評価', 'ratings'), 174);
+  assert.equal(exactReviewCount('5つ星の中4.2つ、3,604件の評価', 'ratings'), 3604);
+  assert.equal(exactReviewCount('5つ星の中4.2つ、3.6万件の評価', 'ratings'), null);
   assert.equal(exactReviewCount('1,667件の一致するカスタマーレビュー', 'reviews'), 1667);
   assert.equal(exactReviewCount('3.6万件のグローバル評価', 'ratings'), null);
   assert.equal(reviewStars('5つ星のうち1.0'), 1);
+  assert.equal(reviewStars('5つ星の中3.8つ、174件の評価'), 3.8);
   assert.equal(reviewStars('星5つ中4つ'), 4);
   assert.equal(reviewStars('4.1/5'), 4.1);
   assert.equal(reviewStars('5つのうち4.1つ'), 4.1);
@@ -104,7 +108,9 @@ test('Japanese and Mexican targets are supported; their review text is parsed fr
   assert.equal(reviewKind('色: ホワイトAmazonで購入', 'テキスト', ''), 'VP');
   assert.equal(verifiedPurchase('Amazonで購入'), true);
   assert.equal(reviewKind('Vineメンバーのカスタマーレビュー（無料商品）', 'テキスト', ''), 'VINE');
+  assert.equal(reviewKind('Amazon Vine先取りプログラムカスタマーによる無料商品のレビュー (詳細)', '本文', 'タイトル'), 'VINE');
   assert.deepEqual(starShares(['レビューの50％に星5つが付いています。', 'レビューの27%に星4つがついています', 'レビューの13％に星3つが付いています。']), { '5': 50, '4': 27, '3': 13, '2': null, '1': null });
+  assert.deepEqual(starShares(['星5つは、レーティングの45%を表します', '星4つは、レーティングの24%を表します', '星1つは、レーティングの14%を表します']), { '5': 45, '4': 24, '3': null, '2': null, '1': 14 });
   // Mexico
   assert.equal(exactReviewCount('2,023 calificaciones globales', 'ratings'), 2023);
   assert.equal(exactReviewCount('1 calificación global', 'ratings'), 1);
@@ -205,6 +211,7 @@ test('missing screenshot on an earlier page cannot be hidden by a complete final
 test('review and price tasks exclude each other; schedules claim each target only once per slot', async () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); store.addProducts([asin]); store.setSettings({ ...store.settings(), reviewTimes: ['00:00'] });
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  queue.gapMs = () => 0;
   const priceQueue = new Queue(store, { async open() {}, async close() {}, async capture() { throw new Error('not used'); } }); priceQueue.otherBusy = () => Boolean(reviews.activeRun() || queue.processing);
   try {
     const main = store.createRun('manual', [asin]); assert.throws(() => queue.start(asin), /价格/); store.updateRun({ ...main, status: 'completed' });
@@ -255,6 +262,7 @@ test('reviews run in their own Beijing-time slots, twice a day by default', () =
 test('each target is claimed once per review slot and again in the next slot', async () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  queue.gapMs = () => 0;
     queue.gapMs = () => 0;
   try {
     const morning = new Date('2026-10-16T00:30:00Z'); const evening = new Date('2026-10-16T12:30:00Z');
@@ -268,6 +276,7 @@ test('a target set to once a day is collected in the first slot of each day only
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
   queue.gapMs = () => 0;
+  queue.gapMs = () => 0;
   try {
     reviews.setTargetDaily(asin, true); assert.equal(reviews.targets().find(t => t.asin === asin)!.daily, true);
     queue.tick(new Date('2026-10-16T00:30:00Z')); await queue.processing; const first = reviews.lastRun(asin)!;
@@ -279,6 +288,7 @@ test('a target set to once a day is collected in the first slot of each day only
 test('a marketplace paused after an Amazon review limit is skipped until the day after its pause ends', async () => {
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return page([entry()], false, 1); } });
+  queue.gapMs = () => 0;
   queue.gapMs = () => 0;
   try {
     store.setSettings({ ...store.settings(), reviewPausedUntil: { US: '2026-10-28' } });
@@ -364,9 +374,9 @@ test('reviews of other colours captured by old all-variant runs are found, and f
   } finally { store.close(); }
 });
 
-test('products above 200 written reviews switch to incremental mode, which stops at reviews already known', async () => {
+test('products above 100 written reviews switch to incremental mode, which stops at reviews already known', async () => {
   const { reviewMode, incrementalDone, reviewSignature } = await import('../server/review-domain.ts');
-  assert.equal(reviewMode(200), 'full'); assert.equal(reviewMode(201), 'incremental'); assert.equal(reviewMode(null), 'full');
+  assert.equal(reviewMode(100), 'full'); assert.equal(reviewMode(101), 'incremental'); assert.equal(reviewMode(null), 'full');
   const known = new Map([['R9', 'x'], ['R8', 'y']]);
   assert.equal(incrementalDone(['R1', 'R2'], known), false);
   assert.equal(incrementalDone(['R1', 'R2', 'R9'], known), true);              // reached what we already have

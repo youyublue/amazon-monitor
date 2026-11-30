@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { dayInShanghai } from './domain.ts';
 import type { ReviewEntry, ReviewFilters, ReviewLinkStatus, ReviewSummary } from '../shared/reviews.ts';
 import type { ReviewMarket } from '../shared/reviews.ts';
@@ -15,29 +16,32 @@ export const reviewUrl = (asin: string, page = 1, market: ReviewMarket = 'US') =
 // Exact counts only ("3,604 global ratings", "3.646 globale Bewertungen", "3,604 件のグローバル評価",
 // "2,023 calificaciones globales"); rounded forms such as "1.8K" or "3.6万" stay unknown.
 export function exactReviewCount(raw: string, type: 'ratings' | 'reviews'): number | null {
-  const match = raw.trim().match(type === 'ratings'
+  const trimmed = raw.trim();
+  const match = trimmed.match(type === 'ratings'
     ? /^([\d.,]+)\s*(?:(?:(?:global|globale|weltweite)\s+)?(?:ratings?|Bewertung(?:en)?|Sternebewertung(?:en)?)\b|件?の?グローバル(?:評価|レーティング)|calificaci(?:ón|ones)\s+global(?:es)?\b)/i
-    : /^([\d.,]+)\s*(?:(?:(?:matching|passende)\s+)?(?:(?:customer|Kunden)\s*)?(?:reviews?|Rezensionen?)\b|件?の?(?:一致する)?カスタマーレビュー|(?:coincidencias\s+de\s+)?(?:opiniones|reseñas)\s+de\s+clientes\b)/i);
+    : /^([\d.,]+)\s*(?:(?:(?:matching|passende)\s+)?(?:(?:customer|Kunden)\s*)?(?:reviews?|Rezensionen?)\b|件?の?(?:一致する)?カスタマーレビュー|(?:coincidencias\s+de\s+)?(?:opiniones|reseñas)\s+de\s+clientes\b)/i)
+    || (type === 'ratings' ? trimmed.match(/(?:^|[、,\s])([\d.,]+)\s*件の(?:グローバル)?(?:評価|レーティング)(?:$|\s)/)
+      || trimmed.match(/(?:out of\s*5(?:\s*stars?)?|von\s*5\s*Sternen?|de\s*5(?:\s*estrellas?)?)[,，、\s]+([\d.,]+)\s*(?:(?:(?:global|globale|weltweite)\s+)?(?:ratings?|Bewertung(?:en)?|Sternebewertung(?:en)?|calificaci(?:ón|ones)(?:\s+global(?:es)?)?)\b)/i) : null);
   if (!match || !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)$/.test(match[1])) return null;
   const value = Number(match[1].replace(/[,.]/g, ''));
   return Number.isSafeInteger(value) ? value : null;
 }
-// "4.5 out of 5 stars", "4,5 von 5 Sternen", "5つ星のうち4.0", "星5つ中4つ", "4.1/5", "3.0 de 5 estrellas".
+// "4.5 out of 5 stars", "4,5 von 5 Sternen", "5つ星のうち4.0", "5つ星の中3.8つ", "星5つ中4つ", "4.1/5", "3.0 de 5 estrellas".
 export function reviewStars(raw: string): number | null {
   const match = raw.match(/([1-5](?:[.,]\d+)?)\s*(?:out of\s*5|von\s*5\s*Sternen?|de\s*5\b|\/\s*5\b)/i)
-    || raw.match(/(?:5つ星のうち|星5つ中|5つのうち)\s*([1-5](?:[.,]\d+)?)/);
+    || raw.match(/(?:5つ星のうち|5つ星の中|星5つ中|5つのうち)\s*([1-5](?:[.,]\d+)?)/);
   const value = match ? Number(match[1].replace(',', '.')) : NaN;
   return Number.isFinite(value) && value >= 1 && value <= 5 ? value : null;
 }
 // Share of each star level from the histogram's labels: "5 stars represent 71%", "4 Sterne … 12 %",
-// "レビューの50％に星5つが付いています", "El 67% de las reseñas tienen 5 estrellas", "66 Prozent der Bewertungen haben 5 Sterne".
+// "レビューの50％に星5つが付いています", "星5つは、レーティングの45%を表します", "El 67% de las reseñas tienen 5 estrellas", "66 Prozent der Bewertungen haben 5 Sterne".
 export function starShares(labels: string[]): Record<string, number | null> {
   const stars: Record<string, number | null> = { '5': null, '4': null, '3': null, '2': null, '1': null };
   for (const label of labels) {
     const text = label.replace(/％/g, '%');
-    const starFirst = text.match(/([1-5])\s*(?:stars?|Sterne?)\b[^%]{0,120}?(\d+(?:[.,]\d+)?)\s*%/i);
+    const starFirst = text.match(/(?:([1-5])\s*(?:stars?|Sterne?)\b|星\s*([1-5])\s*つ)[^%]{0,120}?(\d+(?:[.,]\d+)?)\s*%/i);
     const shareFirst = text.match(/(\d+(?:[.,]\d+)?)\s*(?:%|Prozent\b|percent\b)[^%]{0,60}?(?:星\s*([1-5])\s*つ|\b([1-5])\s*(?:estrellas?|Sterne?|stars?)\b)/i);
-    const star = starFirst?.[1] ?? shareFirst?.[2] ?? shareFirst?.[3]; const share = starFirst?.[2] ?? shareFirst?.[1];
+    const star = starFirst?.[1] ?? starFirst?.[2] ?? shareFirst?.[2] ?? shareFirst?.[3]; const share = starFirst?.[3] ?? shareFirst?.[1];
     const value = share === undefined ? NaN : Number(share.replace(',', '.'));
     if (star && Number.isFinite(value) && value <= 100) stars[star] = value;
   }
@@ -74,8 +78,18 @@ export function reviewLinkStatus(page: { httpStatus: number | null; hasReview: b
 }
 // Products with many reviews are followed incrementally: each run reads the newest reviews only,
 // down to ones already known (the first run keeps the newest 50), instead of the whole history.
-export const fullReviewLimit = 200;
+export const fullReviewLimit = 100;
 export const reviewMode = (writtenTotal: number | null | undefined) => writtenTotal != null && writtenTotal > fullReviewLimit ? 'incremental' as const : 'full' as const;
+export const isReviewLimitError = (message: string) => /未能核对评论筛选/.test(message);
+export const reviewSlotStartMs = (slot: string) => Date.parse(`${slot}:00+08:00`);
+// Deterministic per-slot/market jitter (2–15 minutes) so scheduled slots don't all fire on the exact minute.
+export function reviewSlotJitterMs(slot: string, market: ReviewMarket, gapMinutes: number): number {
+  if (gapMinutes <= 0) return 0;
+  const hash = createHash('sha256').update(`${slot}:${market}`).digest().readUInt32BE(0);
+  return 120000 + (hash % 780001);
+}
+export const reviewSlotOrderKey = (slot: string, asin: string) => createHash('sha256').update(`${slot}:${asin}`).digest('hex');
+export const addBeijingDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
 export function incrementalDone(loadedIds: string[], known: Map<string, string>) {
   if (loadedIds.length >= 200) return true;
   return known.size ? loadedIds.some(id => known.has(id)) : loadedIds.length >= 50;

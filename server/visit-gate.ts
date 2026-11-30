@@ -1,7 +1,7 @@
 export class VisitGate {
   private tail: Promise<void> = Promise.resolve();
   private lastFinished = 0;
-  private intervalMs: number;
+  readonly intervalMs: number;
   constructor(intervalMs = 0) { this.intervalMs = intervalMs; }
   run<T>(work: () => Promise<T>): Promise<T> {
     const next = this.tail.then(async () => {

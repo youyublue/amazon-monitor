@@ -15,10 +15,10 @@ const script = (profile: string, body: string) => egoSpaceScript(profile, egoRev
 const readRaw = `(${readReviewPage.toString()})()`;
 // Waits for any of the selectors without requiring a single match (ego's waitForSelector does).
 const waitAny = (selectors: string, timeout: number) => `await page.waitForFunction(${JSON.stringify(`!!document.querySelector(${JSON.stringify(selectors)})`)}, undefined, { timeout: ${timeout} }).catch(() => {});`;
-const listSelectors = '[data-hook="review"], #cm_cr-review_list, #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container';
+const listSelectors = '[data-hook="review"], article.arp-review, #cm_cr-review_list, #customerReviews, [data-testid="arp-reviews"], #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container';
 
 // Opens the review list, sets the filters and loads every review of the current variant (or, above
-// 200 written reviews, the newest down to known ones), expands bodies, then returns the raw page.
+// 100 written reviews, the newest down to known ones), expands bodies, then returns the raw page.
 export function loadScript(profile: string, asin: string, market: ReviewMarket, pageNumber: number, knownIds: string[]): string {
   return script(profile, `
     const fullReviewLimit = ${fullReviewLimit};
@@ -33,27 +33,32 @@ export function loadScript(profile: string, asin: string, market: ReviewMarket, 
     let raw = await read();
     if (raw.status !== "ready") out({ raw, url: await page.url() });
     else {
-      for (const [id, value] of ${JSON.stringify([['sort-order-dropdown', 'recent'], ['reviewer-type-dropdown', 'all_reviews'], ['star-count-dropdown', 'all_stars'], ['media-type-dropdown', 'all_contents'], ['format-type-dropdown', 'current_format']])}) {
-        const current = await page.evaluate("(document.getElementById(" + JSON.stringify(id) + ") || {}).value || null");
-        if (current !== null && current !== value) { await page.selectOption("#" + id, value); await page.waitForTimeout(1200); }
+      for (const [id, name, value] of ${JSON.stringify([['sort-order-dropdown', 'sortBy', 'recent'], ['reviewer-type-dropdown', 'reviewerType', 'all_reviews'], ['star-count-dropdown', 'filterByStar', 'all_stars'], ['media-type-dropdown', 'mediaType', 'all_contents'], ['format-type-dropdown', 'formatType', 'current_format']])}) {
+        const sel = await page.evaluate("(document.getElementById(" + JSON.stringify(id) + ") ? '#' + " + JSON.stringify(id) + " : (document.querySelector('select[name=\\\"' + " + JSON.stringify(name) + " + '\\\"]') ? 'select[name=\\\"' + " + JSON.stringify(name) + " + '\\\"]' : null))");
+        if (sel) {
+          const current = await page.evaluate("(document.querySelector(" + JSON.stringify(sel) + ") || {}).value || null");
+          if (current !== null && current !== value) { await page.selectOption(sel, value); await page.waitForTimeout(1200); }
+        }
       }
-      const count = () => page.evaluate("document.querySelectorAll('[data-hook=\\"review\\"]').length");
-      const writtenNow = exactReviewCount(String(await page.evaluate("(document.querySelector('[data-hook=\\"cr-filter-info-review-rating-count\\"]') || {}).innerText || ''")).trim(), "reviews");
+      const cardSel = '[data-hook="review"], article.arp-review';
+      const count = () => page.evaluate("document.querySelectorAll(" + JSON.stringify(cardSel) + ").length");
+      const writtenNow = exactReviewCount(String(await page.evaluate("(document.querySelector('[data-hook=\\"cr-filter-info-review-rating-count\\"], .arp-review-count') || {}).innerText || ''")).trim(), "reviews");
       const mode = reviewMode(writtenNow);
       let before = 0;
       await expandAllReviews({
         count,
         click: async () => {
-          if (mode === "incremental" && incrementalDone(await page.evaluate("[...document.querySelectorAll('[data-hook=\\"review\\"]')].map(e => e.id)"), known)) return false;
-          const shown = await page.evaluate("[...document.querySelectorAll('[data-hook=\\"show-more-button\\"]')].some(e => e.getClientRects().length > 0)");
+          if (mode === "incremental" && incrementalDone(await page.evaluate("[...document.querySelectorAll(" + JSON.stringify(cardSel) + ")].map(e => e.getAttribute('data-review-id') || e.id.replace(/^arp-review-/, ''))"), known)) return false;
+          const moreSel = '[data-hook="show-more-button"], [data-testid="arp-load-more-reviews"]';
+          const shown = await page.evaluate("[...document.querySelectorAll(" + JSON.stringify(moreSel) + ")].some(e => e.getClientRects().length > 0)");
           if (!shown) return false;
           before = await count();
-          await page.evaluate("[...document.querySelectorAll('[data-hook=\\"show-more-button\\"]')].find(e => e.getClientRects().length > 0)?.click()");
+          await page.evaluate("[...document.querySelectorAll(" + JSON.stringify(moreSel) + ")].find(e => e.getClientRects().length > 0)?.click()");
           return true;
         },
         pause: async () => {
           for (let waited = 0; waited < 8000 && await count() <= before; waited += 300) await page.waitForTimeout(300);
-          await page.waitForTimeout(3000);
+          await page.waitForTimeout(5000 + Math.floor(Math.random() * 4001));
         },
       });
       // Expand collapsed review bodies before text extraction and screenshots.
@@ -83,17 +88,20 @@ export function shotScript(profile: string, shots: { summary: string | null; rev
     };
     const done = {};
     ${shots.summary ? `
-    await page.evaluate("(() => { const h = [...document.querySelectorAll('#histogramTable')].find(e => e.getClientRects().length > 0); let n = h && h.parentElement; while (n && !n.querySelector('[data-hook=\\"total-review-count\\"]')) n = n.parentElement; if (n) n.setAttribute('data-review-summary-capture', 'true'); })()");
+    await page.evaluate("(() => { const h = [...document.querySelectorAll('#histogramTable')].find(e => e.getClientRects().length > 0); let n = h && h.parentElement; while (n && !n.querySelector('[data-hook=\\"total-review-count\\"]')) n = n.parentElement; const arp = [...document.querySelectorAll('[data-testid=\\"ratings-histogram-view\\"]')].find(e => e.getClientRects().length > 0); const target = n || arp; if (target) target.setAttribute('data-review-summary-capture', 'true'); })()");
     done.summary = await clip('[data-review-summary-capture="true"]', ${JSON.stringify(shots.summary)}).catch(() => false);` : ''}
-    for (const [id, file] of ${JSON.stringify(shots.reviews)}) done[id] = await clip('[data-hook="review"][id="' + id + '"]', file).catch(() => false);
+    for (const [id, file] of ${JSON.stringify(shots.reviews)}) done[id] = await clip('[data-hook="review"][id="' + id + '"], [data-review-id="' + id + '"], [id="arp-review-' + id + '"]', file).catch(() => false);
     let familyWrittenRaw = null;
     ${family ? `
     try {
-      const writtenText = () => page.evaluate("((document.querySelector('[data-hook=\\"cr-filter-info-review-rating-count\\"]') || {}).innerText || '').trim()");
-      const current = await writtenText();
-      await page.selectOption("#format-type-dropdown", "all_formats");
-      for (let waited = 0; waited < 10000 && await writtenText() === current; waited += 300) await page.waitForTimeout(300);
-      familyWrittenRaw = await writtenText();
+      const writtenText = () => page.evaluate("((document.querySelector('[data-hook=\\"cr-filter-info-review-rating-count\\"], .arp-review-count') || {}).innerText || '').trim()");
+      const formatSel = await page.evaluate("document.getElementById('format-type-dropdown') ? '#format-type-dropdown' : (document.querySelector('select[name=\\\"formatType\\\"]') ? 'select[name=\\\"formatType\\\"]' : null)");
+      if (formatSel) {
+        const current = await writtenText();
+        await page.selectOption(formatSel, "all_formats");
+        for (let waited = 0; waited < 10000 && await writtenText() === current; waited += 300) await page.waitForTimeout(300);
+        familyWrittenRaw = await writtenText();
+      }
     } catch {}` : ''}
     out({ done, familyWrittenRaw });`);
 }
@@ -102,12 +110,12 @@ export function shotScript(profile: string, shots: { summary: string | null; rev
 export function checkScript(profile: string, market: ReviewMarket, reviewId: string, shot: string): string {
   return script(profile, `
     await page.goto(${JSON.stringify(`https://${reviewHost(market)}/gp/customer-reviews/${reviewId}`)}, { waitUntil: "domcontentloaded", timeout: 45000 });
-    ${waitAny(`[id="${reviewId}"], #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container, img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]`, 8000)}
+    ${waitAny(`[id="${reviewId}"], [id="arp-review-${reviewId}"], [data-review-id="${reviewId}"], #ap_email, #ap_email_login, #ap_password, #captchacharacters, #challenge-container, img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]`, 8000)}
     const seen = await page.evaluate(${JSON.stringify(`(() => {
       const firstText = document.body?.innerText.slice(0, 1500) || '';
       return {
         httpStatus: performance.getEntriesByType('navigation')[0]?.responseStatus || null,
-        hasReview: Boolean(document.getElementById(${JSON.stringify(reviewId)})),
+        hasReview: Boolean(document.getElementById(${JSON.stringify(reviewId)}) || document.getElementById(${JSON.stringify(`arp-review-${reviewId}`)}) || document.querySelector('[data-review-id="' + ${JSON.stringify(reviewId)} + '"]')),
         login: Boolean(document.querySelector('#ap_email, #ap_password, #ap_email_login')) || /\\/ap\\/(?:signin|sign-in)/.test(location.pathname),
         captcha: Boolean(document.querySelector('#captchacharacters, form[action*="validateCaptcha"], #challenge-container')) || new RegExp(${JSON.stringify(captchaText.source)}, 'i').test(firstText),
         notFound: /^(?:Page Not Found|Seite wurde nicht gefunden|Amazon\\.de: Seite nicht gefunden|.*ページが見つかりません|.*P[áa]gina no encontrada)/i.test(document.title) || Boolean(document.querySelector('img[alt*="Dogs of Amazon" i], a[href*="dogsofamazon" i]')),

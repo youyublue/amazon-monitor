@@ -348,24 +348,59 @@ test('an incremental run counts as done, never treats unread older reviews as mi
     assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R1')?.image, shot('a'));
   } finally { await queue.stop(); store.close(); }
 });
-test('scheduled products are spaced out by a random 30-60 second pause', async () => {
+test('scheduled reviews drip slowly per market, interleave across markets, jitter slot start, and honour per-market times', async () => {
   const { ReviewQueue } = await import('../server/review-queue.ts');
+  const { reviewSlotJitterMs, reviewSlotStartMs } = await import('../server/review-domain.ts');
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db);
   reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
-  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() { return { status: 'ready' as const, title: '', summary: { ...summary(2, 1, new Date().toISOString()), image: 'x' }, entries: [], hasNext: false, listLoaded: true }; } });
+  reviews.addTarget('B0F2TF7RJP', 'DE', 'E3');
+  store.setSettings({ ...store.settings(), reviewTimes: ['08:00'], reviewMarketTimes: { DE: ['09:00'] }, reviewGapMinutes: 20 });
+  const visited: string[] = [];
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture(a: string) { visited.push(a); return { status: 'ready' as const, title: '', summary: { ...summary(2, 1, new Date().toISOString()), image: 'x' }, entries: [], hasNext: false, listLoaded: true }; } });
   try {
-    const morning = new Date(`${new Date().toISOString().slice(0, 10)}T00:30:00Z`);
-    assert.ok(queue.gapMs() >= 30000 && queue.gapMs() <= 60000);
-    queue.tick(morning); await queue.processing;
-    queue.tick(morning); assert.equal(queue.processing, null);                // too soon after the first product
-    queue.lastFinished -= 61000; queue.tick(morning); assert.ok(queue.processing); await queue.processing;
+    assert.ok(queue.gapMs(20) >= 900000 && queue.gapMs(20) <= 1500000);
+    assert.ok(queue.crossGapMs(20) >= 120000 && queue.crossGapMs(20) <= 240000);
+    assert.ok(queue.gapMs(0) >= 30000 && queue.gapMs(0) <= 60000);
+    const jitterUs = reviewSlotJitterMs('2026-10-16T08:00', 'US', 20);
+    assert.ok(jitterUs >= 120000 && jitterUs <= 900000);
+
+    // Before slot jitter elapses: nothing starts.
+    let now = reviewSlotStartMs('2026-10-16T08:00') + jitterUs - 1000;
+    queue.now = () => now;
+    queue.tick(); assert.equal(queue.processing, null);
+
+    // After US jitter (08:xx) but before DE's 09:00 slot: US starts its first product.
+    now = reviewSlotStartMs('2026-10-16T08:00') + jitterUs + 1000;
+    queue.tick(); await queue.processing;
+    assert.equal(visited.length, 1);
+
+    // At 09:20 (past DE's 09:00 jitter, 5 min after US finished): US is still in 20m cooldown,
+    // cross-market cooldown (2-4m) has elapsed, so DE interleaves immediately.
+    now = reviewSlotStartMs('2026-10-16T09:00') + 20 * 60000;
+    queue.lastFinished = now - 5 * 60000;
+    queue.lastMarketFinished.set('US', now - 5 * 60000);
+    queue.tick(); await queue.processing;
+    assert.equal(visited.at(-1), 'B0F2TF7RJP');
+
+    // After 26 minutes from US's last run, the second US product runs.
+    now += 26 * 60000;
+    queue.tick(); await queue.processing;
+    assert.equal(visited.length, 3);
+    assert.deepEqual(new Set(visited), new Set([asin, 'B0HB2HTNXQ', 'B0F2TF7RJP']));
+
+    // Restart recovery: a fresh queue without in-memory maps still respects DB finishedAt cooldown.
+    reviews.addTarget('B0GZVZZJDL', 'US', 'D90');
+    const restarted = new ReviewQueue(store, reviews, queue.collector);
+    restarted.now = () => now + 60000;
+    restarted.tick(); assert.equal(restarted.processing, null);
+    await restarted.stop();
   } finally { await queue.stop(); store.close(); }
 });
-test('incremental products have their Vine and negative reviews re-checked by link, a few per run, oldest check first', async () => {
+test('incremental products sample at most 2 Vine or negative reviews per run and skip recently checked ones', async () => {
   const { ReviewQueue } = await import('../server/review-queue.ts');
   const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
   const img = '2026-10-16/B0HB8ZSCD2-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png';
-  let entries = [review('R1', 5), vine('R2', 5), review('R3', 2), review('R4', 4)];
+  let entries = [review('R1', 5), vine('R2', 5), review('R3', 2), review('R4', 4), review('R5', 1)];
   let mode: 'full' | 'incremental' = 'full'; const checked: string[] = [];
   const page = () => ({ status: 'ready' as const, title: 'ILIFE V2', mode, entries: entries.map(e => ({ ...e, image: img })), hasNext: false, listLoaded: true,
     summary: { ...summary(4000, mode === 'full' ? entries.length : 3000, new Date().toISOString()), image: img } });
@@ -374,10 +409,48 @@ test('incremental products have their Vine and negative reviews re-checked by li
   queue.events = events; queue.gapMs = () => 0;
   try {
     queue.start(asin); await queue.processing;
-    mode = 'incremental'; entries = [review('R5', 5)];
+    mode = 'incremental'; entries = [review('R6', 5)];
     queue.start(asin); await queue.processing;
-    assert.deepEqual(checked.sort(), ['R2', 'R3']);                 // only Vine and ≤3★, R1/R4 untouched
+    assert.deepEqual(checked, ['R2', 'R3']);                 // capped at 2; R5 waits for a later run
     assert.deepEqual(events.list({ unreadOnly: false }).filter(e => e.type === 'removed').map(e => e.reviewId), ['R2']);
     assert.equal(reviews.entries(asin).find(e => e.reviewId === 'R3')?.status, 'active');
+
+    // Immediately running again only checks R5 (not R3, which was checked within 7 days).
+    checked.length = 0;
+    queue.start(asin); await queue.processing;
+    assert.deepEqual(checked, ['R5']);
+
+    // Once R3 is older than 7 days, it becomes eligible again.
+    const eightDaysAgo = new Date(Date.now() - 8 * 86400000).toISOString();
+    store.db.prepare('UPDATE review_entries SET linkCheckedAt=? WHERE asin=? AND reviewId=?').run(eightDaysAgo, asin, 'R3');
+    checked.length = 0;
+    queue.start(asin); await queue.processing;
+    assert.deepEqual(checked, ['R3']);
+  } finally { await queue.stop(); store.close(); }
+});
+test('two consecutive limit errors in one market pause that market for 3 days and notify once per market', async () => {
+  const { ReviewQueue } = await import('../server/review-queue.ts');
+  const store = new Store(':memory:'); const reviews = new ReviewStore(store.db); const events = new ReviewEvents(store.db, reviews);
+  reviews.addTarget('B0HB2HTNXQ', 'US', 'A30s');
+  reviews.addTarget('B0F2TF7RJP', 'DE', 'E3');
+  const queue = new ReviewQueue(store, reviews, { async openForLogin() {}, async close() {}, async capture() {
+    throw new Error('未能核对评论筛选，请在评论浏览器中选择 All reviewers / All stars / Text, image, video / 当前款式');
+  } });
+  queue.events = events; queue.gapMs = () => 0;
+  try {
+    // First failure in US does not pause the marketplace yet.
+    queue.start(asin); await queue.processing;
+    assert.equal(store.settings().reviewPausedUntil?.US, undefined);
+
+    // Second consecutive failure on a different US product pauses US for 3 days and clears pending US items.
+    queue.pending = [asin, 'B0F2TF7RJP'];
+    queue.start('B0HB2HTNXQ'); await queue.processing;
+    assert.equal(store.settings().reviewPausedUntil?.US, new Date(Date.parse(`${dayInShanghai(new Date())}T00:00:00Z`) + 3 * 86400000).toISOString().slice(0, 10));
+    assert.deepEqual(queue.pending, []);
+    // DE was collected/processed separately and gets its own per-market notice when needed.
+    events.addOnce('review_limited', 'B0F2TF7RJP', dayInShanghai(new Date()), { market: 'DE', failures: 2, pausedUntil: '2026-12-01' }, 24 * 3600000);
+    const notices = events.list({ unreadOnly: false }).filter(e => e.type === 'review_limited');
+    assert.deepEqual(notices.map(n => n.payload.market).sort(), ['DE', 'US']);
+    assert.equal(notices[0].severity, 'high');
   } finally { await queue.stop(); store.close(); }
 });

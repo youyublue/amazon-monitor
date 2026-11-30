@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewCapture, ReviewDay, ReviewEntry, ReviewRun, ReviewSnapshot, ReviewSummary, ReviewTarget } from '../shared/reviews.ts';
 import { isReviewMarket, type ReviewMarket } from '../shared/reviews.ts';
 import { dayInShanghai } from './domain.ts';
+import { isReviewLimitError } from './review-domain.ts';
 import { colorFromTitle, colorFromVariant, modelFromTitle } from '../shared/review-model.ts';
 
 function groupLabel(value: string) {
@@ -211,6 +212,26 @@ export class ReviewStore {
   }
   scheduledInSlot(asin: string, slot: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND slot=? AND kind='scheduled'").get(asin, slot)); }
   scheduledToday(asin: string, day: string) { return Boolean(this.db.prepare("SELECT 1 FROM review_runs WHERE asin=? AND day=? AND kind='scheduled'").get(asin, day)); }
+  lastFinishedAt(market: ReviewMarket, beforeMs?: number): number | null {
+    for (const row of this.db.prepare("SELECT * FROM review_runs WHERE status IN ('completed','partial','failed') ORDER BY id DESC LIMIT 200").all()) {
+      const run = this.decodeRun(row);
+      if (!run || run.market !== market || !run.finishedAt) continue;
+      const ms = Date.parse(run.finishedAt);
+      if (Number.isFinite(ms) && (beforeMs === undefined || ms <= beforeMs)) return ms;
+    }
+    return null;
+  }
+  consecutiveLimitFailures(market: ReviewMarket): { failures: number; distinctAsins: number } {
+    let failures = 0; const asins = new Set<string>();
+    for (const row of this.db.prepare('SELECT * FROM review_runs ORDER BY id DESC LIMIT 200').all()) {
+      const run = this.decodeRun(row);
+      if (!run || run.market !== market) continue;
+      if (run.status === 'completed' || run.status === 'partial') break;
+      if (run.status === 'failed' && isReviewLimitError(run.message || '')) { failures++; asins.add(run.asin); continue; }
+      if (run.status !== 'running' && run.status !== 'paused') break;
+    }
+    return { failures, distinctAsins: asins.size };
+  }
   recover() {
     const run = this.activeRun(); if (!run) return false;
     // Older versions paused the whole queue for login/CAPTCHA; close those so scheduling and settings resume.
