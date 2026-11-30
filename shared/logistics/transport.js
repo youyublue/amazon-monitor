@@ -33,6 +33,7 @@ export const defaultSeaDays=25;
 // Keep inferred values out of editable carrier facts and the arrival-action identity.
 export function seaForecast(line,days=defaultSeaDays,batchDate) {
   if (line.mode!=='sea' && (!line.lx || line.mode)) return null;
+  if (!line.mode && days==null && !line.portEta) return null;
   const assumedMode=!line.mode;
   if (line.stage!=='sailing') return {assumedMode};
   const source=line.lx?.shipped||line.lx?.created||(!line.lx && batchDate)||'';
@@ -40,7 +41,7 @@ export function seaForecast(line,days=defaultSeaDays,batchDate) {
   const at=line.departAt||(sourceDate?sourceDate+'T00:00':'');
   const startBasis=line.departAt?'实际出发':line.lx?.shipped?'领星标记发货日':line.lx?'货件建单日代估':'批次发货日';
   // An entered port ETA or an explicit distance/speed pair takes priority.
-  const useDays=!line.portEta && !(Number(line.distanceKm)>0 && Number(line.speedKmh)>0);
+  const useDays=days!=null && !line.portEta && !(Number(line.distanceKm)>0 && Number(line.speedKmh)>0);
   const start=timeValue(at);
   const portEta=useDays && Number.isFinite(start)?beijingMinute(start+days*24*hour):line.portEta;
   return {assumedMode,at,startBasis,portEta,days:useDays?days:null};

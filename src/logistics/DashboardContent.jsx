@@ -2,6 +2,7 @@ import React,{useState,useRef,useEffect,useMemo} from 'react';
 import {BatchForm,Modal,WarehouseForm} from './Forms.jsx';
 import {count,enrich,groups,sum,validate} from '../../shared/logistics/ledger.js';
 import './cargo.css';
+import {marketConfig} from '../../shared/markets.ts';
 import {modelCatalog,validateInventory} from '../../shared/logistics/inventory.js';
 import {beijingMinute,vehicleIdentity,transportView,recordPortArrival,revisePortEta} from '../../shared/logistics/transport.js';
 import {withRegions,regionLabel,warehouseKinds} from '../../shared/logistics/warehouses.js';
@@ -92,8 +93,9 @@ function ModelSettings({model,override,save,saving,close}) {
   </Modal>;
 }
 
-export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
-  const [book,setBook]=useState(()=>withRegions(initial.book));
+export function LogisticsDashboard({market,initial,canEdit,canExport,persist}) {
+  const [book,setBook]=useState(()=>withRegions(initial.book,market));
+  const marketLabel=marketConfig[market].label;
   const version=useRef(initial.revision);
   const inFlight=useRef(false);
   const [saving,setSaving]=useState(false);
@@ -114,13 +116,13 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
   async function save(next) {
     if (!canEdit) throw Error('当前账号只能查看物流台账。');
     if (inFlight.current) throw Error('正在保存，请稍候。');
-    validate(next,beijingMinute(Date.now()).slice(0,10));
+    validate(next,beijingMinute(Date.now()).slice(0,10),market);
     inFlight.current=true;
     setSaving(true);
     try {
       const saved=await persist(version.current,next);
       version.current=saved.revision;
-      setBook(withRegions(saved.book));
+      setBook(withRegions(saved.book,market));
       setMessage('已保存到星图。');
     } finally {
       inFlight.current=false;
@@ -132,7 +134,7 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
     const url=URL.createObjectURL(new Blob([JSON.stringify({format:'fba-transit-v1',book},null,2)],{type:'application/json'}));
     const link=document.createElement('a');
     link.href=url;
-    link.download='物流台账-'+clock+'.json';
+    link.download=`物流台账-${market}-${clock}.json`;
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),5000);
     setMenu(false);
@@ -146,14 +148,14 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
       if (file.size > 2*1024*1024) throw Error('文件超过 2 MB。');
       const value=JSON.parse(await file.text());
       if (value?.format==='fba-stock-v1') {
-        validateInventory(value.inventory);
+        validateInventory(value.inventory,market);
         await save({...book,inventory:value.inventory});
         return;
       }
       if (value?.format!=='fba-transit-v1') throw Error('文件格式不匹配。');
-      validate(value.book,clock);
+      validate(value.book,clock,market);
       setRestoreError('');
-      setRestore(withRegions(value.book));
+      setRestore(withRegions(value.book,market));
     } catch(err) {setMessage('导入失败。'+err.message);}
   }
 
@@ -209,14 +211,14 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
         <button key={key} type="button" aria-pressed={scope===key} onClick={()=>switchScope(key)}>{label} <small>{catalog.filter(model=>model.scope===key).length}</small></button>)}</div>
         <input type="search" aria-label="搜索机型或 SKU" placeholder="搜索机型或 SKU" value={term} onChange={e=>setTerm(e.target.value)}/>
       </div>
-      <p className="catalogSource">{book.sales?`在售口径 · 领星美国站近 180 天销量 · 截至 ${book.sales.endDate}`:'领星销量待同步。可在「历史与待归类」查看库存和货件。'}</p>
+      <p className="catalogSource">{book.sales?`在售口径 · 领星${marketLabel}近 180 天销量 · 截至 ${book.sales.endDate}`:'领星销量待同步。可在「历史与待归类」查看库存和货件。'}</p>
       {book.lingxing?.salesError&&<p className="catalogSource" role="status">近半年销量同步失败。{book.sales?'沿用上次销量快照。':'在售清单待核实。'}</p>}
     </section>
     {focused?<div className="catalogLayout">
       <div className="catalogList" aria-label={catalogTabs.find(([key])=>key===scope)[1]}>{models.map(model=><button type="button" className="rankButton" key={model.id} aria-pressed={focused.id===model.id} onClick={()=>setSelected(model.id)}>
         <strong>{model.name}</strong><span>{model.stock.length?'可售 '+fmt(model.available):'库存 —'} · 在途 {fmt(model.inTransit)}</span>
       </button>)}</div>
-      <div className="catalogDetail"><ModelView key={focused.id} name={focused.name} items={focused.lines} stock={focused.stock} stockDate={book.inventory?.date}
+      <div className="catalogDetail"><ModelView key={focused.id} market={market} name={focused.name} items={focused.lines} stock={focused.stock} stockDate={book.inventory?.date}
         now={now} unit={unit} onOpenVehicle={vehicle=>setDialog({kind:'voyage',vehicle})}
         salesHint={focused.kind==='unknown'?'商品分类待核实':focused.kind==='accessory'?'配件':book.modelOverrides?.[focused.id]?.active!=null?
           (focused.active?'物控指定在售':'物控移出在售清单'):book.sales?`近 180 天销量 ${fmt(focused.volume)} 台`:'在售状态待核实'}
@@ -225,7 +227,7 @@ export function LogisticsDashboard({initial,canEdit,canExport,persist}) {
         onAll={()=>setDialog({kind:'detail',modelId:focused.id,model:focused.name,unit})}/></div>
     </div>:<p className="empty">{query?'当前分类没有匹配的商品。':scope==='machine'?'暂无符合在售条件的主机。':'当前分类暂无商品。'}</p>}
     {rows.length>0&&<details className="ledgerTotals"><summary>全部货件统计</summary><p>共 {fmt(count(rows,'shipment'))} 个货件 · 待发货 {fmt(sum(rows,'pending'))} 件 · 在途 {fmt(sum(rows,'left'))} 件 · 已送仓待接收 {fmt(sum(rows,'dock'))} 件</p>
-      {book.lingxing&&<p>领星美国站 · {book.lingxing.date} · 涵盖全部进行中货件及 {book.lingxing.windowStart} 至 {book.lingxing.windowEnd} 创建或关闭的货件。</p>}</details>}
+      {book.lingxing&&<p>领星{marketLabel} · {book.lingxing.date} · 涵盖全部进行中货件及 {book.lingxing.windowStart} 至 {book.lingxing.windowEnd} 创建或关闭的货件。</p>}</details>}
     {dialog?.kind==='warehouse'&&<WarehouseForm book={book} saving={saving} save={save} close={close}/>}
     {dialog?.kind==='voyage'&&<VoyageDialog book={book} vehicle={dialog.vehicle} rows={rows} now={now} asOf={asOf} saving={saving} save={save} close={close} canEdit={canEdit}
       onBatch={(batch,shipments)=>setDialog({kind:'detail',batch,shipments,vehicle:dialog.vehicle})}/>}

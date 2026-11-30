@@ -1,5 +1,5 @@
-export function validateInventory(snapshot) {
-  if(snapshot?.market!=='US'||!/^\d{4}-\d\d-\d\d$/.test(snapshot.date)||!Number.isFinite(Date.parse(snapshot.date))||new Date(snapshot.date).toISOString().slice(0,10)!==snapshot.date||!Array.isArray(snapshot.rows)) throw Error('请选择美国站 FBA 库存快照。');
+export function validateInventory(snapshot,market='US') {
+  if(snapshot?.market!==market||!/^\d{4}-\d\d-\d\d$/.test(snapshot.date)||!Number.isFinite(Date.parse(snapshot.date))||new Date(snapshot.date).toISOString().slice(0,10)!==snapshot.date||!Array.isArray(snapshot.rows)) throw Error('请选择与当前站点一致的 FBA 库存快照。');
   const seen=new Set();
   for(const r of snapshot.rows) {
     if(!r || !Number.isSafeInteger(r.id)||seen.has(r.id)||!Number.isSafeInteger(r.sid)||typeof r.store!=='string'||
@@ -13,8 +13,9 @@ const normalized = value => value.trim().toUpperCase();
 const listingKey = (sid, msku) => JSON.stringify([Number(sid), msku?.trim() || '']);
 const skuParts = /(?:^|[-_\s])(?:parts?|hepa|[a-z]*brush(?:es)?|filters?|mop ?cloths?|(?:dust ?)?bags?|[a-z]*rollers?|batter(?:y|ies)|water ?tanks?)(?=$|[-_\s\d])|acc(?:essory|essories)?(?=$|[-_\s\d])/i;
 const titleParts = /\b(?:spare parts|replacement (?:parts?|filters?|batter(?:y|ies)|mop|dust|tank|accessories|[a-z ]{0,30}brush(?:es)?)|(?:brush|filter|tank|battery) replacement|(?:accessories|parts?) for|dust bags?|battery for|water tank for)\b|配件|耗材/i;
+const localizedParts = /\b(?:ersatz[- ]?(?:teil\w*|filter\w*|(?:seiten)?b[üu]rst\w*)|staubbeutel\w*|zubeh[öo]r|repuestos?|recambios?|accesorios?|bolsas? de polvo|paños? de fregado)\b|交換用|交換パーツ|交換ブラシ|交換部品|消耗品|替えブラシ/i;
 const shipmentParts = /(?:^|[-_\s])(?:parts?|acc)(?=$|[-_\s\d])|配件|耗材/i;
-const machineTitle = /\b(?:vacuum(?:s|ing)?|wash(?:er|ing) robot|mopping robot|floor wash(?:er|ing))\b|扫地机|洗地机|吸尘器/i;
+const machineTitle = /\b(?:vacuum(?:s|ing)?|wash(?:er|ing) robot|mopping robot|floor wash(?:er|ing)|(?:roboter)?staubsaug\w*|saugroboter|wischroboter|trockensauger|saugwischer|wischsauger|aspirador(?:a|as|es)?|robot trapeador)\b|ロボット掃除機|ロボットクリーナー|掃除ロボット|掃除機|扫地机|洗地机|吸尘器/i;
 const modelCode = /\b([a-z]{1,2}\d{1,4}[a-z]?)(?:[\s_-]*(pro|plus|max|ultra|combo|edge))?(?=$|[^a-z\d])/i;
 
 function family(value, fromSku = false) {
@@ -28,8 +29,11 @@ function family(value, fromSku = false) {
 function product(sku, msku, titles, partShipment) {
   const name = sku || msku;
   // Match the product name before the listing's features, which may describe included accessories.
-  const headings = titles.filter(Boolean).map(title => title.split(/[|｜]/, 1)[0]);
-  if (skuParts.test(sku) || skuParts.test(msku) || headings.some(title => titleParts.test(title.split(/\b(?:with|includes?)\b/i, 1)[0]))) {
+  const headings = titles.filter(Boolean).map(title => title.normalize('NFC').split(/[|｜]/, 1)[0]);
+  if (skuParts.test(sku) || skuParts.test(msku) || headings.some(title => {
+    const head = title.split(/\b(?:with|includes?|mit|inklusive|con|incluye)\b/i, 1)[0];
+    return titleParts.test(head) || localizedParts.test(head);
+  })) {
     return { kind: 'accessory', name };
   }
   const machine = headings.find(title => machineTitle.test(title));

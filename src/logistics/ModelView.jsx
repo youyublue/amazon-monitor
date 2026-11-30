@@ -1,5 +1,6 @@
 import React from 'react';
-import {regions} from '../../shared/logistics/warehouses.js';
+import {marketConfig} from '../../shared/markets.ts';
+import {warehousePolicy} from '../../shared/logistics/markets.ts';
 import {Fleet} from './Fleet.jsx';
 import {count,groups,stages,stageTotals,sum} from '../../shared/logistics/ledger.js';
 
@@ -7,6 +8,7 @@ export const fmt = n => n.toLocaleString('zh-CN');
 export function arrivalWindow(rows) {
   const active=rows.filter(row=>row.left>0);
   if(active.some(r=>r.etaConflict))return '到仓时效待校准';
+  if(active.some(r=>!r.eta&&r.days==null&&r.shipped))return '到仓时效待配置';
   if(active.some(r=>!r.eta))return '发货时间待确认';
   const dates=active.flatMap(row=>[row.eta,row.etaEnd||row.eta]).sort();
   if (!dates.length) return '已到仓';
@@ -38,7 +40,8 @@ function BatchArrival({id,rows,name,unit,onBatch}) {
   </button>;
 }
 
-export function ModelView({name,items,stock=[],stockDate,salesHint,unit,now,onBatch,onAll,onOpenVehicle,onSettings}) {
+export function ModelView({market,name,items,stock=[],stockDate,salesHint,unit,now,onBatch,onAll,onOpenVehicle,onSettings}) {
+  const {regions}=warehousePolicy(market);
   const active=items.filter(row=>row.left>0);
   const totals=stageTotals(items);
   const inTransit=sum(active,'left');
@@ -50,7 +53,7 @@ export function ModelView({name,items,stock=[],stockDate,salesHint,unit,now,onBa
   return <section className="modelHero" aria-label={name+' 库存与货件'}>
       <header className="modelHeading"><div className="nameLine"><h2>{name}</h2><small>{salesHint}</small></div>
         {onSettings&&<button type="button" onClick={onSettings}>维护机型</button>}</header>
-      <section className="inventoryPanel"><header><h3>当前 FBA 库存</h3><small>{stockDate?'领星美国站 · '+stockDate+' 快照':'尚无库存快照'}</small></header>
+      <section className="inventoryPanel"><header><h3>当前 FBA 库存</h3><small>{stockDate?`领星${marketConfig[market].label} · ${stockDate} 快照`:'尚无库存快照'}</small></header>
         {stock.length?<><dl>{[['available','可售'],['reserved','预留'],['unsellable','不可售']].map(([key,label])=>
           <div key={key}><dt>{label}</dt><dd>{fmt(sum(stock,key))} <small>{unit}</small></dd></div>)}</dl>
           <details><summary>查看店铺与 SKU 明细（{stock.length} 条）</summary><div className="tableScroll"><table>

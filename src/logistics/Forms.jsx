@@ -1,6 +1,7 @@
 import React,{useState,useRef,useEffect} from 'react';
 import {modes,routeFields} from '../../shared/logistics/transport.js';
-import {regions,regionLabel,warehouseName,warehouseKinds,seaLane} from '../../shared/logistics/warehouses.js';
+import {regionLabel,warehouseName,warehouseKinds,seaLane} from '../../shared/logistics/warehouses.js';
+import {warehousePolicy} from '../../shared/logistics/markets.ts';
 import {transitStages} from '../../shared/logistics/ledger.js';
 function newId() {
   return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,'0')).join('');
@@ -12,9 +13,10 @@ export function Modal({title,onClose,children,wide=false}) {
   return <dialog ref={ref} className={'cargo modal '+(wide?'wide':'')} onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===ref.current){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)onClose();}}} aria-label={title}>
     <header className="modalHead"><h2>{title}</h2><button className="close" aria-label="关闭" onClick={onClose}>×</button></header>{children}</dialog>;
 }
-function DestinationPicker({warehouses,value,onChange}) {
+function DestinationPicker({warehouses,market,value,onChange}) {
+  const {regions}=warehousePolicy(market);
   const current=warehouses.find(w=>w.code===value);
-  const region=current?.region||'west';
+  const region=current?.region||Object.keys(regions)[0];
   const local=warehouses.filter(w=>w.region===region);
   const choices=warehouses.some(w=>w.region==='unknown')?{...regions,unknown:'待归区'}:regions;
   return <div className="destinationPicker">
@@ -32,8 +34,11 @@ function DestinationPicker({warehouses,value,onChange}) {
 }
 
 export function WarehouseForm({book,saving,save,close}) {
+  const policy=warehousePolicy(book.market);
+  const {regions}=policy;
+  const requireDays=policy.days!=null;
   const [rows,setRows]=useState(()=>book.warehouses.map(w=>({...w})));
-  const [region,setRegion]=useState('west'),[error,setError]=useState('');
+  const [region,setRegion]=useState(()=>Object.keys(regions)[0]),[error,setError]=useState('');
   const choices=rows.some(w=>w.region==='unknown')?{...regions,unknown:'待归区'}:regions;
   const local=rows.filter(w=>w.region===region);
   const preset=local.find(w=>w.kind==='region');
@@ -46,28 +51,28 @@ export function WarehouseForm({book,saving,save,close}) {
   }
   async function submit(e){
     e.preventDefault();
-    const warehouses=rows.map(w=>({...w,...(w.name!=null?{name:w.name.trim()}:{}),address:w.address.trim(),days:Number(w.days),seaDays:w.seaDays==null||w.seaDays===''?undefined:Number(w.seaDays)}));
-    const invalid=warehouses.find(w=>w.name==='' || !w.address || !Number.isInteger(w.days)||w.days<1||w.days>999);
-    if(invalid){setRegion(invalid.region);setError('请填好本区的仓名、地址和运输天数。');return;}
+    const warehouses=rows.map(w=>({...w,...(w.name!=null?{name:w.name.trim()}:{}),address:w.address.trim(),days:w.days==null||w.days===''?null:Number(w.days),seaDays:w.seaDays==null||w.seaDays===''?undefined:Number(w.seaDays)}));
+    const invalid=warehouses.find(w=>w.name==='' || !w.address || (w.days==null?requireDays:!Number.isInteger(w.days)||w.days<1||w.days>999));
+    if(invalid){setRegion(invalid.region);setError('请检查本区的仓名、地址和运输天数。');return;}
     try{await save({...book,warehouses});close();}catch(err){setError(err.message);}
   }
   function portField(w,onChange){
     const parent=w.kind==='region'?null:preset;
-    const inherited=seaLane({...w,seaDays:undefined},parent?.seaDays?parent:null,book.lingxing?.seaDays??25);
-    return <label>海运到港（天）<input type="number" min="1" max="365" step="1" value={w.seaDays??''} placeholder={inherited.days+' · '+inherited.source} onChange={e=>onChange(e.target.value)}/></label>;
+    const inherited=seaLane({...w,seaDays:undefined},parent,book.lingxing?.seaDays??policy.seaDays);
+    return <label>海运到港（天）<input type="number" min="1" max="365" step="1" value={w.seaDays??''} placeholder={inherited.days==null?inherited.source:inherited.days+' · '+inherited.source} onChange={e=>onChange(e.target.value)}/></label>;
   }
   return <Modal title="仓库与时效" onClose={close} wide><form onSubmit={submit}>
     <div className="regionTabs">{Object.entries(choices).map(([key,label])=><button type="button" key={key} aria-pressed={key===region} onClick={()=>setRegion(key)}>{label}</button>)}</div>
     {preset&&<div className="regionalDefault">
-      <label>{regionLabel(region)}发货至到仓（天）<input type="number" min="1" max="999" required value={preset.days} onChange={e=>updateRegionTime('days',e.target.value)}/></label>
+      <label>{regionLabel(region)}发货至到仓（天）<input type="number" min="1" max="999" required={requireDays} value={preset.days??''} placeholder="待配置" onChange={e=>updateRegionTime('days',e.target.value)}/></label>
       {portField(preset,value=>updateRegionTime('seaDays',value))}
-      <p className="hint">修改顶部任一项会同步到本区所有仓库，之后可以单独调整。海运到港留空时沿用分区估值。</p>
+      <p className="hint">修改顶部任一项会同步到本区所有仓库，之后可以单独调整。留空时沿用已有的分区时效。</p>
     </div>}
     {local.filter(w=>w.kind!=='region').map(w=><div className="warehouseConfig" key={w.code}>
       <label>类型<select value={w.kind} onChange={e=>update(w.code,'kind',e.target.value)}>{Object.entries(warehouseKinds).filter(([key])=>key!=='unknown'||w.kind==='unknown').map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-      <label>{w.kind==='thirdParty'?'第三方仓名称':'仓库名称 / 代码'}<input required value={w.name??w.code} placeholder={w.kind==='thirdParty'?'例如 洛杉矶中转仓':'例如 ONT8'} onChange={e=>update(w.code,'name',e.target.value)}/></label>
+      <label>{w.kind==='thirdParty'?'第三方仓名称':'仓库名称 / 代码'}<input required value={w.name??w.code} onChange={e=>update(w.code,'name',e.target.value)}/></label>
       <label>地址<input required value={w.address} onChange={e=>update(w.code,'address',e.target.value)} placeholder="填写地址或城市"/></label>
-      {portField(w,value=>update(w.code,'seaDays',value))}<label>发货至到仓（天）<input type="number" min="1" max="999" required value={w.days} onChange={e=>update(w.code,'days',e.target.value)}/></label>
+      {portField(w,value=>update(w.code,'seaDays',value))}<label>发货至到仓（天）<input type="number" min="1" max="999" required={requireDays} value={w.days??''} placeholder={preset?.days||'待配置'} onChange={e=>update(w.code,'days',e.target.value)}/></label>
       <label>分区<select value={w.region} onChange={e=>update(w.code,'region',e.target.value)}>{Object.entries(w.region==='unknown'?choices:regions).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
     </div>)}
     {preset&&<div className="warehouseActions"><button type="button" className="link" onClick={()=>add('thirdParty')}>＋ 自定义第三方仓</button><button type="button" onClick={()=>add('amazon')}>＋ 添加亚马逊仓</button></div>}
@@ -75,7 +80,8 @@ export function WarehouseForm({book,saving,save,close}) {
   </form></Modal>;
 }
 export function BatchForm({book,batch,day,asOf,saving,save,close}) {
-  const blank=()=>({shipment:'',warehouse:book.warehouses.find(w=>w.kind==='region'&&w.region==='west').code,model:'',qty:'',received:0,listed:0,stage:'sailing'});
+  const defaultRegion=Object.keys(warehousePolicy(book.market).regions)[0];
+  const blank=()=>({shipment:'',warehouse:book.warehouses.find(w=>w.kind==='region'&&w.region===defaultRegion).code,model:'',qty:'',received:0,listed:0,stage:'sailing'});
   const [draft,setDraft]=useState(()=>batch?{...batch,lines:batch.lines.map(l=>({...l}))}:{id:newId(),name:'',date:day,lines:[blank()]});
   const [error,setError]=useState('');
   function line(index,key,value) {
@@ -104,7 +110,7 @@ export function BatchForm({book,batch,day,asOf,saving,save,close}) {
     <datalist id="known-models">{[...new Set(book.batches.flatMap(b=>b.lines.map(l=>l.model)))].map(m=><option key={m} value={m}/>)}</datalist>
     {draft.lines.map((l,i)=><section className="shipmentEdit" key={i}><div className="lineEditor">
       <label>货件号<input required value={l.shipment} onChange={e=>line(i,'shipment',e.target.value)} placeholder="FBA…"/></label>
-      <DestinationPicker warehouses={book.warehouses} value={l.warehouse} onChange={value=>line(i,'warehouse',value)}/>
+      <DestinationPicker warehouses={book.warehouses} market={book.market} value={l.warehouse} onChange={value=>line(i,'warehouse',value)}/>
       <label>机型<input required list="known-models" value={l.model} onChange={e=>line(i,'model',e.target.value)} placeholder="X1000"/></label>
       <label>运输状态<select value={l.stage ?? 'unknown'} onChange={e=>line(i,'stage',e.target.value)}>{Object.entries(transitStages).map(([key,name])=><option value={key} key={key}>{name}</option>)}</select></label>
       <label>{l.lx?'领星申报量':'发货台数'}<input required type="number" min={l.lx?.declared===0&&l.lx?.received>0?0:1} value={l.qty} onChange={e=>line(i,'qty',e.target.value)}/></label>

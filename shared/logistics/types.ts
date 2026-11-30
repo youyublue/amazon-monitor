@@ -1,9 +1,11 @@
+import type { Market } from '../types.ts';
+
 export interface LogisticsWarehouse {
   code: string;
   region?: string;
   kind?: string;
   address: string;
-  days: number;
+  days: number | null;
   seaDays?: number;
   [key: string]: unknown;
 }
@@ -86,9 +88,10 @@ export interface LogisticsModelOverride {
 }
 
 export interface LogisticsBook {
+  market?: Market;
   warehouses: LogisticsWarehouse[];
   batches: LogisticsBatch[];
-  inventory?: { market: 'US'; date: string; rows: LogisticsInventoryRow[] };
+  inventory?: { market: Market; date: string; rows: LogisticsInventoryRow[] };
   sales?: LogisticsSales;
   modelOverrides?: Record<string, LogisticsModelOverride>;
   lingxing?: Record<string, unknown>;
@@ -108,4 +111,6 @@ export interface LogisticsSyncStatus {
   lastAttempt: string | null;
   lastSuccess: string | null;
   error: string | null;
+  authorized?: boolean;
+  requests?: number;
 }

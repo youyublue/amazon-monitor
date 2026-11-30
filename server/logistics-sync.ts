@@ -1,4 +1,6 @@
 import { dayInShanghai, scheduleDue } from './domain.ts';
+import { marketConfig, markets } from '../shared/markets.ts';
+import type { Market } from '../shared/types.ts';
 import type { LogisticsBook, LogisticsInventoryRow, LogisticsSale, LogisticsSales, LogisticsShipmentItem, LogisticsSyncStatus } from '../shared/logistics/types.ts';
 import { logisticsSyncTime } from '../shared/logistics/types.ts';
 import { addDays } from '../shared/logistics/ledger.js';
@@ -65,14 +67,14 @@ function saleListing(row: Record<string, unknown>): Omit<LogisticsSale, 'volume'
     title: string(row.item_name) || string(row.local_name) };
 }
 
-export async function readLogisticsSales(client: SalesClient, storeIds: number[], endDate: string): Promise<LogisticsSales> {
+export async function readLogisticsSales(client: SalesClient, storeIds: number[], endDate: string, market: Market = 'US'): Promise<LogisticsSales> {
   const startDate = addDays(endDate, 1 - salesWindowDays * 2);
   const windows = [[startDate, addDays(endDate, -salesWindowDays)], [addDays(endDate, 1 - salesWindowDays), endDate]];
   const sales = new Map<string, LogisticsSale>();
   const key = ({ sid, msku }: { sid: number; msku: string }) => JSON.stringify([sid, msku]);
   for (const [start, end] of windows) {
-    const rows = await allPages(client, salesTool, '美国站销量', offset => ({ sids: storeIds.join(','), start_date: start, end_date: end,
-      date_type: 'purchase', date_view_order_type: 0, summary_field: 'msku', turn_on_summary: 1, currency_code: 'USD', sort_field: 'volume', length: 100, offset }),
+    const rows = await allPages(client, salesTool, `${marketConfig[market].label}销量`, offset => ({ sids: storeIds.join(','), start_date: start, end_date: end,
+      date_type: 'purchase', date_view_order_type: 0, summary_field: 'msku', turn_on_summary: 1, currency_code: marketConfig[market].currency, sort_field: 'volume', length: 100, offset }),
     row => {
       const listing = saleListing(row);
       return storeIds.includes(listing.sid) && listing.msku ? key(listing) : '';
@@ -121,11 +123,15 @@ function normalizeStock(row: Record<string, unknown>, stores: Map<number, string
     reserved: count(row.afn_reserved_quantity), unsellable: count(row.afn_unsellable_quantity) };
 }
 
-export async function readLogisticsSource(client: SalesClient, date: string) {
-  const merchants = rowList(await client.call('get_my_sids', {}), '店铺列表');
-  const stores = new Map(merchants.filter(row => row.country_code === 'US' && Number(row.is_concept) !== 1)
+const readMerchants = async (client: SalesClient) => rowList(await client.call('get_my_sids', {}), '店铺列表');
+function shopsForMarket(merchants: Record<string, unknown>[], market: Market) {
+  return new Map(merchants.filter(row => row.country_code === market && Number(row.is_concept) !== 1)
     .map(row => [count(row.id), string(row.name)] as const).filter(([sid, name]) => sid > 0 && name));
-  if (!stores.size) throw new Error('领星未授权可用的美国站店铺');
+}
+
+export async function readLogisticsSource(client: SalesClient, date: string, market: Market = 'US', stores?: Map<number, string>) {
+  stores ??= shopsForMarket(await readMerchants(client), market);
+  if (!stores.size) throw new Error(`领星未授权可用的${marketConfig[market].label}店铺`);
   const sids = [...stores.keys()].join(',');
   const windowStart = new Date(Date.parse(date) - (daysLookback - 1) * 86400000).toISOString().slice(0, 10);
   const base = { sids, is_sta: '', application_diff: '', received_diff: '', application_received_diff: '', is_relate_packing_task_sn: '', has_shipto_address: '',
@@ -146,7 +152,7 @@ export async function readLogisticsSource(client: SalesClient, date: string) {
   const shipments = [...merged.values()].map(row => normalizeShipment(row, stores));
   const stock = await allPages(client, stockTool, 'FBA 库存', offset => ({ sid: sids, length: 100, offset,
     is_hide_zero_stock: '0', is_contain_del_ls: '1', is_parant_asin_merge: '0', fulfillment_channel_type: 'FBA' }), stockId);
-  const inventory = { market: 'US' as const, date, rows: stock.map(row => normalizeStock(row, stores)) };
+  const inventory = { market, date, rows: stock.map(row => normalizeStock(row, stores)) };
   const source = { date, stores: [...stores.values()], storeIds: [...stores.keys()], sourceShipments: shipments.length,
     openShipments: open.length, recentShipments: recent.length, closedShipments: closed.length, windowStart, windowEnd: date, closedWindowStart: windowStart };
   return { shipments, inventory, source };
@@ -166,53 +172,84 @@ export class LogisticsSync {
   private readonly options: Options;
   constructor(options: Options) { this.options = options; }
 
-  status(): LogisticsSyncStatus {
-    return { ...this.options.store.syncState(), configured: this.options.configured(), busy: Boolean(this.pending) };
+  status(market: Market = 'US'): LogisticsSyncStatus {
+    return { ...this.options.store.syncState(market), configured: this.options.configured(), busy: Boolean(this.pending) };
   }
-  refresh() {
+  refresh(selected: readonly Market[] = ['US']) {
     if (this.pending) return this.pending;
     const controller = new AbortController();
     const client = this.options.client(controller.signal);
     if (!client) throw new Error('请先在采集设置中配置领星接口');
     this.controller = controller;
     const now = this.options.now?.() ?? new Date();
-    const state = { ...this.options.store.syncState(), lastAttempt: now.toISOString(), error: null };
-    this.options.store.setSyncState(state);
-    this.pending = this.sync(client, controller.signal, dayInShanghai(now)).then(() => {
-      if (!controller.signal.aborted) this.options.store.setSyncState({ ...state, lastSuccess: (this.options.now?.() ?? new Date()).toISOString() });
-    }).catch(error => {
-      if (!controller.signal.aborted) this.options.store.setSyncState({ ...state, error: error instanceof Error ? error.message.slice(0, 180) : '同步失败' });
-    }).finally(() => { this.pending = undefined; this.controller = undefined; });
+    this.pending = this.sync(client, controller.signal, selected, now)
+      .catch(error => console.error('领星物流同步失败', error instanceof Error ? error.message : error))
+      .finally(() => { this.pending = undefined; this.controller = undefined; });
     return this.pending;
   }
 
-  private async sync(client: SalesClient, signal: AbortSignal, date: string) {
-    const { shipments, inventory, source } = await readLogisticsSource(client, date);
-    let sales: LogisticsSales | undefined;
-    let salesError: string | null = null;
-    if (!signal.aborted) {
-      try { sales = await readLogisticsSales(client, source.storeIds, date); }
-      catch (error) { salesError = error instanceof Error ? error.message.slice(0, 180) : '销量同步失败'; }
+  private async sync(client: SalesClient, signal: AbortSignal, selected: readonly Market[], now: Date) {
+    const store = this.options.store;
+    const date = dayInShanghai(now);
+    const errorText = (error: unknown) => error instanceof Error ? error.message.slice(0, 180) : '同步失败';
+    const attempts = selected.map(market => ({ market, state: { ...store.syncState(market), lastAttempt: now.toISOString(), error: null, requests: 0 } }));
+    for (const { market, state } of attempts) store.setSyncState(state, market);
+    let merchants: Record<string, unknown>[];
+    try { merchants = await readMerchants(client); }
+    catch (error) {
+      if (!signal.aborted) for (const { market, state } of attempts) store.setSyncState({ ...state, error: errorText(error) }, market);
+      return;
     }
-    if (signal.aborted) return;
-    const snapshot = this.options.store.read();
-    const previousIds = snapshot.book.lingxing?.storeIds;
-    if (Array.isArray(previousIds) && previousIds.some(id => !source.storeIds.includes(id))) throw new Error('领星美国站授权店铺减少，已保留上一次台账');
-    const book: LogisticsBook = mergeLogisticsBook(snapshot.book, shipments, inventory, { ...source, salesError });
-    if (sales) book.sales = sales;
-    if (!this.options.store.save(snapshot.revision, book)) throw new Error('台账正在被编辑，请重新同步');
+    for (const { market, state } of attempts) {
+      if (signal.aborted) return;
+      let authorized = state.authorized;
+      let requests = 0;
+      const measured: SalesClient = { call: (tool, params) => { requests++; return client.call(tool, params); } };
+      try {
+        const stores = shopsForMarket(merchants, market);
+        authorized = stores.size > 0;
+        this.checkScope(store.read(market).book, stores, market);
+        if (!authorized) { store.setSyncState({ ...state, authorized }, market); continue; }
+        const { shipments, inventory, source } = await readLogisticsSource(measured, date, market, stores);
+        let sales: LogisticsSales | undefined;
+        let salesError: string | null = null;
+        if (!signal.aborted) {
+          try { sales = await readLogisticsSales(measured, source.storeIds, date, market); }
+          catch (error) { salesError = errorText(error); }
+        }
+        if (signal.aborted) return;
+        const snapshot = store.read(market);
+        this.checkScope(snapshot.book, stores, market);
+        const book = mergeLogisticsBook(snapshot.book, shipments, inventory, { ...source, salesError });
+        if (sales) book.sales = sales;
+        if (!store.save(snapshot.revision, book, market)) throw new Error('台账正在被编辑，请重新同步');
+        store.setSyncState({ ...state, authorized, requests, lastSuccess: (this.options.now?.() ?? new Date()).toISOString() }, market);
+      } catch (error) {
+        if (!signal.aborted) store.setSyncState({ ...state, authorized, requests, error: errorText(error) }, market);
+      }
+    }
+  }
+
+  private checkScope(book: LogisticsBook, stores: Map<number, string>, market: Market) {
+    const previous = book.lingxing?.storeIds;
+    if (Array.isArray(previous) && previous.some(id => !stores.has(id))) {
+      throw new Error(`领星${marketConfig[market].label}授权店铺减少，使用上次台账`);
+    }
   }
 
   tick(now = this.options.now?.() ?? new Date()) {
     if (this.pending || !this.options.configured()) return;
-    const { lastAttempt, lastSuccess } = this.options.store.syncState();
-    if (!scheduleDue(now, logisticsSyncTime, lastSuccess ? dayInShanghai(lastSuccess) : null)) return;
-    if (lastAttempt && now.getTime() - Date.parse(lastAttempt) < retryMs) return;
-    return this.refresh();
+    const due = markets.filter(market => {
+      const { lastAttempt, lastSuccess, authorized, error } = this.options.store.syncState(market);
+      if (authorized === false && !error && lastAttempt && dayInShanghai(new Date(lastAttempt)) === dayInShanghai(now)) return false;
+      return scheduleDue(now, logisticsSyncTime, lastSuccess ? dayInShanghai(lastSuccess) : null)
+        && (!lastAttempt || now.getTime() - Date.parse(lastAttempt) >= retryMs);
+    });
+    if (due.length) return this.refresh(due);
   }
 
   start() {
-    const tick = () => { try { this.tick(); } catch (error) { console.error('领星物流同步启动失败', error instanceof Error ? error.message : error); } };
+    const tick = () => { void Promise.resolve().then(() => this.tick()).catch(error => console.error('领星物流同步启动失败', error instanceof Error ? error.message : error)); };
     this.timer = setInterval(tick, 60000);
     this.timer.unref();
     tick();

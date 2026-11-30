@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import type { SalesClient } from './sales.ts';
 
@@ -35,6 +36,40 @@ export function saveLingxingConfig(dataDir: string, config: { url: string; key: 
 // Only reading tools are ever called from here.
 const readTools = new Set(['get_my_sids', 'query_product_performance_asin_lists', 'get_multi_platform_shop_list', 'platform_walmart_product_analysis_list', 'platform_v2_page_list', 'get_fba_shipment_list', 'get_fba_stock_list']);
 
+// LingXing allows 100 MCP tool calls per user per minute. Leave room for other clients.
+let toolQueue = Promise.resolve();
+let nextToolAt = 0;
+let limitedUntil = 0;
+const limitMessage = '领星接口已限流，请稍后重试';
+function rateLimited(code: unknown, message: unknown) {
+  return ['429', '103', '3001008'].includes(String(code)) || /too many requests|requests? too frequent|rate[ -]?limit|请求(?:过于|太)频繁|限流/i.test(String(message ?? ''));
+}
+function pauseForLimit(retryAfter?: string | null) {
+  const now = Date.now();
+  const retryAt = !retryAfter ? 0 : /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+  limitedUntil = Math.max(limitedUntil, now + 60000, Number.isFinite(retryAt) ? retryAt : 0);
+  return new Error(limitMessage);
+}
+function scheduleTool<T>(run: () => Promise<T>, signal?: AbortSignal) {
+  const task = toolQueue.then(async () => {
+    signal?.throwIfAborted();
+    if (Date.now() < limitedUntil) throw new Error(limitMessage);
+    const wait = nextToolAt - Date.now();
+    if (wait > 0) await delay(wait, undefined, { signal });
+    if (Date.now() < limitedUntil) throw new Error(limitMessage);
+    nextToolAt = Date.now() + 1000;
+    return run();
+  });
+  toolQueue = task.then(() => {}, () => {});
+  if (!signal) return task;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    void task.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+  });
+}
+
 export class LingXing implements SalesClient {
   private session: string | null = null; private id = 0; private searched = new Set<string>();
   private config: { url: string; key: string }; private fetchImpl: typeof fetch;
@@ -46,23 +81,37 @@ export class LingXing implements SalesClient {
     const timeout = AbortSignal.timeout(60000);
     const signal = this.signal ? AbortSignal.any([this.signal, timeout]) : timeout;
     const response = await this.fetchImpl(this.config.url, { method: 'POST', headers, body: JSON.stringify(notify ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id: ++this.id, method, params }), signal });
+    if (response.status === 429) throw pauseForLimit(response.headers.get('Retry-After'));
     if (response.status === 401 || response.status === 403) throw new Error('领星密钥无效或已过期，请在“采集设置”里更新');
     this.session = response.headers.get('mcp-session-id') || this.session;
     const text = await response.text();
     if (notify) return null;
     const body = text.trimStart().startsWith('{') ? text : text.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('');
     let message: any; try { message = JSON.parse(body); } catch { throw new Error(`领星接口返回异常（HTTP ${response.status}）：${text.slice(0, 120)}`); }
-    if (message.error) throw new Error(`领星接口错误：${message.error.message || JSON.stringify(message.error).slice(0, 120)}`);
+    if (message.error) {
+      if (rateLimited(message.error.code, message.error.message)) throw pauseForLimit(response.headers.get('Retry-After'));
+      throw new Error(`领星接口错误：${message.error.message || JSON.stringify(message.error).slice(0, 120)}`);
+    }
     return message.result;
   }
-  private async tool(name: string, args: Record<string, unknown>) {
-    const result = await this.rpc('tools/call', { name, arguments: args });
-    const text = result?.content?.[0]?.text ?? '';
-    let outer: any; try { outer = JSON.parse(text); } catch { throw new Error(`领星返回异常：${String(text).slice(0, 160)}`); }
-    if (outer.code !== 1 && outer.success !== true) throw new Error(`领星返回失败：${outer.msg || String(text).slice(0, 160)}`);
-    return outer.data;
+  private tool(name: string, args: Record<string, unknown>) {
+    return scheduleTool(async () => {
+      const result = await this.rpc('tools/call', { name, arguments: args });
+      const text = result?.content?.[0]?.text ?? '';
+      let outer: any;
+      try { outer = JSON.parse(text); }
+      catch {
+        if (rateLimited(undefined, text)) throw pauseForLimit();
+        throw new Error(`领星返回异常：${String(text).slice(0, 160)}`);
+      }
+      if (rateLimited(outer.code, outer.msg ?? outer.message) || rateLimited(outer.data?.code, outer.data?.msg ?? outer.data?.message)) throw pauseForLimit();
+      if (outer.code !== 1 && outer.success !== true) throw new Error(`领星返回失败：${outer.msg || String(text).slice(0, 160)}`);
+      return outer.data;
+    }, this.signal);
   }
   private async connect() {
+    this.signal?.throwIfAborted();
+    if (Date.now() < limitedUntil) throw new Error(limitMessage);
     if (this.session) return;
     await this.rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'asin-diary', version: '1' } });
     await this.rpc('notifications/initialized', {}, true);

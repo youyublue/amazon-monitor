@@ -20,7 +20,7 @@ const stock = (id: number) => ({ unique_id: id, sid: 8, sku: '', seller_sku: `A$
   afn_reserved_quantity: 2, afn_unsellable_quantity: 1 });
 function sourceClient({ brokenStock = false, brokenSales = false, beforeStock }: { brokenStock?: boolean; brokenSales?: boolean; beforeStock?: () => void } = {}) {
   return { call: async (toolId: string, p: Record<string, unknown>) => {
-    if (toolId === 'get_my_sids') return { list: [{ id: 7, country_code: 'DE', name: 'DE' }, { id: 8, country_code: 'US', name: 'US shop' }] };
+    if (toolId === 'get_my_sids') return { list: [{ id: 7, country_code: 'DE', name: 'DE', is_concept: 1 }, { id: 8, country_code: 'US', name: 'US shop' }] };
     if (toolId === 'get_fba_stock_list') {
       assert.equal(p.sid, '8');
       if (p.offset === 0) beforeStock?.();
@@ -140,5 +140,45 @@ test('logistics waits until 07:30 Beijing, skips duplicate jobs, and leaves the 
     assert.equal(store.read().book.lingxing?.salesError, '销量查询失败');
     assert.deepEqual(store.read().book.sales, previous.book.sales);
     assert.equal(permissionFor('POST', '/api/logistics/sync', undefined), 'logisticsSync');
+  } finally { db.close(); }
+});
+
+test('the scheduled four-site sync looks up shops once and isolates a failed market', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const store = new LogisticsStore(db);
+    const shopData = [{ id: 8, country_code: 'US', name: 'US shop' }, { id: 9, country_code: 'DE', name: 'DE shop' },
+      { id: 10, country_code: 'JP', name: 'JP shop' }, { id: 11, country_code: 'MX', name: 'MX shop' }];
+    store.save(0,{ market: 'DE', warehouses: [], batches: [] },'DE');
+    const calls: [string, number][] = [];
+    const currencies = new Map([[8,'USD'], [10,'JPY'], [11,'MXN']]);
+    const client = { call: async (tool: string, p: Record<string, unknown>) => {
+      const sid = Number(p.sids ?? p.sid ?? 0);
+      calls.push([tool, sid]);
+      if (tool === 'get_my_sids') return { list: shopData };
+      if (sid === 9) throw new Error('德国站货件响应异常');
+      if (tool === 'get_fba_shipment_list') {
+        const list = p.is_closed === '0' ? [{ ...shipment('FBA1', 'SHIPPED'), sid }] : [];
+        return { list, total: list.length };
+      }
+      if (tool === 'get_fba_stock_list') return { list: [{ ...stock(100), sid }], total: 1 };
+      assert.equal(p.currency_code, currencies.get(sid));
+      return { list: [{ msku_sid_str: `V2$|$${sid}$|$ASIN$|$V2`, volume: sid, item_name: 'V2 Robot Vacuum' }], total: 1 };
+    } };
+    const sync = new LogisticsSync({ store, configured: () => true, now: () => new Date('2026-11-24T23:30:00Z'), client: () => client });
+    await sync.tick();
+    assert.equal(calls.filter(([tool])=>tool==='get_my_sids').length,1);
+    assert.equal(store.read('DE').revision, 1);
+    assert.match(sync.status('DE').error ?? '', /德国站/);
+    assert.equal(store.read().book.warehouses[0].days, 30);
+    assert.equal(store.read('JP').book.warehouses[0].days, null);
+    assert.equal(store.read('JP').book.inventory?.rows[0].sid, 10);
+    assert.equal(store.read('MX').book.sales?.rows[0].volume, 22);
+    assert.equal(sync.status('JP').requests, 6);
+    calls.length = 0;
+    await sync.refresh(['MX']);
+    assert.ok(calls.every(([tool, sid]) => tool === 'get_my_sids' || sid === 11));
+    assert.equal(store.read('MX').revision, 2);
+    assert.equal(store.read('JP').revision, 1);
   } finally { db.close(); }
 });

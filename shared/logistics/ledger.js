@@ -1,6 +1,7 @@
 import {validateInventory} from './inventory.js';
 import {checkRoute,routeFields,seaForecast} from './transport.js';
 import {checkWarehouse,warehouseName,seaLane} from './warehouses.js';
+import {warehousePolicy} from './markets.ts';
 const DAY = 86400000;
 export const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Shanghai'}).format(new Date());
 export const addDays = (value, days) => new Date(Date.parse(value + 'T00:00:00Z') + days * DAY).toISOString().slice(0,10);
@@ -37,14 +38,17 @@ export function stageTotals(rows) {
 export function enrich(book, day) {
   const warehouses = new Map(book.warehouses.map(w => [w.code,w]));
   const regional=new Map(book.warehouses.filter(w=>w.kind==='region').map(w=>[w.region,w]));
+  const policy=warehousePolicy(book.market);
   return book.batches.flatMap(batch => batch.lines.map(line => {
     const w = warehouses.get(line.warehouse);
-    const lane=seaLane(w,regional.get(w.region),book.lingxing?.seaDays??25);
+    const region=regional.get(w.region);
+    const lane=seaLane(w,region,book.lingxing?.seaDays??policy.seaDays);
     const forecast=seaForecast(line,lane.days,batch.date);
     if(forecast?.days) forecast.routeBasis=lane.source;
     const shipped=line.lx?(line.departAt||line.lx.shipped||forecast?.at)?.slice(0,10):batch.date;
     const windowStart=line.lx?.windowStart,windowEnd=line.lx?.windowEnd;
-    const warehouseEta=shipped?addDays(shipped,w.days):null;
+    const days=w.days??region?.days??null;
+    const warehouseEta=shipped&&days!=null?addDays(shipped,days):null;
     const etaConflict=!windowStart && warehouseEta && forecast?.portEta?.slice(0,10)>warehouseEta;
     const eta=windowStart||(etaConflict?null:warehouseEta);
     const etaEnd=windowEnd||eta;
@@ -53,13 +57,14 @@ export function enrich(book, day) {
     const dock=['atDock','fcReceiving'].includes(line.stage)?outstanding:0;
     const cancelled=line.stage==='cancelled'?outstanding:0;
     const closed=line.stage==='closed'?outstanding:0;
-    return {...line,seaForecast:forecast,etaConflict,batch:batch.id, name:batch.name, date:batch.date, shipped, days:w.days, address:w.address, region:w.region, warehouseKind:w.kind, warehouseName:warehouseName(w), eta, etaEnd,
+    return {...line,seaForecast:forecast,etaConflict,batch:batch.id, name:batch.name, date:batch.date, shipped, days, address:w.address, region:w.region, warehouseKind:w.kind, warehouseName:warehouseName(w), eta, etaEnd,
       stage:line.stage ?? 'unknown', left:outstanding-pending-dock-cancelled-closed,pending,dock,cancelled,closed,remaining:eta?daysBetween(day,eta):null};
   }));
 }
-export function validate(book, day) {
+export function validate(book, day, market=book?.market??'US') {
   if (!Array.isArray(book?.warehouses) || !Array.isArray(book?.batches)) throw Error('请选择有效的物流台账备份。');
-  if(book.inventory!=null) validateInventory(book.inventory);
+  if ((book.market??'US')!==market) throw Error('物流台账与当前站点不一致。');
+  if(book.inventory!=null) validateInventory(book.inventory,market);
   const seaDays=book.lingxing?.seaDays;
   if (seaDays!=null && (!Number.isInteger(seaDays)||seaDays<1||seaDays>365)) throw Error('海运预估时效应为 1 至 365 天。');
   const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -69,7 +74,7 @@ export function validate(book, day) {
     const { startDate, endDate, rows } = book.sales;
     if (!validDay(startDate) || !validDay(endDate) || daysBetween(startDate, endDate) !== 179 || !Array.isArray(rows) ||
       rows.some(row => !row || !Number.isSafeInteger(row.sid) || row.sid < 1 || !text(row.msku) || typeof row.sku !== 'string' ||
-        typeof row.title !== 'string' || !Number.isSafeInteger(row.volume) || row.volume < 0)) throw Error('领星美国站销量快照无效。');
+        typeof row.title !== 'string' || !Number.isSafeInteger(row.volume) || row.volume < 0)) throw Error('领星销量快照无效。');
   }
   if (book.modelOverrides != null && (typeof book.modelOverrides !== 'object' || Array.isArray(book.modelOverrides) ||
     Object.values(book.modelOverrides).some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
@@ -81,9 +86,11 @@ export function validate(book, day) {
     throw Error('领星快照的日期或来源字段无效。');
   }
   const warehouses = new Set();
+  const allowUnconfigured=warehousePolicy(market).days==null;
   for (const w of book.warehouses) {
-    if (!w || !text(w.code) || !text(w.address) || !Number.isInteger(w.days) || w.days < 1 || w.days > 999) throw Error('请填写仓库、地址和 1 至 999 天的时效。');
-    checkWarehouse(w);
+    if (!w || !text(w.code) || !text(w.address)) throw Error('请填写仓库和地址。');
+    if (w.days===null?!allowUnconfigured:!Number.isInteger(w.days)||w.days<1||w.days>999) throw Error('到仓时效应在 1 至 999 天内。');
+    checkWarehouse(w,market);
     if (warehouses.has(w.code)) throw Error('仓库代码重复，请使用不同代码。');
     warehouses.add(w.code);
   }

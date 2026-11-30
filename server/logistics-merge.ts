@@ -1,4 +1,5 @@
 import { routeFields } from '../shared/logistics/transport.js';
+import { shipmentRegion, warehousePolicy } from '../shared/logistics/markets.ts';
 import type { LogisticsBatch, LogisticsBook, LogisticsLine, LogisticsShipmentItem, LogisticsShipmentSource } from '../shared/logistics/types.ts';
 
 export interface SyncedShipment {
@@ -23,12 +24,6 @@ const statusStages: Record<string, string> = {
   DELIVERED: 'atDock', CHECKED_IN: 'atDock', RECEIVING: 'fcReceiving', CLOSED: 'closed',
   CANCELLED: 'cancelled', DELETED: 'cancelled',
 };
-const statesByRegion = {
-  west: 'AK AZ CA CO HI ID MT NV NM OR UT WA WY',
-  central: 'AR IL IN IA KS KY LA MI MN MS MO NE ND OH OK SD TN TX WI',
-  east: 'AL CT DC DE FL GA MA MD ME NC NH NJ NY PA RI SC VA VT WV',
-};
-const unknownWarehouse = '@unknown-fba-us';
 const stageOf = (status?: string) => status && Object.hasOwn(statusStages, status) ? statusStages[status] : 'unknown';
 
 function shipmentStage(remote: SyncedShipment, old?: LogisticsLine) {
@@ -79,6 +74,9 @@ function mergeShipment(remote: SyncedShipment, warehouse: string, old: Logistics
 
 // Changes from LingXing are applied to the latest book, including any edits saved while fetching.
 export function mergeLogisticsBook(book: LogisticsBook, shipments: SyncedShipment[], inventory: NonNullable<LogisticsBook['inventory']>, source: Record<string, unknown>): LogisticsBook {
+  const market = inventory.market;
+  const policy = warehousePolicy(market);
+  const unknownWarehouse = `@unknown-fba-${market.toLowerCase()}`;
   const warehouses = new Map(book.warehouses.map(warehouse => [warehouse.code, warehouse]));
   const defaults = new Map(book.warehouses.filter(warehouse => warehouse.kind === 'region').map(warehouse => [warehouse.region, warehouse.days]));
   const batches = new Map<string, LogisticsBatch>(book.batches.map(batch => [batch.id, { ...batch, lines: [...batch.lines] }]));
@@ -100,9 +98,9 @@ export function mergeLogisticsBook(book: LogisticsBook, shipments: SyncedShipmen
     const lines = mergeShipment(shipment, warehouse, match?.lines ?? []);
     if (!lines.length) continue;
     if (!warehouses.has(warehouse)) {
-      const region = Object.entries(statesByRegion).find(([, states]) => states.split(' ').includes(shipment.state))?.[0] ?? 'unknown';
+      const region = shipmentRegion(market, shipment.state);
       warehouses.set(warehouse, {
-        code: warehouse, kind: shipment.warehouse ? 'amazon' : 'unknown', region, days: defaults.get(region) ?? 30,
+        code: warehouse, kind: shipment.warehouse ? 'amazon' : 'unknown', region, days: defaults.get(region) ?? policy.days,
         address: [shipment.city, shipment.state].filter(Boolean).join(', ') || '领星未返回目的仓地址',
       });
     }
@@ -119,5 +117,5 @@ export function mergeLogisticsBook(book: LogisticsBook, shipments: SyncedShipmen
     }
     batch.lines = [...batch.lines.filter(line => line.shipment !== shipment.id), ...lines];
   }
-  return { ...book, warehouses: [...warehouses.values()], batches: [...batches.values()], inventory, lingxing: { ...book.lingxing, ...source } };
+  return { ...book, market, warehouses: [...warehouses.values()], batches: [...batches.values()], inventory, lingxing: { ...book.lingxing, ...source } };
 }

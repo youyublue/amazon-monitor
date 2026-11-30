@@ -34,6 +34,27 @@ test('logistics saves shared data across store instances and refuses stale or in
   }
 });
 
+test('legacy US logistics data migrates once and each market has its own revision', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE logistics_book(id INTEGER PRIMARY KEY, revision INTEGER, updatedAt TEXT, book TEXT);
+      INSERT INTO logistics_book VALUES (1, 12, '2026-11-29T23:30:00Z', '{"warehouses":[],"batches":[],"modelOverrides":{"machine:V2":{"active":true}}}');`);
+    const store = new LogisticsStore(db);
+    assert.equal(store.read().revision, 12);
+    assert.equal(store.read().book.modelOverrides?.['machine:V2'].active, true);
+    const japan = { market: 'JP', warehouses: [{ code: 'NRT1', region: 'local', kind: 'amazon', days: null, address: 'Chiba' }], batches: [] };
+    assert.equal(store.save(0, japan, 'JP')?.revision, 1);
+    assert.equal(store.save(0, japan, 'JP'), null);
+    assert.throws(() => store.save(0, japan, 'DE'), /当前站点/);
+    assert.throws(() => store.save(0, {...japan, inventory: { market: 'US', date: today(), rows: [] }}, 'JP'), /库存快照/);
+    assert.equal(store.read('DE').revision, 0);
+    assert.equal(store.save(12, {...store.read().book, modelOverrides: {} })?.revision, 13);
+    const reopened = new LogisticsStore(db);
+    assert.equal(reopened.read().revision, 13);
+    assert.deepEqual(reopened.read('JP').book, japan);
+  } finally { db.close(); }
+});
+
 test('the logistics catalog separates accessories, groups machine variants, and retains zero-transit models', () => {
   const line = (model: string, msku = model, shipmentName = ''): LogisticsLine => ({
     shipment: 'FBA1', warehouse: 'WEST', model, qty: 10, received: 0,
@@ -57,4 +78,17 @@ test('the logistics catalog separates accessories, groups machine variants, and 
   assert.ok(models.some(model => model.name === 'V8s' && model.kind === 'machine' && !model.active));
   const overrides = { 'machine:W450': { active: true }, 'machine:V2': { active: false } };
   assert.deepEqual(modelCatalog(shipments, stockRows, sales, overrides).filter(model => model.active).map(model => model.name).sort(), ['V10 Pro', 'W450']);
+});
+
+test('localised listing titles distinguish machines from replacement parts', () => {
+  const sale = (msku: string, title: string): LogisticsSale => ({ sid: 1, sku: '', msku, title, volume: 1 });
+  const models = modelCatalog([], [], [
+    sale('robot-de', 'ZACO V5s Staubsaugroboter mit Zubehör'), sale('item-de', 'Ersatzbürsten für Staubsaugroboter'),
+    sale('cleaner-de', 'EASINE D90 Akku Nass Trockensauger'), sale('replacement-de', 'E20 Pro Roboterstaubsauger Ersatz-Seitenbu\u0308rsten 4pcs'),
+    sale('robot-jp', 'ILIFE V3s Pro ロボット掃除機'), sale('item-jp', 'V3s Pro 掃除機用 交換用フィルター'),
+    sale('robot-mx', 'ILIFE A30 Pro Robot Aspirador con accesorios'), sale('item-mx', 'Accesorios de repuesto para robot aspirador'),
+    sale('cloth-mx', 'ILIFE T20S Pan\u0303o de fregado 5pcs'),
+  ]);
+  assert.deepEqual(models.filter(model => model.active).map(model => model.name), ['V5s', 'D90', 'V3s Pro', 'A30 Pro']);
+  assert.deepEqual(models.filter(model => model.kind === 'accessory').map(model => model.name), ['item-de', 'replacement-de', 'item-jp', 'item-mx', 'cloth-mx']);
 });
