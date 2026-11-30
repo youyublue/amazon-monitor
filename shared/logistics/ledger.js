@@ -65,6 +65,17 @@ export function validate(book, day) {
   const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value)) && addDays(value,0)===value;
   const text = value => typeof value === 'string' && value.trim().length > 0;
+  if (book.sales != null) {
+    const { startDate, endDate, rows } = book.sales;
+    if (!validDay(startDate) || !validDay(endDate) || daysBetween(startDate, endDate) !== 179 || !Array.isArray(rows) ||
+      rows.some(row => !row || !Number.isSafeInteger(row.sid) || row.sid < 1 || !text(row.msku) || typeof row.sku !== 'string' ||
+        typeof row.title !== 'string' || !Number.isSafeInteger(row.volume) || row.volume < 0)) throw Error('领星美国站销量快照无效。');
+  }
+  if (book.modelOverrides != null && (typeof book.modelOverrides !== 'object' || Array.isArray(book.modelOverrides) ||
+    Object.values(book.modelOverrides).some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
+      (row.kind != null && !['machine', 'accessory'].includes(row.kind)) || (row.active != null && typeof row.active !== 'boolean')))) {
+    throw Error('机型分类或在售设置无效。');
+  }
   if (book.lingxing != null && (typeof book.lingxing !== 'object' || Array.isArray(book.lingxing)
     || !['date','windowStart','windowEnd'].every(key=>book.lingxing[key]==null || validDay(book.lingxing[key])))) {
     throw Error('领星快照的日期或来源字段无效。');
@@ -92,12 +103,12 @@ export function validate(book, day) {
       if (l.stage != null && !Object.hasOwn(transitStages, l.stage)) throw Error('货件运输状态无效。');
       if (l.lx != null) {
         if (typeof l.lx !== 'object' || Array.isArray(l.lx)
-          || !['shop','status','shipped','created','windowStart','windowEnd'].every(key=>l.lx[key]==null || typeof l.lx[key]==='string')
+          || !['shop','status','shipped','created','shipmentName','windowStart','windowEnd'].every(key=>l.lx[key]==null || typeof l.lx[key]==='string')
           || !['shipped','created'].every(key=>!l.lx[key] || validDay(l.lx[key].slice(0,10)))
           || !['windowStart','windowEnd'].every(key=>!l.lx[key] || validDay(l.lx[key]))
           || (l.lx.trackingCount!=null && (!Number.isSafeInteger(l.lx.trackingCount) || l.lx.trackingCount<0))
           || (l.lx.items!=null && (!Array.isArray(l.lx.items) || l.lx.items.some(i=>!i || typeof i !== 'object'
-            || !['sku','msku'].every(key=>i[key]==null || typeof i[key]==='string'))))) {
+            || !['sku','msku','title'].every(key=>i[key]==null || typeof i[key]==='string'))))) {
           throw Error('领星货件的来源字段无效。');
         }
       }

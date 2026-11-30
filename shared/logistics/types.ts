@@ -11,6 +11,7 @@ export interface LogisticsWarehouse {
 export interface LogisticsShipmentItem {
   sku: string;
   msku: string;
+  title?: string;
   decl: number;
   rec: number;
   local: number;
@@ -20,6 +21,7 @@ export interface LogisticsShipmentSource {
   sid?: number;
   shop?: string;
   plan?: string;
+  shipmentName?: string;
   status?: string;
   created?: string;
   shipped?: string;
@@ -58,15 +60,37 @@ export interface LogisticsInventoryRow {
   store: string;
   sku: string;
   msku: string;
+  title?: string;
   available: number;
   reserved: number;
   unsellable: number;
+}
+
+export interface LogisticsSale {
+  sid: number;
+  msku: string;
+  sku: string;
+  title: string;
+  volume: number;
+}
+
+export interface LogisticsSales {
+  startDate: string;
+  endDate: string;
+  rows: LogisticsSale[];
+}
+
+export interface LogisticsModelOverride {
+  kind?: 'machine' | 'accessory';
+  active?: boolean;
 }
 
 export interface LogisticsBook {
   warehouses: LogisticsWarehouse[];
   batches: LogisticsBatch[];
   inventory?: { market: 'US'; date: string; rows: LogisticsInventoryRow[] };
+  sales?: LogisticsSales;
+  modelOverrides?: Record<string, LogisticsModelOverride>;
   lingxing?: Record<string, unknown>;
 }
 

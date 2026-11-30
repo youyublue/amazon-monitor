@@ -59,7 +59,7 @@ export function LogisticsPanel({ permissions }: { permissions?: Permissions }) {
     sync.lastSuccess >= sync.lastAttempt && sync.lastAttempt > (data.updatedAt ?? ''));
   return <div className="content">
     <div className="page-heading">
-      <div><h1>物流</h1><p>美国站 FBA 货件与库存</p></div>
+      <div><h1>物流</h1><p>美国站机型库存与在途货件</p></div>
       <div className="heading-actions">
         {data && <button className="button" type="button" title="读取星图服务器上已保存的台账" onClick={() => setReload(n => n + 1)}>重新加载台账</button>}
         {permissions?.logisticsSync && sync?.configured && <button className="button primary" type="button" disabled={starting || sync.busy} onClick={() => void refreshLingxing()}>{starting || sync.busy ? '正在同步领星…' : '立即同步领星'}</button>}

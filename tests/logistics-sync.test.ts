@@ -6,7 +6,7 @@ import { validate } from '../shared/logistics/ledger.js';
 import { permissionFor } from '../server/auth.ts';
 import { LogisticsStore } from '../server/logistics.ts';
 import { mergeLogisticsBook } from '../server/logistics-merge.ts';
-import { LogisticsSync, readLogisticsSource } from '../server/logistics-sync.ts';
+import { LogisticsSync, readLogisticsSales, readLogisticsSource } from '../server/logistics-sync.ts';
 
 const date = '2026-11-24';
 const shipment = (id: string, status: string, received = 0) => ({ shipment_id: id, shipment_status: status,
@@ -18,13 +18,22 @@ const shipment = (id: string, status: string, received = 0) => ({ shipment_id: i
 });
 const stock = (id: number) => ({ unique_id: id, sid: 8, sku: '', seller_sku: `A${id}`, afn_fulfillable_quantity: 4,
   afn_reserved_quantity: 2, afn_unsellable_quantity: 1 });
-function sourceClient({ brokenStock = false, beforeStock }: { brokenStock?: boolean; beforeStock?: () => void } = {}) {
+function sourceClient({ brokenStock = false, brokenSales = false, beforeStock }: { brokenStock?: boolean; brokenSales?: boolean; beforeStock?: () => void } = {}) {
   return { call: async (toolId: string, p: Record<string, unknown>) => {
     if (toolId === 'get_my_sids') return { list: [{ id: 7, country_code: 'DE', name: 'DE' }, { id: 8, country_code: 'US', name: 'US shop' }] };
     if (toolId === 'get_fba_stock_list') {
       assert.equal(p.sid, '8');
       if (p.offset === 0) beforeStock?.();
       return { list: p.offset === 0 ? [stock(1)] : brokenStock ? [] : [stock(2)], total: 2 };
+    }
+    if (toolId === 'query_product_performance_asin_lists') {
+      if (brokenSales) throw new Error('销量查询失败');
+      assert.equal(p.sids, '8');
+      assert.equal(p.summary_field, 'msku');
+      assert.equal(Date.parse(String(p.end_date)) - Date.parse(String(p.start_date)), 89 * 86400000);
+      return { total: 2, list: p.offset === 0
+        ? [{ msku_sid_str: 'V2-Black$|$8$|$B0123$|$V2$|$null', volume: 3, item_name: 'V2 Robot Vacuum' }]
+        : [{ msku_sid_str: 'W450-US$|$8$|$B0124$|$null', volume: 0, item_name: 'W450 Robot Vacuum' }] };
     }
     assert.equal(toolId, 'get_fba_shipment_list');
     assert.equal(p.sids, '8');
@@ -34,6 +43,15 @@ function sourceClient({ brokenStock = false, beforeStock }: { brokenStock?: bool
     return { list: [], total: 0 };
   } };
 }
+
+test('sales cover two adjacent 90-day periods and keep the same-shop MSKU totals', async () => {
+  const sales = await readLogisticsSales(sourceClient(), [8], date);
+  assert.deepEqual([sales.startDate, sales.endDate], ['2026-05-29', '2026-11-24']);
+  assert.deepEqual(sales.rows, [
+    { sid: 8, msku: 'V2-Black', sku: 'V2', title: 'V2 Robot Vacuum', volume: 6 },
+    { sid: 8, msku: 'W450-US', sku: '', title: 'W450 Robot Vacuum', volume: 0 },
+  ]);
+});
 
 const original: LogisticsBook = {
   warehouses: [
@@ -92,7 +110,7 @@ test('logistics waits until 07:30 Beijing, skips duplicate jobs, and leaves the 
     let jobs = 0;
     const sync = new LogisticsSync({ store, configured: () => true, now: () => now, client: () => {
       jobs++;
-      return sourceClient({ brokenStock: jobs === 2, beforeStock: jobs === 1 ? () => {
+      return sourceClient({ brokenStock: jobs === 2, brokenSales: jobs === 3, beforeStock: jobs === 1 ? () => {
         const snapshot = store.read();
         const book = { ...snapshot.book, warehouses: snapshot.book.warehouses.map(w => w.code === 'TCY1' ? { ...w, days: 37 } : w) };
         store.save(snapshot.revision, book);
@@ -108,6 +126,7 @@ test('logistics waits until 07:30 Beijing, skips duplicate jobs, and leaves the 
     assert.equal(store.read().book.warehouses[0].days, 37);
     assert.equal(sync.tick(), undefined);
     const previous = store.read();
+    assert.equal(previous.book.sales?.rows[0].volume, 6);
     now = new Date('2026-11-24T23:30:00Z');
     await sync.tick();
     assert.match(sync.status().error ?? '', /分页/);
@@ -117,6 +136,9 @@ test('logistics waits until 07:30 Beijing, skips duplicate jobs, and leaves the 
     await sync.tick();
     assert.equal(jobs, 3);
     assert.equal(sync.status().error, null);
+    assert.equal(store.read().book.inventory?.date, '2026-11-25');
+    assert.equal(store.read().book.lingxing?.salesError, '销量查询失败');
+    assert.deepEqual(store.read().book.sales, previous.book.sales);
     assert.equal(permissionFor('POST', '/api/logistics/sync', undefined), 'logisticsSync');
   } finally { db.close(); }
 });

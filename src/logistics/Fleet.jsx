@@ -11,13 +11,13 @@ function Vehicle({type}){
     {type==='unknown' && <><rect x="16" y="13" width="45" height="24" rx="2" fill="#9fb9b1"/><path d="M23 17v17m8-17v17m8-17v17m8-17v17m8-17v17" stroke="#5e827a"/></>}
   </svg>;
 }
-function StageCard({icon,title,metric,children}){
+function StageCard({icon,title,metric,unit,children}){
   const paths={
     customs:'M7 3h9l3 3v6M7 3v18h7M10 8h5M10 12h3m2 5 2 2 5-5',
     truck:'M2 5h12v11H2z M14 9h4l4 4v3h-8 M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
     warehouse:'M2 10l10-7 10 7v11H2z M6 21v-8h12v8m-12-5h12m-12 2.5h12'
   };
-  return <section className={'stageCard '+icon}><header><svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[icon]} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"/></svg><h3>{title}</h3><strong>{numbers(metric)} <small>台</small></strong></header><div>{children}</div></section>;
+  return <section className={'stageCard '+icon}><header><svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[icon]} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"/></svg><h3>{title}</h3><strong>{numbers(metric)} <small>{unit}</small></strong></header><div>{children}</div></section>;
 }
 const ticks=[0,0.25,0.5,0.75,1];
 const markerWidth=78;
@@ -28,7 +28,7 @@ function sourceStatus(v) {
   return [...v.sourceStatuses].map(s=>labels[s]?labels[s]+' ('+s+')':s).join(' / ');
 }
 function dueLabel(v) {return v.mode==='truck'?'到仓待核实':'到港待核实';}
-function VoyageTip({vehicle:v,anchor}) {
+function VoyageTip({vehicle:v,anchor,unit}) {
   const card=useRef(null);
   useLayoutEffect(()=>{
     const el=card.current;
@@ -47,7 +47,7 @@ function VoyageTip({vehicle:v,anchor}) {
   const departure=v.at?(v.forecast && v.forecast.startBasis!=='实际出发'?v.at.slice(0,10):v.at.replace('T',' ')):'待登记';
   const arrival=v.arrival==='待登记' && v.estimate?beijingMinute(v.estimate.end).replace('T',' '):v.arrival;
   return <div ref={card} popover="manual" className="voyageTip" id="cargo-voyage-tip" role="tooltip">
-    <strong>{v.label} · {numbers(v.units)} 台</strong>
+    <strong>{v.label} · {numbers(v.units)} {unit}</strong>
     <small>{v.ref||v.shipment} · {[...v.destinations].join(' / ')}</small>
     <dl><dt>{v.mode==='truck'?'派车':v.forecast?.startBasis||'出发'}</dt><dd>{departure}</dd>
       <dt>预计{v.mode==='truck'?'到仓':'到港'}</dt><dd>{arrival}</dd>
@@ -56,7 +56,7 @@ function VoyageTip({vehicle:v,anchor}) {
     </dl>{v.estimate&&<small>估算依据 · {v.estimate.basis}</small>}
   </div>;
 }
-function FleetAxis({vehicles,onOpen}) {
+function FleetAxis({vehicles,onOpen,unit}) {
   const [hover,setHover]=useState(null);
   const hovered=vehicles.find(v=>v.key===hover?.key);
   const plot=useRef(null);
@@ -81,7 +81,7 @@ function FleetAxis({vehicles,onOpen}) {
     return {vehicle,row};
   });
   const interactions=v=>({
-    'aria-label':v.label+'，'+numbers(v.units)+' 台，'+(v.estimate?.overdue?dueLabel(v):v.estimate?Math.floor(v.estimate.fraction*100)+'%':'位置待估'),
+    'aria-label':v.label+'，'+numbers(v.units)+' '+unit+'，'+(v.estimate?.overdue?dueLabel(v):v.estimate?Math.floor(v.estimate.fraction*100)+'%':'位置待估'),
     'aria-haspopup':'dialog',
     'aria-describedby':hovered?.key===v.key?'cargo-voyage-tip':undefined,
     onMouseEnter:e=>setHover({key:v.key,anchor:e.currentTarget}),
@@ -94,39 +94,39 @@ function FleetAxis({vehicles,onOpen}) {
   });
 
   return <div className="sharedAxis">
-    {hovered&&<VoyageTip vehicle={hovered} anchor={hover.anchor}/>}
-    {ordered.length>0&&<div className="fleetSubtotal">预计途中 <b>{ordered.length} 票 · {numbers(sum(ordered,'units'))} 台</b></div>}
+    {hovered&&<VoyageTip vehicle={hovered} anchor={hover.anchor} unit={unit}/>}
+    {ordered.length>0&&<div className="fleetSubtotal">预计途中 <b>{ordered.length} 票 · {numbers(sum(ordered,'units'))} {unit}</b></div>}
     <div className="axisPlot" hidden={!ordered.length} ref={plot} style={{height:Math.max(1,rowEnds.length)*rowHeight+10}}>
       {ticks.map(tick=><span key={tick} className="axisTick" style={{left:tick*100+'%'}} aria-hidden="true"><small>{tick===0?'0 起点':tick===1?'1 预计抵达':tick.toFixed(2)}</small></span>)}
       {points.map(({vehicle:v,row})=><div key={v.key} className={'axisPoint mode-'+v.mode} style={{left:v.estimate.fraction*100+'%','--lift':(row*rowHeight+6)+'px','--marker-width':markerWidth+'px'}}>
         <i aria-hidden="true" className="axisLeader"/><button type="button" className="axisVehicle" {...interactions(v)}>
-          <Vehicle type={v.mode}/><b>{v.label}</b><small>{numbers(v.units)} 台</small>
+          <Vehicle type={v.mode}/><b>{v.label}</b><small>{numbers(v.units)} {unit}</small>
         </button>
       </div>)}
       {!points.length&&<span className="axisEmpty">暂无可定位载具</span>}
     </div>
-    {due.length>0&&<div className="arrivalQueue"><div className="fleetSubtotal">{due.every(v=>v.mode==='truck')?'到仓待核实':due.every(v=>v.mode!=='truck')?'到港待核实':'抵达待核实'} <b>{due.length} 票 · {numbers(sum(due,'units'))} 台</b></div>
-      <div className="dueList">{due.map(v=><button key={v.key} type="button" {...interactions(v)}><span><b>{v.label}</b> · {[...v.destinations].join(' / ')}</span><span>{numbers(v.units)} 台</span><span>预计{v.mode==='truck'?'到仓':'到港'} {beijingMinute(v.estimate.end).slice(0,10)}</span><small>{v.sourceStatuses.size?'领星 · '+sourceStatus(v):'台账 · '+(v.mode==='truck'?'送仓中':'运输中')}</small></button>)}</div>
+    {due.length>0&&<div className="arrivalQueue"><div className="fleetSubtotal">{due.every(v=>v.mode==='truck')?'到仓待核实':due.every(v=>v.mode!=='truck')?'到港待核实':'抵达待核实'} <b>{due.length} 票 · {numbers(sum(due,'units'))} {unit}</b></div>
+      <div className="dueList">{due.map(v=><button key={v.key} type="button" {...interactions(v)}><span><b>{v.label}</b> · {[...v.destinations].join(' / ')}</span><span>{numbers(v.units)} {unit}</span><span>预计{v.mode==='truck'?'到仓':'到港'} {beijingMinute(v.estimate.end).slice(0,10)}</span><small>{v.sourceStatuses.size?'领星 · '+sourceStatus(v):'台账 · '+(v.mode==='truck'?'送仓中':'运输中')}</small></button>)}</div>
     </div>}
-    {missing.length>0&&<div className="unknownPositions"><span>位置待估</span>{missing.map(v=><button type="button" key={v.key} {...interactions(v)}>{v.label} · {numbers(v.units)} 台</button>)}</div>}
+    {missing.length>0&&<div className="unknownPositions"><span>位置待估</span>{missing.map(v=><button type="button" key={v.key} {...interactions(v)}>{v.label} · {numbers(v.units)} {unit}</button>)}</div>}
   </div>;
 }
 
-export function Fleet({items,totals,now,onOpenVehicle}){
+export function Fleet({items,totals,unit,now,onOpenVehicle}){
   const {vehicles,units,total}=transportView(items,now);
   const active=items.filter(r=>r.left>0), delivery=active.filter(r=>r.stage==='dispatch');
   return <div className="journey">
-    <section className="longHaul"><header><div><span>干线运输中</span><strong>{numbers(total)} <small>台</small></strong></div>
+    <section className="longHaul"><header><div><span>干线运输中</span><strong>{numbers(total)} <small>{unit}</small></strong></div>
       <div className="modeCounts"><span>海运{vehicles.some(v=>v.forecast?.assumedMode)?'（含预估）':''} <b>{numbers(units.sea)}</b></span><span>空运 <b>{numbers(units.air)}</b></span>{units.unknown>0&&<span>方式待确认 <b>{numbers(units.unknown)}</b></span>}</div></header>
       <div className="fleetTitle"><b>航程与货件状态</b><small>悬停看时效，点击看关联批次</small></div>
-      {vehicles.length>0?<FleetAxis vehicles={vehicles} onOpen={onOpenVehicle}/>:<p className="noFleet">{total?'运输方式和载具尚未登记。':'当前没有干线运输或送仓中的载具。'}</p>}
+      {vehicles.length>0?<FleetAxis vehicles={vehicles} onOpen={onOpenVehicle} unit={unit}/>:<p className="noFleet">{total?'运输方式和载具尚未登记。':'当前没有干线运输或送仓中的载具。'}</p>}
     </section>
     <aside className="shortStages stageDeck">
-      <StageCard icon="customs" title="口岸清关" metric={totals.awaitingClearance+totals.clearance+totals.cleared}>
-        <p>等待清关 <b>{numbers(totals.awaitingClearance)} 台</b></p><p>清关中 <b>{numbers(totals.clearance)} 台</b></p><p>已放行待派车 <b>{numbers(totals.cleared)} 台</b></p>
+      <StageCard icon="customs" title="口岸清关" unit={unit} metric={totals.awaitingClearance+totals.clearance+totals.cleared}>
+        <p>等待清关 <b>{numbers(totals.awaitingClearance)} {unit}</b></p><p>清关中 <b>{numbers(totals.clearance)} {unit}</b></p><p>已放行待派车 <b>{numbers(totals.cleared)} {unit}</b></p>
       </StageCard>
-      <StageCard icon="truck" title="送仓中" metric={totals.dispatch}><p>已明确送仓点 <b>{count(delivery.filter(r=>r.warehouseKind!=='region'),'warehouse')} 个</b></p></StageCard>
-      <StageCard icon="warehouse" title="累计入仓" metric={sum(items,'received')}><p>待上架 <b>{numbers(totals.received)} 台</b></p><p>已上架 <b>{numbers(totals.listed)} 台</b></p>{totals.unverified>0&&<p>上架待确认 <b>{numbers(totals.unverified)} 台</b></p>}<p>在途已明确目的仓 <b>{count(active.filter(r=>r.warehouseKind!=='region'),'warehouse')} 个</b></p></StageCard>
+      <StageCard icon="truck" title="送仓中" unit={unit} metric={totals.dispatch}><p>已明确送仓点 <b>{count(delivery.filter(r=>r.warehouseKind!=='region'),'warehouse')} 个</b></p></StageCard>
+      <StageCard icon="warehouse" title="累计入仓" unit={unit} metric={sum(items,'received')}><p>待上架 <b>{numbers(totals.received)} {unit}</b></p><p>已上架 <b>{numbers(totals.listed)} {unit}</b></p>{totals.unverified>0&&<p>上架待确认 <b>{numbers(totals.unverified)} {unit}</b></p>}<p>在途已明确目的仓 <b>{count(active.filter(r=>r.warehouseKind!=='region'),'warehouse')} 个</b></p></StageCard>
     </aside>
   </div>;
 }

@@ -10,7 +10,7 @@
 .cargo button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .cargo button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .cargo .toolbar { margin-bottom: 14px; }
-.cargo .actions,.cargo .quickModels,.cargo .regionTabs,.cargo .warehouseActions {
+.cargo .actions,.cargo .regionTabs,.cargo .warehouseActions,.cargo .catalogTabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -31,40 +31,34 @@
 .cargo .menu button { border: 0; text-align: left; }
 .cargo .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; padding: 6px 12px; background: var(--sunken); border-radius: var(--radius); }
 .cargo .notice button,.cargo .close { min-height: auto; padding: 4px 7px; border: 0; font-size: 20px; }
-.cargo .stateSection,.cargo .statePicker,.cargo .modelHero {
+.cargo .catalogHead,.cargo .catalogList,.cargo .modelHero {
   background: var(--surface);
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin-bottom: 12px;
 }
-.cargo .snapshotTitle,.cargo .quickHead,.cargo .quickHead>div,.cargo .sourceLine {
+.cargo .quickHead,.cargo .modelHeading {
   display: flex;
   align-items: baseline;
   gap: 8px 14px;
   flex-wrap: wrap;
 }
-.cargo .quickHead,.cargo .scheduleHead { justify-content: space-between; margin-bottom: 12px; }
+.cargo .quickHead,.cargo .modelHeading,.cargo .scheduleHead { justify-content: space-between; margin-bottom: 12px; }
 .cargo h2 { font-size: 17px; line-height: 1.4; }
 .cargo h3 { font-size: 14px; }
-.cargo .hint,.cargo small,.cargo .sourceLine,.cargo .footnote { color: var(--muted); font-size: 12px; font-weight: normal; }
-.cargo .stateStrip { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 12px 0 8px; }
-.cargo .stateStrip button {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: baseline;
-  gap: 5px;
-  text-align: left;
-  background: var(--today);
-  padding: 10px 14px;
-}
-.cargo .stateStrip button span { grid-column: 1/-1; font-size: 13px; }
-.cargo .stateStrip strong { font-size: clamp(21px,2.7vw,34px); line-height: 1.15; }
-.cargo .stateStrip em { font-style: normal; font-size: 12px; color: var(--muted); }
+.cargo .hint,.cargo small,.cargo .catalogSource,.cargo .ledgerTotals { color: var(--muted); font-size: 12px; font-weight: normal; }
 .cargo button[aria-pressed=true] { border-color: var(--accent); background: var(--sunken); }
-.cargo .rankButton { display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; }
+.cargo .catalogSource { margin: 4px 0 0; }
+.cargo .catalogLayout { display: grid; grid-template-columns: minmax(180px, 245px) minmax(0, 1fr); gap: 12px; align-items: start; }
+.cargo .catalogList { display: grid; gap: 4px; padding: 8px; max-height: min(70vh, 640px); overflow: auto; }
+.cargo .rankButton { display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; width: 100%; border-color: transparent; }
 .cargo .rankButton span { color: var(--muted); font-size: 12px; }
 .cargo .empty { padding: 18px 14px; color: var(--muted); border: 1px dashed var(--control); border-radius: var(--radius); }
+.cargo .modelSettings { display: grid; gap: 12px; }
+.cargo .fleetDetails,.cargo .receivedDetails { margin-top: 14px; }
+.cargo .receivedDetails .schedule { margin-top: 8px; }
+.cargo .ledgerTotals p { margin: 6px 0 0; }
 .cargo .heroSummary,.cargo .nameLine,.cargo .heroCount,.cargo .heroMeta,.cargo .inventoryPanel header,
 .cargo .inventoryPanel dl,.cargo .modeCounts,.cargo .longHaul header,.cargo .fleetTitle,.cargo .regionStrip,.cargo .lxModel {
   display: flex;
@@ -76,11 +70,14 @@
 .cargo .nameLine h2 { font-size: 24px; overflow-wrap: anywhere; }
 .cargo .heroCount strong { font-size: 36px; line-height: 1.1; }
 .cargo .heroMeta { color: var(--text-2); margin-left: auto; }
-.cargo .inventoryPanel { padding: 12px 0; }
+.cargo .inventoryPanel { padding: 12px 0; border-top: 1px solid var(--rule); }
 .cargo .inventoryPanel dl { gap: 14px 38px; margin: 8px 0; }
 .cargo .inventoryPanel dt { color: var(--muted); font-size: 12px; }
 .cargo .inventoryPanel dd { margin: 0; font-size: 21px; font-weight: 650; }
-.cargo .inventoryPanel details p { overflow-wrap: anywhere; margin-top: 4px; }
+.cargo .inventoryPanel td { overflow-wrap: anywhere; }
+.cargo .inventoryPanel td small { display: block; }
+.cargo .transitPanel { padding-top: 12px; border-top: 1px solid var(--rule); margin-top: 6px; }
+.cargo .transitPanel .scheduleHead { margin-bottom: 6px; }
 .cargo summary { cursor: pointer; }
 .cargo .journey { display: grid; grid-template-columns: minmax(0, 3fr) minmax(190px, 1fr); gap: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .cargo .longHaul { min-width: 0; }
@@ -139,7 +136,6 @@
 .cargo .statusTags { display: flex; gap: 4px; flex-wrap: wrap; }
 .cargo .state-awaitingClearance,.cargo .state-clearance { background: var(--warn-wash); color: var(--warn); }
 .cargo .state-listed { background: var(--pos-wash); color: var(--pos); }
-.cargo .warehouseHeading,.cargo .footnote { margin-top: 12px; }
 .cargo.modal { color: var(--text); width: min(640px,94vw); max-height: 89vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .cargo.modal.wide { width: min(1080px,94vw); }
 .cargo.modal::backdrop { background: #11172280; }
@@ -177,8 +173,11 @@
   .cargo .lineEditor { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .cargo .destinationPicker { grid-column: span 2; }
 }
+@media (max-width: 720px) {
+  .cargo .catalogLayout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cargo .catalogList { grid-template-columns: repeat(auto-fit,minmax(132px,1fr)); max-height: 195px; }
+}
 @media (max-width: 600px) {
-  .cargo .stateStrip button { grid-template-columns: 1fr; align-content: start; padding: 8px; }
   .cargo .quickHead input { max-width: 100%; }
   .cargo .heroMeta { margin-left: 0; }
   .cargo .stageDeck,.cargo .dueList button,.cargo .batchArrival,.cargo .warehouseConfig,.cargo .lineEditor,.cargo .transportFields { grid-template-columns: repeat(2,minmax(0,1fr)); }

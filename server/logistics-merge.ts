@@ -6,6 +6,7 @@ export interface SyncedShipment {
   sid: number;
   shop: string;
   plan: string;
+  shipmentName?: string;
   status: string;
   created: string;
   shipped: string;
@@ -67,7 +68,7 @@ function mergeShipment(remote: SyncedShipment, warehouse: string, old: Logistics
     if (!qty && !received) continue;
     const lx: LogisticsShipmentSource = {
       ...prior?.lx, sid: remote.sid, shop: remote.shop, plan: remote.plan, status: remote.status, created: remote.created,
-      shipped: remote.shipped, warehouse: remote.warehouse, windowStart: remote.windowStart, windowEnd: remote.windowEnd,
+      shipmentName: remote.shipmentName, shipped: remote.shipped, warehouse: remote.warehouse, windowStart: remote.windowStart, windowEnd: remote.windowEnd,
       declared: qty, received: reportedReceived, items, local: items.reduce((sum, item) => sum + item.local, 0),
     };
     lines.push({ ...prior, ...route, shipment: remote.id, warehouse, model, stage, qty, received, listed: prior?.listed ?? null, lx });

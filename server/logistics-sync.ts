@@ -1,6 +1,7 @@
 import { dayInShanghai, scheduleDue } from './domain.ts';
-import type { LogisticsBook, LogisticsInventoryRow, LogisticsShipmentItem, LogisticsSyncStatus } from '../shared/logistics/types.ts';
+import type { LogisticsBook, LogisticsInventoryRow, LogisticsSale, LogisticsSales, LogisticsShipmentItem, LogisticsSyncStatus } from '../shared/logistics/types.ts';
 import { logisticsSyncTime } from '../shared/logistics/types.ts';
+import { addDays } from '../shared/logistics/ledger.js';
 import { mergeLogisticsBook, type SyncedShipment } from './logistics-merge.ts';
 import type { LogisticsStore } from './logistics.ts';
 import type { SalesClient } from './sales.ts';
@@ -9,6 +10,8 @@ const retryMs = 30 * 60000;
 const daysLookback = 60;
 const shipmentTool = 'get_fba_shipment_list';
 const stockTool = 'get_fba_stock_list';
+const salesTool = 'query_product_performance_asin_lists';
+const salesWindowDays = 90;
 
 function rowList(result: unknown, label: string): Record<string, unknown>[] {
   const list = (result as { list?: unknown } | null)?.list;
@@ -53,6 +56,38 @@ async function allPages(client: SalesClient, tool: string, label: string, params
 
 const shipmentId = (row: Record<string, unknown>) => string(row.shipment_id);
 const stockId = (row: Record<string, unknown>) => String(count(row.unique_id));
+
+function saleListing(row: Record<string, unknown>): Omit<LogisticsSale, 'volume'> {
+  // The ungrouped MSKU report packs the shop and seller SKU into msku_sid_str.
+  const [msku, sid, , sku] = string(row.msku_sid_str).split('$|$');
+  const value = (raw: unknown) => string(raw) === 'null' ? '' : string(raw);
+  return { sid: count(row.sid ?? sid), msku: value(row.msku) || value(msku), sku: value(row.sku) || value(sku),
+    title: string(row.item_name) || string(row.local_name) };
+}
+
+export async function readLogisticsSales(client: SalesClient, storeIds: number[], endDate: string): Promise<LogisticsSales> {
+  const startDate = addDays(endDate, 1 - salesWindowDays * 2);
+  const windows = [[startDate, addDays(endDate, -salesWindowDays)], [addDays(endDate, 1 - salesWindowDays), endDate]];
+  const sales = new Map<string, LogisticsSale>();
+  const key = ({ sid, msku }: { sid: number; msku: string }) => JSON.stringify([sid, msku]);
+  for (const [start, end] of windows) {
+    const rows = await allPages(client, salesTool, '美国站销量', offset => ({ sids: storeIds.join(','), start_date: start, end_date: end,
+      date_type: 'purchase', date_view_order_type: 0, summary_field: 'msku', turn_on_summary: 1, currency_code: 'USD', sort_field: 'volume', length: 100, offset }),
+    row => {
+      const listing = saleListing(row);
+      return storeIds.includes(listing.sid) && listing.msku ? key(listing) : '';
+    });
+    for (const row of rows) {
+      const listing = saleListing(row);
+      const id = key(listing);
+      const prior = sales.get(id);
+      sales.set(id, { ...listing, sku: listing.sku || prior?.sku || '', title: listing.title || prior?.title || '',
+        volume: (prior?.volume ?? 0) + count(row.volume) });
+    }
+  }
+  return { startDate, endDate, rows: [...sales.values()] };
+}
+
 function normalizeShipment(row: Record<string, unknown>, stores: Map<number, string>): SyncedShipment {
   const id = shipmentId(row);
   const sid = count(row.sid);
@@ -66,9 +101,11 @@ function normalizeShipment(row: Record<string, unknown>, stores: Map<number, str
     const sku = string(item?.sku);
     const msku = string(item?.msku);
     if (!sku && !msku) throw new Error('领星货件含缺少 SKU 的商品');
-    return { sku, msku, decl: count(item.quantity_shipped), rec: count(item.quantity_received), local: count(item.quantity_shipped_local ?? 0) };
+    const title = string(item.local_name) || string(item.item_name);
+    return { sku, msku, title: title || undefined, decl: count(item.quantity_shipped), rec: count(item.quantity_received), local: count(item.quantity_shipped_local ?? 0) };
   });
-  return { id, sid, shop, created, status, plan: string(row.sta_inbound_plan_id), shipped: day(dates.find(value => value?.status_name === 'SHIPPED')?.status_time),
+  return { id, sid, shop, created, status, plan: string(row.sta_inbound_plan_id), shipmentName: string(row.shipment_name) || undefined,
+    shipped: day(dates.find(value => value?.status_name === 'SHIPPED')?.status_time),
     warehouse: string(row.destination_fulfillment_center_id) || string(address.destination_fulfillment_center_id),
     state: string(address.ship_to_state_or_province_code).toUpperCase(), city: string(address.ship_to_city),
     windowStart: day(row.sta_delivery_start_date), windowEnd: day(row.sta_delivery_end_date), items };
@@ -80,7 +117,7 @@ function normalizeStock(row: Record<string, unknown>, stores: Map<number, string
   const sku = string(row.sku);
   const msku = string(row.seller_sku);
   if (!store || (!sku && !msku)) throw new Error('领星库存缺少店铺或 SKU');
-  return { id: count(row.unique_id), sid, store, sku, msku, available: count(row.afn_fulfillable_quantity),
+  return { id: count(row.unique_id), sid, store, sku, msku, title: string(row.product_name) || undefined, available: count(row.afn_fulfillable_quantity),
     reserved: count(row.afn_reserved_quantity), unsellable: count(row.afn_unsellable_quantity) };
 }
 
@@ -151,11 +188,18 @@ export class LogisticsSync {
 
   private async sync(client: SalesClient, signal: AbortSignal, date: string) {
     const { shipments, inventory, source } = await readLogisticsSource(client, date);
+    let sales: LogisticsSales | undefined;
+    let salesError: string | null = null;
+    if (!signal.aborted) {
+      try { sales = await readLogisticsSales(client, source.storeIds, date); }
+      catch (error) { salesError = error instanceof Error ? error.message.slice(0, 180) : '销量同步失败'; }
+    }
     if (signal.aborted) return;
     const snapshot = this.options.store.read();
     const previousIds = snapshot.book.lingxing?.storeIds;
     if (Array.isArray(previousIds) && previousIds.some(id => !source.storeIds.includes(id))) throw new Error('领星美国站授权店铺减少，已保留上一次台账');
-    const book: LogisticsBook = mergeLogisticsBook(snapshot.book, shipments, inventory, source);
+    const book: LogisticsBook = mergeLogisticsBook(snapshot.book, shipments, inventory, { ...source, salesError });
+    if (sales) book.sales = sales;
     if (!this.options.store.save(snapshot.revision, book)) throw new Error('台账正在被编辑，请重新同步');
   }
 

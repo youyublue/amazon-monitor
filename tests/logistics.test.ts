@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { LogisticsStore } from '../server/logistics.ts';
 import { permissionFor } from '../server/auth.ts';
 import { today } from '../shared/logistics/ledger.js';
+import { modelCatalog } from '../shared/logistics/inventory.js';
+import type { LogisticsInventoryRow, LogisticsLine, LogisticsSale } from '../shared/logistics/types.ts';
 
 test('logistics saves shared data across store instances and refuses stale or invalid writes', () => {
   const db = new DatabaseSync(':memory:');
@@ -30,4 +32,29 @@ test('logistics saves shared data across store instances and refuses stale or in
   } finally {
     db.close();
   }
+});
+
+test('the logistics catalog separates accessories, groups machine variants, and retains zero-transit models', () => {
+  const line = (model: string, msku = model, shipmentName = ''): LogisticsLine => ({
+    shipment: 'FBA1', warehouse: 'WEST', model, qty: 10, received: 0,
+    lx: { sid: 1, shipmentName, items: [{ sku: model, msku, decl: 10, rec: 0, local: 0 }] },
+  });
+  const stock = (id: number, msku: string, available: number): LogisticsInventoryRow => ({
+    id, sid: 1, store: 'US', sku: '', msku, available, reserved: 0, unsellable: 0,
+  });
+  const sale = (msku: string, title: string, volume: number): LogisticsSale => ({ sid: 1, sku: '', msku, title, volume });
+  const shipments = [line('V2', 'SKU1', 'STA-V2-500-2'), line('V2-US-Black'), line('D90-RB01'), line('BUNDLE', 'BUNDLE', 'STA-Part-536')];
+  const sales = [sale('SKU1', 'ILIFE V2 Robot Vacuum with a Replacement Filter', 7), sale('V2-US-Black', 'ILIFE V2 Robot Vacuum', 3),
+    sale('D90-RB01', 'Roller Brush Replacement for ILIFE D90 Cordless Vacuum', 4), sale('W450-US', 'ILIFE Shinebot W450 Floor Washing Robot', 0),
+    sale('ILIFES8V-USA', 'ILIFE V8s Robot Vacuum and Mop Combo', 0), sale('V10-Pro-White', 'V10 Pro Robot Vacuum', 1)];
+  const stockRows = [stock(1,'SKU1',5), stock(2,'V10-Pro-White',0), stock(3,'D90-RB01',18), stock(4,'BUNDLE',9)];
+  const models = modelCatalog(shipments, stockRows, sales);
+  assert.deepEqual(models.filter(model => model.active).map(model => model.name), ['V2', 'V10 Pro']);
+  const v2 = models.find(model => model.name === 'V2')!;
+  assert.deepEqual([v2.lines.length, v2.available, v2.volume], [2, 5, 10]);
+  assert.equal(models.find(model => model.name === 'V10 Pro')?.stock[0].available, 0);
+  assert.deepEqual(models.filter(model => model.kind === 'accessory').map(model => model.name), ['D90-RB01', 'BUNDLE']);
+  assert.ok(models.some(model => model.name === 'V8s' && model.kind === 'machine' && !model.active));
+  const overrides = { 'machine:W450': { active: true }, 'machine:V2': { active: false } };
+  assert.deepEqual(modelCatalog(shipments, stockRows, sales, overrides).filter(model => model.active).map(model => model.name).sort(), ['V10 Pro', 'W450']);
 });
