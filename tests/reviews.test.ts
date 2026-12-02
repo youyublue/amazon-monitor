@@ -8,7 +8,7 @@ import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
 import { Queue } from '../server/queue.ts';
-import type { ReviewEntry, ReviewPage, ReviewSummary } from '../shared/reviews.ts';
+import { reviewRetention, type ReviewEntry, type ReviewPage, type ReviewSummary } from '../shared/reviews.ts';
 
 const asin = 'B0HB8ZSCD2';
 const filters = { sort: 'recent', reviewer: 'all_reviews', star: 'all_stars', media: 'all_contents', format: null };
@@ -415,4 +415,20 @@ test('own-brand products from the watch list can be added in one go, skipping on
     assert.equal(reviews.targets().find(t => t.asin === 'B0F2TF7RJP')?.market, 'DE');
     assert.deepEqual(reviews.importTargets([{ asin: 'B0F4DKGRDN', market: 'US' }]), []);
   } finally { store.close(); }
+});
+
+test('reviewRetention calculates retention days from review date to removal day or today, with at least 1 day', () => {
+  const base = entry('RRET1', '2026-08-27');
+  assert.deepEqual(reviewRetention({ ...base, status: 'removed', removedAt: '2026-11-20T12:11:29Z' }, '2026-12-02'), {
+    days: 85, startDay: '2026-08-27', endDay: '2026-11-20', fromDate: true,
+  });
+  assert.deepEqual(reviewRetention({ ...base, date: '2026-11-01', status: 'active' }, '2026-12-02'), {
+    days: 31, startDay: '2026-11-01', endDay: '2026-12-02', fromDate: true,
+  });
+  assert.deepEqual(reviewRetention({ ...base, date: '2026-12-02', status: 'active' }, '2026-12-02'), {
+    days: 1, startDay: '2026-12-02', endDay: '2026-12-02', fromDate: true,
+  });
+  assert.deepEqual(reviewRetention({ ...base, date: null, firstSeen: '2026-11-25T02:00:00Z', status: 'active' }, '2026-12-02'), {
+    days: 7, startDay: '2026-11-25', endDay: '2026-12-02', fromDate: false,
+  });
 });

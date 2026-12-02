@@ -61,3 +61,25 @@ export interface ReviewEvent {
   type: ReviewEventType; severity: 'high' | 'warn' | 'normal'; createdAt: string; readAt: string | null;
   payload: Record<string, any>;
 }
+
+const beijingDayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
+function beijingDayOf(value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))) return value;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : beijingDayFormat.format(new Date(ms));
+}
+export function reviewRetention(
+  entry: Pick<ReviewEntry, 'date' | 'firstSeen' | 'lastSeen' | 'capturedAt' | 'status' | 'removedAt' | 'missingSince'>,
+  today: string,
+): { days: number; startDay: string; endDay: string; fromDate: boolean } | null {
+  const dated = beijingDayOf(entry.date);
+  const startDay = dated || beijingDayOf(entry.firstSeen) || beijingDayOf(entry.capturedAt);
+  if (!startDay) return null;
+  const endDay = entry.status === 'removed'
+    ? (beijingDayOf(entry.removedAt) || beijingDayOf(entry.missingSince) || beijingDayOf(entry.lastSeen) || beijingDayOf(entry.capturedAt) || beijingDayOf(today))
+    : beijingDayOf(today);
+  if (!endDay) return null;
+  const diff = Math.round((Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86400000);
+  return { days: Math.max(1, diff), startDay, endDay, fromDate: Boolean(dated) };
+}
