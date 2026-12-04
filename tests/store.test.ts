@@ -157,6 +157,51 @@ test('existing SQLite database gains market without losing added products or his
     assert.equal(store.products().find(p => p.asin === 'B0GDXV2KJ4')?.title, 'User product');
   } finally { store.close(); rmSync(dir, { recursive: true }); }
 });
+test('price summaries backfill legacy offer lines and track edits without changing the evidence', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'asin-price-summaries-'));
+  const file = path.join(dir, 'old.sqlite');
+  const asin = 'B0GDXV2KJ4';
+  const yesterday = '2026-10-01', today = '2026-10-02';
+  const coupon = {
+    ...failedObservation(asin, '10001', '', 'complete', `${yesterday}T01:00:00Z`),
+    activity: 'active', priceCents: 10000, couponText: '10% Coupon · 35% Coupon', error: null,
+    raw: { title: 'Full original product page', couponTexts: ['10% Coupon', '35% Coupon'] },
+    evidence: { image: 'evidence.jpg', warning: null, sources: {}, ocr: [{ text: 'Original OCR' }] },
+  };
+  const old = new DatabaseSync(file);
+  old.exec(`
+    CREATE TABLE products (asin TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', image TEXT,
+      active INTEGER NOT NULL DEFAULT 1, removed INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+    CREATE TABLE observations (id INTEGER PRIMARY KEY, asin TEXT NOT NULL, day TEXT NOT NULL, capturedAt TEXT NOT NULL,
+      status TEXT NOT NULL, runId INTEGER, payload TEXT NOT NULL);
+  `);
+  old.prepare('INSERT INTO products(asin,createdAt) VALUES (?,?)').run(asin, yesterday);
+  old.prepare("INSERT INTO observations VALUES (1,?,?,?,'complete',NULL,?)").run(asin, yesterday, coupon.capturedAt, JSON.stringify(coupon));
+  old.close();
+  const store = new Store(file);
+  try {
+    const full = store.daily(yesterday, today)[0];
+    const summary = store.daily(yesterday, today, [asin], 'summary')[0];
+    assert.equal(displayPrice(full.lowestPrice!).cents, 6500);
+    assert.deepEqual(displayPrice(summary.lowestPrice!), displayPrice(full.lowestPrice!));
+    assert.equal(summary.lowestPrice?.raw?.title, undefined);
+    assert.equal(summary.lowestPrice?.evidence?.ocr, undefined);
+    assert.deepEqual(store.observations(asin, yesterday)[0].raw, coupon.raw);
+    assert.deepEqual(store.observations(asin, yesterday)[0].evidence, coupon.evidence);
+    assert.deepEqual(store.dashboardRevisions(yesterday, today, today), { catalog: 0, today: 0, history: 0 });
+
+    const corrected = { ...coupon, activity: 'none', raw: null, priceCents: 7500 };
+    store.db.prepare('UPDATE observations SET payload=? WHERE id=1').run(JSON.stringify(corrected));
+    assert.equal(store.daily(yesterday, today, undefined, 'summary')[0].lowestPrice?.priceCents, 7500);
+    const fresh = store.saveObservation({ ...failedObservation(asin, '10001', '', 'complete', `${today}T01:00:00Z`), error: null, priceCents: 8000, activity: 'none' });
+    assert.equal(store.daily(today, today, undefined, 'summary')[0].latest.id, fresh.id);
+    store.updateProduct(asin, { title: 'Updated title' });
+    assert.deepEqual(store.dashboardRevisions(yesterday, today, today), { catalog: 1, today: 1, history: 1 });
+    store.db.prepare('DELETE FROM observations WHERE id=1').run();
+    assert.deepEqual(store.daily(yesterday, yesterday, undefined, 'summary'), []);
+    assert.equal(store.dashboardRevisions(yesterday, today, today).history, 2);
+  } finally { store.close(); rmSync(dir, { recursive: true }); }
+});
 test('legacy daily scheduled runs migrate to distinct slots without losing the old claim', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'asin-schedule-')); const file = path.join(dir, 'old.sqlite');
   const old = new DatabaseSync(file);

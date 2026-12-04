@@ -35,6 +35,7 @@ export class ReviewStore {
       CREATE UNIQUE INDEX IF NOT EXISTS one_review_run ON review_runs((1)) WHERE status IN ('running','paused');
       CREATE TABLE IF NOT EXISTS review_entries (asin TEXT NOT NULL, reviewId TEXT NOT NULL, firstSeen TEXT NOT NULL, lastSeen TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(asin,reviewId));
       CREATE TABLE IF NOT EXISTS review_captures (id INTEGER PRIMARY KEY, asin TEXT NOT NULL, reviewId TEXT NOT NULL, runId INTEGER NOT NULL REFERENCES review_runs(id), capturedAt TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(runId,reviewId));
+      CREATE INDEX IF NOT EXISTS review_captures_lookup ON review_captures(asin, reviewId, capturedAt DESC, id DESC);
       CREATE TABLE IF NOT EXISTS review_snapshots (runId INTEGER PRIMARY KEY REFERENCES review_runs(id), asin TEXT NOT NULL, day TEXT NOT NULL, capturedAt TEXT NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS review_snapshot_asin ON review_snapshots(asin,capturedAt);`);
     const columns = new Set(db.prepare('PRAGMA table_info(review_targets)').all().map(row => String(row.name)));

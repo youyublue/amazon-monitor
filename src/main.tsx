@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Dashboard, DailyCell, Market, Observation, Product, Settings } from '../shared/types';
+import type { Dashboard, DashboardStatus, DailyCell, Market, Observation, Product, Settings } from '../shared/types';
 import { observedPromotionTypes, promotionLabels } from '../shared/promotions';
 import { displayPrice, promotionColorType } from '../shared/pricing';
 import { bestEstimatedOffer } from '../shared/discounts';
@@ -16,7 +16,7 @@ import { LogisticsPanel } from './logistics';
 import { OffsitePanel } from './offsite';
 import { isSalesChannel, type SalesChannel } from '../shared/sales';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
-import { mergeTodayRefresh } from '../shared/dashboard-refresh';
+import { catalogVersion, dashboardRefresh, mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, productGroups, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
 import './style.css';
@@ -46,8 +46,8 @@ const detectedMarkets = (text: string, fallback: Market = 'US') => {
   }
   return [...counts];
 };
-async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function api<T = unknown>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { method, signal, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await response.json();
   if (response.status === 401 && data.login) { location.href = '/login'; throw new Error(data.error); }
   if (!response.ok) throw new Error(data.error || '请求失败，请重试'); return data;
@@ -126,7 +126,10 @@ function App() {
       pending = true;
       try {
         const result = await api<{ account: AccountAccess; reviewUnread: number }>('/api/account');
-        if (!disposed) { setSession(result); setSessionError(''); }
+        if (!disposed) {
+          setSession(current => JSON.stringify(current) === JSON.stringify(result) ? current : result);
+          setSessionError('');
+        }
       } catch (e) {
         if (!disposed) setSessionError((e as Error).message);
       } finally { pending = false; }
@@ -143,6 +146,9 @@ function App() {
   const [salesMarket, setSalesMarket] = useState<SalesChannel>(() => { try { const saved = localStorage.getItem('asin-diary:sales-site'); return isSalesChannel(saved) ? saved : 'US'; } catch { return 'US'; } }); const [passwordOpen, setPasswordOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<{ asin: string; reviewId: string | null; nonce: number } | null>(null);
   const [data, setData] = useState<Dashboard | null>(null);
+  const [monitorStatus, setMonitorStatus] = useState<DashboardStatus | null>(null);
+  const [catalog, setCatalog] = useState<Product[] | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
   const [from, setFrom] = useState(shift(today(), -29)); const [to, setTo] = useState(today());
   const [search, setSearch] = useState(''); const [archived, setArchived] = useState(false);
   const [dialog, setDialog] = useState<'add' | 'manage' | 'settings' | null>(null);
@@ -165,30 +171,84 @@ function App() {
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0); const scrollRef = useRef<HTMLDivElement>(null); const scrollKey = useRef('');
   const query = `from=${from}&to=${to}&archived=${archived}`;
-  const dataRef = useRef<Dashboard | null>(null);
+  const dataRef = useRef<{ query: string; value: Dashboard; loadedAt: number; revision: number } | null>(null);
+  const catalogRef = useRef<{ archived: boolean; version: string | null } | null>(null);
+  const watchPrices = view === 'overview' && !aliOpen;
+  const watchCatalog = view === 'overview' || dialog === 'manage' || dialog === 'add';
+  const settingsOpen = dialog === 'settings';
   useEffect(() => {
     if (!overviewAllowed) {
       dataRef.current = null;
+      catalogRef.current = null;
       setData(null);
+      setCatalog(null);
+      setMonitorStatus(null);
+      setDashboardError('');
       setDialog(null);
       setHistory(null);
       setTableFocused(false);
       return;
     }
-    // Full load on open, range change, after an action and every 5 minutes; polls in between fetch today only.
-    let disposed = false; let pending = false; let lastFull = 0;
-    const load = async (full: boolean): Promise<void> => {
-      const day = today();
-      const result = await api<Dashboard>(full ? `/api/dashboard?${query}` : `/api/dashboard?from=${day}&to=${day}&archived=${archived}`);
-      if (disposed) return;
-      const next = full ? result : mergeTodayRefresh(dataRef.current, result, { from, to });
-      if (!next) return load(true);
-      if (full) lastFull = Date.now();
-      dataRef.current = next; setData(next); setError('');
+    if (!watchCatalog && !settingsOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    const receiveStatus = (next: DashboardStatus, products?: Product[]) => {
+      setMonitorStatus(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+      if (settingsOpen) setSettings(draft => draft ?? { ...next.settings });
+      if (!products) return;
+      const version = catalogVersion(next);
+      if (version && catalogRef.current?.archived === archived && catalogRef.current.version === version) return;
+      catalogRef.current = { archived, version };
+      setCatalog(products);
     };
-    const refresh = async () => { if (pending) return; pending = true; try { await load(!lastFull || Date.now() - lastFull > 5 * 60000); } catch (e) { if (!disposed) setError((e as Error).message); } finally { pending = false; } };
-    void refresh(); const interval = setInterval(refresh, 4000); return () => { disposed = true; clearInterval(interval); };
-  }, [query, revision, overviewAllowed]);
+    const load = async (full: boolean, day = today()): Promise<void> => {
+      const search = full ? query : `from=${day}&to=${day}&archived=${archived}`;
+      const result = await api<Dashboard>(`/api/dashboard?${search}`, 'GET', undefined, signal);
+      if (signal.aborted) return;
+      const current = dataRef.current;
+      const next = full ? result : mergeTodayRefresh(current?.value ?? null, result, { from, to });
+      if (!next) return load(true);
+      const { products, days, cells, ...status } = result;
+      receiveStatus(status, products);
+      dataRef.current = { query, value: next, loadedAt: full ? Date.now() : current!.loadedAt, revision };
+      setData(next);
+    };
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const current = dataRef.current;
+        if (watchPrices && current?.query !== query) {
+          await load(true);
+        } else if (watchPrices && current && !current.value.revisions) {
+          // The old backend only supports price snapshots.
+          await load(current.revision !== revision || Date.now() - current.loadedAt > 5 * 60000);
+        } else {
+          const knownCatalog = catalogRef.current?.archived === archived ? catalogRef.current.version : null;
+          const catalogQuery = watchCatalog ? `&catalog=${encodeURIComponent(knownCatalog ?? '')}` : '';
+          const { products, ...status } = await api<DashboardStatus & { products?: Product[] }>(`/api/dashboard/status?${query}${catalogQuery}`, 'GET', undefined, signal);
+          if (signal.aborted) return;
+          const refreshPrices = watchPrices && current ? dashboardRefresh(current.value, status, { from, to }) : null;
+          if (refreshPrices) await load(refreshPrices === 'full', status.today);
+          else receiveStatus(status, products);
+        }
+        if (!signal.aborted) setDashboardError('');
+      } catch (e) {
+        if (!signal.aborted) setDashboardError((e as Error).message);
+      } finally { pending = false; }
+    };
+    void refresh();
+    const interval = setInterval(refresh, 4000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      controller.abort();
+    };
+  }, [query, from, to, archived, revision, overviewAllowed, watchPrices, watchCatalog, settingsOpen]);
   useEffect(() => { const key = `${from}:${to}:${newestFirst}`; if (data && scrollRef.current && scrollKey.current !== key) { scrollRef.current.scrollLeft = newestFirst ? 0 : scrollRef.current.scrollWidth; scrollKey.current = key; } }, [data, from, to, newestFirst]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
@@ -204,24 +264,25 @@ function App() {
   async function action(fn: () => Promise<unknown>, success = '') {
     setBusy(true); setError(''); try { await fn(); setRevision(v => v + 1); if (success) setNotice(success); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   }
-  const cellMap = useMemo(() => new Map(data?.cells.map(c => [`${c.asin}:${c.day}`, c]) || []), [data]);
-  const searched = data?.products.filter(p => `${p.asin} ${p.title} ${p.note} ${p.brand || ''}`.toLowerCase().includes(search.toLowerCase())) || [];
+  const cells = data?.cells;
+  const cellMap = useMemo(() => new Map(cells?.map(c => [`${c.asin}:${c.day}`, c]) || []), [cells]);
+  const searched = catalog?.filter(p => `${p.asin} ${p.title} ${p.note} ${p.brand || ''}`.toLowerCase().includes(search.toLowerCase())) || [];
   const table = tableProducts(searched, market, side);
   const brandOptions = [...new Map(table.filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand])).values()].sort((a, b) => a.localeCompare(b));
-  const allBrands = [...new Map((data?.products || []).filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand])).values()].sort((a, b) => a.localeCompare(b));
+  const allBrands = [...new Map((catalog || []).filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand])).values()].sort((a, b) => a.localeCompare(b));
   const rankOn = (asin: string, day: string) => roboticRank(cellMap.get(`${asin}:${day}`)?.selected?.bsrRanks)?.rank ?? null;
   const filtered = filterProducts(table, { group: 'all', brand });
   const products = sort === 'bsr' ? sortByRoboticRank(filtered, asin => rankOn(asin, to)) : filtered;
   const shownDays = newestFirst ? [...(data?.days || [])].reverse() : data?.days || [];
-  const marketCount = (m: Market) => (data?.products || []).filter(p => p.market === m).length;
+  const marketCount = (m: Market) => (catalog || []).filter(p => p.market === m).length;
   const sideCount = (value: TableSide) => tableProducts(searched, market, value).length;
-  const groups = productGroups(data?.products || [], market);
-  const allGroups = [...new Set(markets.flatMap(m => productGroups(data?.products || [], m)))];
-  useEffect(() => { if (data && side.startsWith('group:') && !groups.includes(side.slice(6))) setSide('own'); }, [data, market, side, groups.join('|')]);
+  const groups = productGroups(catalog || [], market);
+  const allGroups = [...new Set(markets.flatMap(m => productGroups(catalog || [], m)))];
+  useEffect(() => { if (catalog && side.startsWith('group:') && !groups.includes(side.slice(6))) setSide('own'); }, [catalog, market, side, groups.join('|')]);
   const sideLabel = (value: TableSide) => value === 'own' ? '我方' : value === 'competitor' ? '竞品' : value.slice(6);
-  const activeProducts = data?.products.filter(p => !p.removed && p.active) || [];
+  const activeProducts = catalog?.filter(p => !p.removed && p.active) || [];
   const marketProducts = activeProducts.filter(p => p.market === market);
-  const run = data?.run; const last = run || data?.lastRun;
+  const run = monitorStatus?.run; const last = run || monitorStatus?.lastRun;
   const pausedAsin = run?.status === 'paused' ? run.asins[run.nextIndex] : undefined;
   const pendingDeferredAsins = run?.deferredAsins?.filter(asin => run.asins.indexOf(asin) >= run.nextIndex) || [];
   // Collection settings (and the LingXing config in them) are for the super admin only.
@@ -232,20 +293,26 @@ function App() {
     setMenu({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - 220, innerWidth - 228)) });
   };
   const fromMenu = (fn: () => void) => () => { setMenu(null); fn(); };
-  const collectorNeedsRestart = run?.pauseReason === 'verification' && data?.collectorVerificationVersion !== 3;
+  const collectorNeedsRestart = run?.pauseReason === 'verification' && monitorStatus?.collectorVerificationVersion !== 3;
   // The page was updated but the background program still runs an older version.
-  const backendOutdated = collectorNeedsRestart || Boolean(data && (data.reviewEventsVersion !== 2 || data.settings.priceIntervalHours == null || data.queueDeferralVersion !== 2 || data.checkoutDetectionVersion !== 1 || data.dailyLowestPriceVersion !== 1 || data.brandVersion !== 2 || data.marketsVersion !== 1 || data.germanVisibleVersion !== 1));
+  const backendOutdated = collectorNeedsRestart || Boolean(monitorStatus && (monitorStatus.reviewEventsVersion !== 2 || monitorStatus.settings.priceIntervalHours == null || monitorStatus.queueDeferralVersion !== 2 || monitorStatus.checkoutDetectionVersion !== 1 || monitorStatus.dailyLowestPriceVersion !== 1 || monitorStatus.brandVersion !== 2 || monitorStatus.marketsVersion !== 1 || monitorStatus.germanVisibleVersion !== 1));
   const currentBrowserStatus = browserStatus && browserStatus.runId === run?.id && browserStatus.asin === pausedAsin ? browserStatus : null;
-  const pausedProduct = data?.products.find(p => p.asin === pausedAsin);
+  const pausedProduct = catalog?.find(p => p.asin === pausedAsin);
   const verificationReady = Boolean(currentBrowserStatus?.open && currentBrowserStatus.visible && currentBrowserStatus.pages.some(page => page.state === 'product' && page.asin === pausedAsin));
-  const retryAsins = data?.retryAsins || [];
+  const retryAsins = monitorStatus?.retryAsins || [];
   // On phones each product shows the two newest days of the range.
   const recentDays = (data?.days || []).filter(d => d <= to).slice(-2);
   const previous = (asin: string, day: string): DailyCell | null => {
     const cells = (data?.cells || []).filter(c => c.asin === asin && c.day < day && c.selected).sort((a, b) => b.day.localeCompare(a.day));
     return cells[0] || null;
   };
-  const openSettings = () => { if (data) { setSettings({ ...data.settings }); setReviewTimesText(null); setReviewMarketTimesText({}); setDialog('settings'); } };
+  const openSettings = () => {
+    setError('');
+    setSettings(null);
+    setReviewTimesText(null);
+    setReviewMarketTimesText({});
+    setDialog('settings');
+  };
   const openAdd = (fromManage: boolean) => { setInput(''); setError(''); setAddMarket(market); setAddBrand(''); setCustomBrand(false); setAddFromManage(fromManage); setDialog('add'); };
   const closeAdd = () => { setError(''); setDialog(addFromManage ? 'manage' : null); };
   const inspect = (product: Product, day: string) => setHistory({ product, day });
@@ -271,7 +338,7 @@ function App() {
       <p className="product-title" title={p.title}>{p.title || p.note || '等待首次采集商品名'}</p>
       {o && <div className="product-stats">★ <b>{o.rating?.toFixed(1) ?? '—'}</b> · <b>{o.ratingsCount == null ? '—' : `${o.ratingsApproximate ? '约' : ''}${o.ratingsCount.toLocaleString()}`}</b> 评{rank ? <> · BSR <b>#{rank.rank.toLocaleString()}</b></> : null}</div>}
       {(p.removed || !p.active) && <span className="tiny-status">{p.removed ? '已移除 · 历史保留' : p.note || '已暂停'}</span>}
-      <button className="product-update perm-collect" type="button" aria-label={`只更新 ${p.asin}`} title={p.removed ? '已移除商品不能采集' : !p.active ? '已暂停商品不能采集' : run || data?.reviewBusy ? '当前采集任务结束后可单独更新' : `只采集 ${p.asin}`} disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !p.active || p.removed} onClick={() => action(() => api('/api/runs', 'POST', { asins: [p.asin] }), `已开始单独更新 ${p.asin}`)}>单独更新</button></div></div></th>;
+      <button className="product-update perm-collect" type="button" aria-label={`只更新 ${p.asin}`} title={p.removed ? '已移除商品不能采集' : !p.active ? '已暂停商品不能采集' : run || monitorStatus?.reviewBusy ? '当前采集任务结束后可单独更新' : `只采集 ${p.asin}`} disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !p.active || p.removed} onClick={() => action(() => api('/api/runs', 'POST', { asins: [p.asin] }), `已开始单独更新 ${p.asin}`)}>单独更新</button></div></div></th>;
   }
   // Compact cells only spell out what changed since the previous day; the detailed view shows every field.
   function dailyCell(product: Product, day: string) {
@@ -327,18 +394,18 @@ function App() {
   // Buttons for what this account may not do are hidden (the server refuses them anyway).
   const denied = account ? (Object.entries(account.permissions) as [string, boolean][]).filter(([, on]) => !on).map(([key]) => ` no-${key}`).join('') : '';
   const nextRun = (() => {
-    if (!data) return null;
-    const every = (data.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${data.settings.priceIntervalHours} 小时`;
-    if (!data.settings.enabled) return { text: '自动采集已关闭', title: '可在“采集设置”中开启' };
+    if (!monitorStatus) return null;
+    const every = (monitorStatus.settings.priceIntervalHours || 24) === 24 ? '每天一次' : `每 ${monitorStatus.settings.priceIntervalHours} 小时`;
+    if (!monitorStatus.settings.enabled) return { text: '自动采集已关闭', title: '可在“采集设置”中开启' };
     if (run?.status === 'running') return { text: '正在采集', title: `价格巡检${every}` };
     if (run?.status === 'paused') return { text: '采集已暂停', title: `价格巡检${every}` };
-    const next = nextPriceSlot(new Date(clock), data.settings.time, data.settings.priceIntervalHours || 24);
+    const next = nextPriceSlot(new Date(clock), monitorStatus.settings.time, monitorStatus.settings.priceIntervalHours || 24);
     const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(next) !== today();
     return { text: `下次巡检 ${tomorrow ? '明天 ' : ''}${clockTime(next.toISOString())}`, title: `${countdownText(next.getTime() - clock)} · 价格巡检${every} · 北京时间 · 服务 Mac 保持运行时执行` };
   })();
   const failed = !run && last ? last.failures : 0;
   // Under the title: the products the last run could not collect, by site; each opens that day's record (with the reason).
-  const failedProducts = (data?.products || []).filter(p => retryAsins.includes(p.asin));
+  const failedProducts = (catalog || []).filter(p => retryAsins.includes(p.asin));
   const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { setMarket(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
@@ -359,7 +426,7 @@ function App() {
     </header>
     {menu && <><div className="menu-backdrop" onClick={() => setMenu(null)}/><div className="settings-menu" role="menu" style={{ top: menu.top, left: menu.left }}>
       {account && <div className="menu-who">{`${account.username} · ${account.roleLabel}`}</div>}
-      {overviewAllowed && <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{data?.products.filter(p => !p.removed).length ?? '—'}</span></button>}
+      {overviewAllowed && <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{catalog?.filter(p => !p.removed).length ?? '—'}</span></button>}
       {isSuperAdmin && <button role="menuitem" onClick={fromMenu(openSettings)}>采集设置</button>}
       {canManageAccounts && <button role="menuitem" className={view === 'accounts' ? 'selected' : ''} onClick={fromMenu(() => setView('accounts'))}>账号管理</button>}
       {account && !account.local && <><hr/><button role="menuitem" onClick={fromMenu(() => setPasswordOpen(true))}>修改密码</button><button role="menuitem" onClick={fromMenu(async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; })}>退出登录</button></>}
@@ -371,12 +438,12 @@ function App() {
         : view === 'reviews' ? <ReviewPanel focus={reviewFocus}/> : view === 'sales' ? <SalesPanel market={salesMarket} onMarket={setSalesMarket}/> : view === 'offsite' ? <OffsitePanel permissions={account?.permissions}/> : view === 'logistics' ? <LogisticsPanel permissions={account?.permissions}/> : view === 'accounts' && canManageAccounts ? <AccountsPanel onAccessChange={refreshSession}/> : <div className="content">
         <div className="page-heading"><div><h1>前台监控</h1>{(nextRun || finding) && <p className="finding">{nextRun && <span className="next-run" title={nextRun.title}>{nextRun.text}</span>}{nextRun && finding ? ' · ' : ''}{finding}</p>}</div>
           {!aliOpen && <div className="heading-actions">
-            {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(data?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
+            {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(monitorStatus?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
             <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>
-            <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || !marketProducts.length} title={`依次采集${marketConfig[market].label}所有监控中的 ASIN（${marketProducts.length} 个）`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketConfig[market].label}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${marketConfig[market].shortLabel}`}</button>
+            <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !marketProducts.length} title={`依次采集${marketConfig[market].label}所有监控中的 ASIN（${marketProducts.length} 个）`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketConfig[market].label}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${marketConfig[market].shortLabel}`}</button>
           </div>}</div>
-        {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')} aria-label="关闭错误提示">×</button></div>}
-        <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{marketCount(m)}</span></button>)}<button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button></nav>
+        {(error || dashboardError) && <div className="alert" role="alert">{error || dashboardError}<button onClick={() => { setError(''); setDashboardError(''); }} aria-label="关闭错误提示">×</button></div>}
+        <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{catalog ? marketCount(m) : '—'}</span></button>)}<button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button></nav>
         {aliOpen ? <AliExpressPanel superAdmin={isSuperAdmin}/> : <>
         {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}>
           <div className="run-info">
@@ -441,12 +508,14 @@ function App() {
       </form>
     </Modal>}
     {overviewAllowed && dialog === 'manage' && <Modal title="关注清单" close={() => setDialog(null)} wide>
-      <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {data?.products.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {data?.products.filter(p => !p.removed && !p.active && p.market === market).length ?? 0}</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
+      <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {catalog?.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {catalog?.filter(p => !p.removed && !p.active && p.market === market).length ?? 0}</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
       <div className="row-between manage-options"><span/><label className="check-label"><input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)}/>显示已移除</label></div>
-      <div className="manage-list">{data?.products.filter(p => p.market === market).map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
-      {error && <p className="error">{error}</p>}
+      <div className="manage-list">{catalog?.filter(p => p.market === market).map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
+      {(error || dashboardError) && <p className="error">{error || dashboardError}</p>}
     </Modal>}
-    {dialog === 'settings' && settings && isSuperAdmin && <Modal title="采集设置" close={() => setDialog(null)}><form onSubmit={async e => { e.preventDefault(); if (await action(() => api('/api/settings', 'PUT', settings), '设置已保存')) setDialog(null); }}>{markets.map(m => <label className="field-label" key={m}>{marketConfig[m].label}配送邮编<input value={settings.zips?.[m] ?? ''} required pattern={marketConfig[m].zipPattern.source.replace(/^\^|\$$/g, '')} aria-label={`${marketConfig[m].label}配送邮编`} onChange={e => setSettings({ ...settings, zips: { ...settings.zips, [m]: e.target.value } })}/><small>{marketConfig[m].zipHint}</small></label>)}<label className="field-label">评论采集时间<input value={reviewTimesText ?? settings.reviewTimes.join(', ')} required pattern="^\s*([01]\d|2[0-3]):[0-5]\d(\s*[,，、]\s*([01]\d|2[0-3]):[0-5]\d){0,3}\s*$" aria-label="评论采集时间" onChange={e => { setReviewTimesText(e.target.value); setSettings({ ...settings, reviewTimes: e.target.value.split(/[,，、\s]+/).filter(Boolean) }); }}/><small>默认北京时间，最多 4 个，用逗号分隔（建议每天 1 个，如 09:30，降低限流风险）</small></label><label className="field-label">同站评论商品间隔<select aria-label="同站评论商品间隔" value={settings.reviewGapMinutes ?? 20} onChange={e => setSettings({ ...settings, reviewGapMinutes: Number(e.target.value) })}><option value={20}>约 20 分钟（随机 15–25 分，推荐）</option><option value={30}>约 30 分钟（随机 22.5–37.5 分）</option><option value={45}>约 45 分钟（随机 34–56 分）</option><option value={60}>约 60 分钟（随机 45–75 分）</option><option value={10}>约 10 分钟（随机 7.5–12.5 分）</option><option value={0}>传统连续（30–60 秒）</option></select><small>相邻商品按 ±25% 随机错开，不同站点穿插采集，起始随机延迟 2–15 分钟</small></label><fieldset className="field-label ego-markets"><legend>按站点错开评论时间（可选，留空沿用上方默认时间）</legend>{markets.map(m => <label className="field-label" key={`review-time-${m}`} style={{ flexBasis: 'auto' }}>{marketConfig[m].shortLabel}<input value={reviewMarketTimesText[m] ?? (settings.reviewMarketTimes?.[m]?.join(', ') || '')} placeholder={settings.reviewTimes.join(', ')} pattern="^\s*([01]\d|2[0-3]):[0-5]\d(\s*[,，、]\s*([01]\d|2[0-3]):[0-5]\d){0,3}\s*$" aria-label={`${marketConfig[m].label}评论采集时间`} onChange={e => { const raw = e.target.value; setReviewMarketTimesText(prev => ({ ...prev, [m]: raw })); const parsed = raw.split(/[,，、\s]+/).filter(Boolean); const next = { ...(settings.reviewMarketTimes || {}) }; if (parsed.length) next[m] = parsed; else delete next[m]; setSettings({ ...settings, reviewMarketTimes: next }); }}/></label>)}</fieldset><label className="field-label">巡检基准时间<input type="time" value={settings.time} required onChange={e => setSettings({ ...settings, time: e.target.value })}/><small>北京时间</small></label><label className="field-label">价格巡检间隔<select value={settings.priceIntervalHours || 24} onChange={e => setSettings({ ...settings, priceIntervalHours: Number(e.target.value) as Settings['priceIntervalHours'] })}><option value={24}>每天一次</option><option value={4}>每 4 小时</option><option value={2}>每 2 小时</option><option value={1}>每 1 小时</option></select><small>只用于价格与活动</small></label><label className="check-label setting-check"><input type="checkbox" checked={settings.enabled} onChange={e => setSettings({ ...settings, enabled: e.target.checked })}/>启用自动采集</label><label className="check-label setting-check"><input type="checkbox" checked={settings.silent} onChange={e => setSettings({ ...settings, silent: e.target.checked })}/>静默采集（不弹出浏览器窗口）</label><fieldset className="field-label ego-markets"><legend>用 ego 浏览器采集价格</legend>{markets.map(m => <label className="check-label" key={m}><input type="checkbox" checked={Boolean(settings.egoMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoMarkets: e.target.checked ? [...(settings.egoMarkets || []), m] : (settings.egoMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 资料名称<input value={settings.egoProfile ?? '采集专用'} maxLength={40} aria-label="ego 资料名称" onChange={e => setSettings({ ...settings, egoProfile: e.target.value })}/><small>不要在这个资料里登录亚马逊；没勾选的站点仍用原来的 Chrome</small></label><span className="ego-legend-line">评论用 ego 采集：</span>{markets.map(m => <label className="check-label" key={`review-${m}`}><input type="checkbox" checked={Boolean(settings.egoReviewMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoReviewMarkets: e.target.checked ? [...(settings.egoReviewMarkets || []), m] : (settings.egoReviewMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 评论资料名称<input value={settings.egoReviewProfile ?? '星图评论'} maxLength={40} aria-label="ego 评论资料名称" onChange={e => setSettings({ ...settings, egoReviewProfile: e.target.value })}/><small>这个资料要登录各站点的亚马逊；没勾选的站点评论仍用原来的评论浏览器</small></label></fieldset><fieldset className="field-label ego-markets"><legend>评论暂停到（亚马逊限制评论访问时用，到期次日自动恢复）</legend>{markets.map(m => <label className="field-label" key={`pause-${m}`} style={{ flexBasis: 'auto' }}>{marketConfig[m].shortLabel}{settings.reviewPausedUntil?.[m] === pauseUntilResumed ? <span className="ego-legend-line">暂停中，等手动恢复</span> : <input type="date" value={settings.reviewPausedUntil?.[m] ?? ''} min={today()} max="2099-12-30" aria-label={`${marketConfig[m].label}评论暂停到`} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.value } })}/>}<label className="check-label"><input type="checkbox" checked={settings.reviewPausedUntil?.[m] === pauseUntilResumed} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.checked ? pauseUntilResumed : '' } })}/>暂停到手动恢复</label></label>)}</fieldset>{run && <p className="warning-text">请先结束当前采集任务，再修改设置。</p>}{error && <p className="error">{error}</p>}<div className="modal-actions"><button className="button" type="button" onClick={() => action(() => api('/api/browser/open', 'POST'))}>打开采集浏览器</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(data?.reviewBusy) || data?.settings.priceIntervalHours == null} title={data?.settings.priceIntervalHours == null ? "后台服务重启后可保存巡检间隔" : undefined}>保存设置</button></div></form><SalesSettings/></Modal>}
+    {dialog === 'settings' && isSuperAdmin && <Modal title="采集设置" close={() => setDialog(null)}>
+      {settings ? <><form onSubmit={async e => { e.preventDefault(); if (await action(() => api('/api/settings', 'PUT', settings), '设置已保存')) setDialog(null); }}>{markets.map(m => <label className="field-label" key={m}>{marketConfig[m].label}配送邮编<input value={settings.zips?.[m] ?? ''} required pattern={marketConfig[m].zipPattern.source.replace(/^\^|\$$/g, '')} aria-label={`${marketConfig[m].label}配送邮编`} onChange={e => setSettings({ ...settings, zips: { ...settings.zips, [m]: e.target.value } })}/><small>{marketConfig[m].zipHint}</small></label>)}<label className="field-label">评论采集时间<input value={reviewTimesText ?? settings.reviewTimes.join(', ')} required pattern="^\s*([01]\d|2[0-3]):[0-5]\d(\s*[,，、]\s*([01]\d|2[0-3]):[0-5]\d){0,3}\s*$" aria-label="评论采集时间" onChange={e => { setReviewTimesText(e.target.value); setSettings({ ...settings, reviewTimes: e.target.value.split(/[,，、\s]+/).filter(Boolean) }); }}/><small>默认北京时间，最多 4 个，用逗号分隔（建议每天 1 个，如 09:30，降低限流风险）</small></label><label className="field-label">同站评论商品间隔<select aria-label="同站评论商品间隔" value={settings.reviewGapMinutes ?? 20} onChange={e => setSettings({ ...settings, reviewGapMinutes: Number(e.target.value) })}><option value={20}>约 20 分钟（随机 15–25 分，推荐）</option><option value={30}>约 30 分钟（随机 22.5–37.5 分）</option><option value={45}>约 45 分钟（随机 34–56 分）</option><option value={60}>约 60 分钟（随机 45–75 分）</option><option value={10}>约 10 分钟（随机 7.5–12.5 分）</option><option value={0}>传统连续（30–60 秒）</option></select><small>相邻商品按 ±25% 随机错开，不同站点穿插采集，起始随机延迟 2–15 分钟</small></label><fieldset className="field-label ego-markets"><legend>按站点错开评论时间（可选，留空沿用上方默认时间）</legend>{markets.map(m => <label className="field-label" key={`review-time-${m}`} style={{ flexBasis: 'auto' }}>{marketConfig[m].shortLabel}<input value={reviewMarketTimesText[m] ?? (settings.reviewMarketTimes?.[m]?.join(', ') || '')} placeholder={settings.reviewTimes.join(', ')} pattern="^\s*([01]\d|2[0-3]):[0-5]\d(\s*[,，、]\s*([01]\d|2[0-3]):[0-5]\d){0,3}\s*$" aria-label={`${marketConfig[m].label}评论采集时间`} onChange={e => { const raw = e.target.value; setReviewMarketTimesText(prev => ({ ...prev, [m]: raw })); const parsed = raw.split(/[,，、\s]+/).filter(Boolean); const next = { ...(settings.reviewMarketTimes || {}) }; if (parsed.length) next[m] = parsed; else delete next[m]; setSettings({ ...settings, reviewMarketTimes: next }); }}/></label>)}</fieldset><label className="field-label">巡检基准时间<input type="time" value={settings.time} required onChange={e => setSettings({ ...settings, time: e.target.value })}/><small>北京时间</small></label><label className="field-label">价格巡检间隔<select value={settings.priceIntervalHours || 24} onChange={e => setSettings({ ...settings, priceIntervalHours: Number(e.target.value) as Settings['priceIntervalHours'] })}><option value={24}>每天一次</option><option value={4}>每 4 小时</option><option value={2}>每 2 小时</option><option value={1}>每 1 小时</option></select><small>只用于价格与活动</small></label><label className="check-label setting-check"><input type="checkbox" checked={settings.enabled} onChange={e => setSettings({ ...settings, enabled: e.target.checked })}/>启用自动采集</label><label className="check-label setting-check"><input type="checkbox" checked={settings.silent} onChange={e => setSettings({ ...settings, silent: e.target.checked })}/>静默采集（不弹出浏览器窗口）</label><fieldset className="field-label ego-markets"><legend>用 ego 浏览器采集价格</legend>{markets.map(m => <label className="check-label" key={m}><input type="checkbox" checked={Boolean(settings.egoMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoMarkets: e.target.checked ? [...(settings.egoMarkets || []), m] : (settings.egoMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 资料名称<input value={settings.egoProfile ?? '采集专用'} maxLength={40} aria-label="ego 资料名称" onChange={e => setSettings({ ...settings, egoProfile: e.target.value })}/><small>不要在这个资料里登录亚马逊；没勾选的站点仍用原来的 Chrome</small></label><span className="ego-legend-line">评论用 ego 采集：</span>{markets.map(m => <label className="check-label" key={`review-${m}`}><input type="checkbox" checked={Boolean(settings.egoReviewMarkets?.includes(m))} onChange={e => setSettings({ ...settings, egoReviewMarkets: e.target.checked ? [...(settings.egoReviewMarkets || []), m] : (settings.egoReviewMarkets || []).filter(x => x !== m) })}/>{marketConfig[m].shortLabel}</label>)}<label className="field-label">ego 评论资料名称<input value={settings.egoReviewProfile ?? '星图评论'} maxLength={40} aria-label="ego 评论资料名称" onChange={e => setSettings({ ...settings, egoReviewProfile: e.target.value })}/><small>这个资料要登录各站点的亚马逊；没勾选的站点评论仍用原来的评论浏览器</small></label></fieldset><fieldset className="field-label ego-markets"><legend>评论暂停到（亚马逊限制评论访问时用，到期次日自动恢复）</legend>{markets.map(m => <label className="field-label" key={`pause-${m}`} style={{ flexBasis: 'auto' }}>{marketConfig[m].shortLabel}{settings.reviewPausedUntil?.[m] === pauseUntilResumed ? <span className="ego-legend-line">暂停中，等手动恢复</span> : <input type="date" value={settings.reviewPausedUntil?.[m] ?? ''} min={today()} max="2099-12-30" aria-label={`${marketConfig[m].label}评论暂停到`} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.value } })}/>}<label className="check-label"><input type="checkbox" checked={settings.reviewPausedUntil?.[m] === pauseUntilResumed} onChange={e => setSettings({ ...settings, reviewPausedUntil: { ...settings.reviewPausedUntil, [m]: e.target.checked ? pauseUntilResumed : '' } })}/>暂停到手动恢复</label></label>)}</fieldset>{run && <p className="warning-text">请先结束当前采集任务，再修改设置。</p>}{error && <p className="error">{error}</p>}<div className="modal-actions"><button className="button" type="button" onClick={() => action(() => api('/api/browser/open', 'POST'))}>打开采集浏览器</button><button className="button primary" disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || monitorStatus?.settings.priceIntervalHours == null} title={monitorStatus?.settings.priceIntervalHours == null ? "后台服务重启后可保存巡检间隔" : undefined}>保存设置</button></div></form><SalesSettings/></> : dashboardError ? <p className="error">{dashboardError}</p> : <div className="loading-bar" role="progressbar" aria-label="正在读取采集设置"><i/></div>}
+    </Modal>}
     <datalist id="product-groups">{allGroups.map(g => <option key={g} value={g}/>)}</datalist>
     {overviewAllowed && history && <History {...history} close={() => setHistory(null)}/>}
     {passwordOpen && account && <PasswordDialog role={account.role} close={() => setPasswordOpen(false)}/>}

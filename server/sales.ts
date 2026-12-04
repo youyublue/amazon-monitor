@@ -39,6 +39,8 @@ export function walmartMetrics(row: Record<string, unknown>): SalesMetrics {
   };
 }
 
+const salesRevisions = new WeakMap<DatabaseSync, number>();
+
 export class SalesStore {
   db: DatabaseSync;
   constructor(db: DatabaseSync) {
@@ -48,15 +50,20 @@ export class SalesStore {
     if (!db.prepare('PRAGMA table_info(sales_items)').all().some(c => c.name === 'note')) db.exec('ALTER TABLE sales_items ADD COLUMN note TEXT');
     db.exec('CREATE TABLE IF NOT EXISTS sales_stores (channel TEXT PRIMARY KEY, storeId TEXT NOT NULL, platform TEXT NOT NULL, siteLabel TEXT NOT NULL, currency TEXT NOT NULL, volume INTEGER NOT NULL DEFAULT 0)');
   }
+  private markChanged() { salesRevisions.set(this.db, (salesRevisions.get(this.db) ?? 0) + 1); }
+  // data_version also detects imports committed by another SQLite connection.
+  dataRevision() { return `${salesRevisions.get(this.db) ?? 0}:${this.db.prepare('PRAGMA data_version').get()?.data_version}`; }
   save(market: SalesChannel, asin: string, day: string, metrics: SalesMetrics, fetchedAt = new Date().toISOString()) {
     this.db.prepare('INSERT INTO sales_days(market,asin,day,fetchedAt,payload) VALUES(?,?,?,?,?) ON CONFLICT(market,asin,day) DO UPDATE SET fetchedAt=excluded.fetchedAt,payload=excluded.payload')
       .run(market, asin, day, fetchedAt, JSON.stringify(metrics));
+    this.markChanged();
   }
   hasRows(market: SalesChannel, asin: string, from: string) { return Boolean(this.db.prepare('SELECT 1 FROM sales_days WHERE market=? AND asin=? AND day>=? LIMIT 1').get(market, asin, from)); }
   hasAnyRows(market: SalesChannel, from: string) { return Boolean(this.db.prepare('SELECT 1 FROM sales_days WHERE market=? AND day>=? LIMIT 1').get(market, from)); }
   saveItem(channel: SalesChannel, key: string, item: Omit<SalesItem, 'key' | 'note'> & { note?: string | null }) {
     this.db.prepare('INSERT INTO sales_items(channel,key,label,image,url,note) VALUES(?,?,?,?,?,?) ON CONFLICT(channel,key) DO UPDATE SET label=excluded.label,image=excluded.image,url=excluded.url,note=excluded.note')
       .run(channel, key, item.label, item.image, item.url, item.note ?? null);
+    this.markChanged();
   }
   items(channel: SalesChannel): SalesItem[] {
     const text = (v: unknown) => v == null ? null : String(v);
@@ -67,6 +74,7 @@ export class SalesStore {
   saveStore(store: SalesStoreInfo, volume = 0) {
     this.db.prepare('INSERT INTO sales_stores(channel,storeId,platform,siteLabel,currency,volume) VALUES(?,?,?,?,?,?) ON CONFLICT(channel) DO UPDATE SET platform=excluded.platform,siteLabel=excluded.siteLabel,currency=excluded.currency,volume=excluded.volume')
       .run(store.channel, store.storeId, store.platform, store.siteLabel, store.currency, volume);
+    this.markChanged();
   }
   stores(): SalesStoreInfo[] {
     return this.db.prepare('SELECT * FROM sales_stores ORDER BY volume DESC, channel').all()

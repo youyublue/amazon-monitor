@@ -3,7 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import seed from '../shared/seed.json' with { type: 'json' };
+import type { DashboardStatus, Observation } from '../shared/types.ts';
+import { catalogVersion } from '../shared/dashboard-refresh.ts';
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
 import { EgoCollector, LookupRouter, MarketRouter, handedOffMessage } from './ego-collector.ts';
@@ -181,12 +184,30 @@ app.get('/api/account', (_req, res) => res.json({
   account: res.locals.accountAccess, reviewUnread: reviewEvents.unreadCount(res.locals.notificationScope),
 }));
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
-app.get('/api/dashboard', (req, res) => {
-  const { from, to, days, today } = range(req.query);
-  const compact = (o: import('../shared/types.ts').Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
-  const cells = store.daily(from, to).map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
+const dashboardGeneration = randomUUID();
+function dashboardStatus({ from, to, today }: ReturnType<typeof range>, res: express.Response): DashboardStatus {
+  const revisions = { generation: dashboardGeneration, ...store.dashboardRevisions(from, to, today) };
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
-  res.json({ products: store.products(req.query.archived === 'true'), days, today, cells, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [], reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2, checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1, brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(res.locals.notificationScope), account: res.locals.accountAccess });
+  return {
+    today, revisions, settings: store.settings(), run, lastRun, retryAsins: source ? store.failedAsins(source.id) : [],
+    reviewBusy: Boolean(reviews.activeRun() || reviewQueue.processing), collectorVerificationVersion: 3, queueDeferralVersion: 2,
+    checkoutDetectionVersion: 1, dailyLowestPriceVersion: 1, germanVisibleVersion: 1, catalogVersion: 3, marketsVersion: 1,
+    brandVersion: 2, reviewEventsVersion: 2, reviewUnread: reviewEvents.unreadCount(res.locals.notificationScope), account: res.locals.accountAccess,
+  };
+}
+app.get('/api/dashboard/status', (req, res) => {
+  const status = dashboardStatus(range(req.query), res);
+  const products = typeof req.query.catalog === 'string' && req.query.catalog !== catalogVersion(status)
+    ? store.products(req.query.archived === 'true') : undefined;
+  res.json({ ...status, products });
+});
+app.get('/api/dashboard', (req, res) => {
+  const dates = range(req.query);
+  const status = dashboardStatus(dates, res);
+  const compact = (o: Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
+  const cells = store.daily(dates.from, dates.to, undefined, 'summary')
+    .map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
+  res.json({ ...status, products: store.products(req.query.archived === 'true'), days: dates.days, cells });
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });

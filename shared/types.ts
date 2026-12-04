@@ -51,4 +51,12 @@ export interface Run {
 export interface DailyPromotion { type: PromotionType; observedAt: string; priceCents: number | null; currency: Observation['currency'] }
 export interface DailyAvailability { outOfStock: boolean; capturedAt: string; rawText: string }
 export interface DailyCell { asin: string; day: string; selected: Observation | null; lowestPrice?: Observation | null; latest: Observation; attempts: number; observedPromotions?: DailyPromotion[]; availability?: DailyAvailability | null }
-export interface Dashboard { products: Product[]; days: string[]; cells: DailyCell[]; settings: Settings; run: Run | null; lastRun: Run | null; today: string; reviewBusy?: boolean; retryAsins?: string[]; collectorVerificationVersion?: number; queueDeferralVersion?: number; checkoutDetectionVersion?: number; dailyLowestPriceVersion?: number; germanVisibleVersion?: number; catalogVersion?: number; marketsVersion?: number; brandVersion?: number; reviewEventsVersion?: number; reviewUnread?: number; account?: { username: string; role: Role; local: boolean; permissions: Permissions } | null }
+export interface DashboardRevisions { generation: string; catalog: number; today: number; history: number }
+export interface DashboardStatus {
+  settings: Settings; run: Run | null; lastRun: Run | null; today: string; revisions?: DashboardRevisions;
+  reviewBusy?: boolean; retryAsins?: string[]; collectorVerificationVersion?: number; queueDeferralVersion?: number;
+  checkoutDetectionVersion?: number; dailyLowestPriceVersion?: number; germanVisibleVersion?: number;
+  catalogVersion?: number; marketsVersion?: number; brandVersion?: number; reviewEventsVersion?: number;
+  reviewUnread?: number; account?: { username: string; role: Role; local: boolean; permissions: Permissions } | null;
+}
+export interface Dashboard extends DashboardStatus { products: Product[]; days: string[]; cells: DailyCell[] }

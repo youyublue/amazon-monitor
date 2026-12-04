@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { Product, Observation, DailyCell, Run, Settings, Market } from '../shared/types.ts';
+import type { Product, Observation, DailyCell, Run, Settings, Market, DashboardRevisions } from '../shared/types.ts';
 import { dayInShanghai, validateSettings } from './domain.ts';
 import { normalizeSettings } from './settings.ts';
 import { observedPromotionTypes } from '../shared/promotions.ts';
@@ -9,6 +9,7 @@ import { availabilitySignal } from '../shared/availability.ts';
 import { displayPrice } from '../shared/pricing.ts';
 import { brandFromByline, brandFromTitle, normalizeBrand, ownBrandFromTitle } from '../shared/catalog.ts';
 import { marketConfig } from '../shared/markets.ts';
+import { preparePriceSummaries } from './price-summaries.ts';
 
 export const defaults: Settings = { reviewTimes: ['08:00', '20:00'], reviewGapMinutes: 20, zip: '10001', deZip: '10115', zips: { US: '10001', DE: '10115', JP: '100-0001', MX: '06600' }, time: '00:00', priceIntervalHours: 2, enabled: true, silent: true, timezone: 'Asia/Shanghai' };
 const germanAsins = ['B0H4PYWXWZ', 'B0F2TF7RJP', 'B0GTP9GG42', 'B0H3Z1CSKH'];
@@ -45,6 +46,7 @@ export class Store {
       this.db.exec("DROP INDEX IF EXISTS one_scheduled_day; CREATE UNIQUE INDEX IF NOT EXISTS one_scheduled_slot ON runs(slot) WHERE kind='scheduled'");
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    preparePriceSummaries(this.db);
   }
   close() { this.db.close(); }
   settings(): Settings { const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get(); if (!row) return normalizeSettings(defaults); const stored = JSON.parse(String(row.value)); return normalizeSettings({ ...defaults, zips: undefined, ...stored }); }
@@ -165,12 +167,21 @@ export class Store {
   }
   decodeObservation(row: Record<string, unknown>): Observation { return { market: 'US', ...JSON.parse(String(row.payload)), id: Number(row.id), runId: row.runId ? Number(row.runId) : undefined }; }
   observations(asin: string, day: string) { return this.db.prepare('SELECT * FROM observations WHERE asin=? AND day=? ORDER BY capturedAt DESC,id DESC').all(asin, day).map(r => this.decodeObservation(r)); }
-  // `asins` limits the read to those products (decoding every record of a range is the slow part).
-  daily(from: string, to: string, asins?: string[]): DailyCell[] {
+  dashboardRevisions(from: string, to: string, today: string): Omit<DashboardRevisions, 'generation'> {
+    const row = this.db.prepare(`SELECT
+      (SELECT version FROM dashboard_revisions WHERE scope='catalog') AS catalog,
+      (SELECT version FROM dashboard_revisions WHERE scope=?) AS today,
+      (SELECT SUM(version) FROM dashboard_revisions WHERE scope BETWEEN ? AND ? AND scope<>?) AS history`
+    ).get(today, from, to, today)!;
+    return { catalog: Number(row.catalog ?? 0), today: Number(row.today ?? 0), history: Number(row.history ?? 0) };
+  }
+  // The summary rows omit raw evidence. Both sources use the same daily selection rules.
+  daily(from: string, to: string, asins?: string[], source: 'full' | 'summary' = 'full'): DailyCell[] {
     const groups = new Map<string, Observation[]>();
     if (asins && !asins.length) return [];
     const only = asins ? ` AND asin IN (${asins.map(() => '?').join(',')})` : '';
-    for (const row of this.db.prepare(`SELECT * FROM observations WHERE day BETWEEN ? AND ?${only} ORDER BY capturedAt DESC,id DESC`).all(from, to, ...(asins ?? []))) {
+    const table = source === 'summary' ? 'observation_summaries' : 'observations';
+    for (const row of this.db.prepare(`SELECT id,runId,payload FROM ${table} WHERE day BETWEEN ? AND ?${only} ORDER BY capturedAt DESC,id DESC`).iterate(from, to, ...(asins ?? []))) {
       const o = this.decodeObservation(row); const key = `${o.asin}:${o.day}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(o);

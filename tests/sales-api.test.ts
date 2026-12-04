@@ -99,6 +99,37 @@ test('price records are read only for the products with an alert', async () => {
     assert.deepEqual(reads, [['B0F4DKGRDN']]);
   } finally { t.close(); }
 });
+test('sales badges reuse other channels across views and refresh after relevant changes', async () => {
+  const t = await setup();
+  try {
+    const asin = 'B0F4DKGRDN';
+    t.store.addProducts([asin], { [asin]: 'DE' }, 'ILIFE');
+    const yesterday = shiftDay(localDay('DE', t.now), -1);
+    const save = (i: number, volume: number) => t.sales.save('DE', asin, shiftDay(yesterday, -i), salesMetrics({ volume }));
+    for (let i = 0; i < 29; i++) save(i, i < 3 ? 1 : 10);
+    const counts = new Map<string, number>();
+    const days = t.sales.days.bind(t.sales);
+    t.sales.days = (channel, from, to) => {
+      counts.set(channel, (counts.get(channel) ?? 0) + 1);
+      return days(channel, from, to);
+    };
+    const badge = async (market: string) => (await t.call('GET', `/api/sales?market=${market}`)).json.alertCounts.DE;
+    assert.equal(await badge('US'), 1);
+    assert.equal(await badge('JP'), 1);
+    assert.equal(counts.get('DE'), 1);
+
+    const rules = t.sales.rules();
+    t.sales.setRules({ ...rules, minBaseline: 100 });
+    assert.equal(await badge('US'), 0);
+    t.sales.setRules(rules);
+    t.store.updateProduct(asin, { productGroup: '配件' });
+    assert.equal(await badge('US'), 0);
+    t.store.updateProduct(asin, { productGroup: '' });
+    assert.equal(await badge('US'), 1);
+    for (let i = 0; i < 3; i++) save(i, 10);
+    assert.equal(await badge('US'), 0);
+  } finally { t.close(); }
+});
 
 test('stale data ends the alert window at the last refreshed day', async () => {
   const t = await setup();
