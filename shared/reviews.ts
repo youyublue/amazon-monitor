@@ -83,3 +83,16 @@ export function reviewRetention(
   const diff = Math.round((Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86400000);
   return { days: Math.max(1, diff), startDay, endDay, fromDate: Boolean(dated) };
 }
+
+export function resolveReviewSelection(
+  days: ReviewDay[],
+  snapshots: ReviewSnapshot[],
+  snapshotId: number | null,
+): { snapshot: ReviewSnapshot | null; pickedDay: string | null; options: ReviewSnapshot[] } {
+  const fromSnapshots = snapshotId == null ? undefined : snapshots.find(s => s.runId === snapshotId);
+  const fromDays = snapshotId == null ? undefined : days.find(d => d.snapshot.runId === snapshotId)?.snapshot;
+  const snapshot = fromSnapshots ?? fromDays ?? snapshots[0] ?? days[0]?.snapshot ?? null;
+  const pickedDay = snapshot?.day ?? days[0]?.day ?? null;
+  const options = snapshot && !snapshots.some(s => s.runId === snapshot.runId) ? [...snapshots, snapshot] : snapshots;
+  return { snapshot, pickedDay, options };
+}

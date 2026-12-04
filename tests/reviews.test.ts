@@ -8,7 +8,7 @@ import { Store } from '../server/store.ts';
 import { ReviewStore } from '../server/review-store.ts';
 import { ReviewQueue } from '../server/review-queue.ts';
 import { Queue } from '../server/queue.ts';
-import { reviewRetention, type ReviewEntry, type ReviewPage, type ReviewSummary } from '../shared/reviews.ts';
+import { resolveReviewSelection, reviewRetention, type ReviewEntry, type ReviewPage, type ReviewSummary } from '../shared/reviews.ts';
 
 const asin = 'B0HB8ZSCD2';
 const filters = { sort: 'recent', reviewer: 'all_reviews', star: 'all_stars', media: 'all_contents', format: null };
@@ -431,4 +431,40 @@ test('reviewRetention calculates retention days from review date to removal day 
   assert.deepEqual(reviewRetention({ ...base, date: null, firstSeen: '2026-11-25T02:00:00Z', status: 'active' }, '2026-12-02'), {
     days: 7, startDay: '2026-11-25', endDay: '2026-12-02', fromDate: false,
   });
+});
+
+test('resolveReviewSelection keeps calendar day, daily summary, and snapshot distribution synchronized', () => {
+  const snap = (runId: number, day: string, capturedAt: string) => ({ ...summary(5, 3, capturedAt), runId, day, capturedReviews: 3, coverage: 'complete' as const, latestReviewDate: '2026-12-01', latestReviewDateRaw: '', previousCapturedAt: null, ratingsDelta: 0, writtenDelta: 0, ratingOnlyDelta: 0 });
+  const s3b = snap(32, '2026-12-03', '2026-12-03T12:00:00Z');
+  const s3a = snap(31, '2026-12-03', '2026-12-03T01:30:00Z');
+  const s2 = snap(20, '2026-12-02', '2026-12-02T05:45:00Z');
+  const sOld = snap(5, '2026-09-15', '2026-09-15T05:00:00Z');
+  const snapshots = [s3b, s3a, s2];
+  const days = [
+    { day: '2026-12-03', snapshot: s3b, ratingsDelta: 0, writtenDelta: 1, ratingOnlyDelta: -1, attempts: 2 },
+    { day: '2026-12-02', snapshot: s2, ratingsDelta: 1, writtenDelta: 0, ratingOnlyDelta: 1, attempts: 1 },
+    { day: '2026-09-15', snapshot: sOld, ratingsDelta: 0, writtenDelta: 0, ratingOnlyDelta: 0, attempts: 1 },
+  ];
+
+  // Default (null): latest snapshot & day.
+  const initial = resolveReviewSelection(days, snapshots, null);
+  assert.equal(initial.snapshot?.runId, 32);
+  assert.equal(initial.pickedDay, '2026-12-03');
+  assert.equal(initial.options.length, 3);
+
+  // Picking day 2 syncs snapshot to day 2's snapshot.
+  const picked2 = resolveReviewSelection(days, snapshots, days[1].snapshot.runId);
+  assert.equal(picked2.snapshot?.runId, 20);
+  assert.equal(picked2.pickedDay, '2026-12-02');
+
+  // Picking an earlier capture on day 3 keeps pickedDay at 2026-12-03 while showing that snapshot.
+  const picked3a = resolveReviewSelection(days, snapshots, 31);
+  assert.equal(picked3a.snapshot?.runId, 31);
+  assert.equal(picked3a.pickedDay, '2026-12-03');
+
+  // Picking an older day outside the 120-snapshot window falls back to `days` and adds it to `options`.
+  const pickedOld = resolveReviewSelection(days, snapshots, 5);
+  assert.equal(pickedOld.snapshot?.runId, 5);
+  assert.equal(pickedOld.pickedDay, '2026-09-15');
+  assert.equal(pickedOld.options.some(o => o.runId === 5), true);
 });
