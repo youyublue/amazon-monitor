@@ -32,7 +32,7 @@
 .offsite-queries a b{min-width:120px}.offsite-queries a span{overflow-wrap:anywhere;color:var(--muted);font-size:13px}
 .offsite-queries i,.offsite-run-total{margin-left:auto}.offsite-history summary{cursor:pointer}
 .offsite-history li{font-size:12px}.offsite-more{margin:12px}
-.offsite-source-alert{padding:12px 16px;border-bottom:1px solid var(--rule);color:var(--text);background:var(--surface-alt,#f6f7f9);font-size:13px}
+.offsite-source-alert{padding:12px 16px;border-bottom:1px solid var(--rule);color:var(--text);background:var(--hover);font-size:13px}
 .offsite-source-alert p{margin:6px 0}
 .offsite-source-actions{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-top:8px}
 @media(max-width:680px){

@@ -19,6 +19,8 @@ import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { catalogVersion, dashboardRefresh, mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
 import { filterProducts, isOwnBrand, productGroups, roboticRank, sortByRoboticRank, tableProducts, type TableSide } from '../shared/catalog';
+import { appearanceOptions, useAppearance } from './appearance';
+import './theme.css';
 import './style.css';
 
 const money = (cents: number | null | undefined, currency: Observation['currency'] = 'USD') => cents == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(cents / 100);
@@ -106,6 +108,7 @@ function History({ product, day, close }: { product: Product; day: string; close
   </Modal>;
 }
 function App() {
+  const [appearance, chooseAppearance] = useAppearance();
   const [requestedView, setView] = useState<AppTab | 'accounts'>('overview');
   const [session, setSession] = useState<{ account: AccountAccess; reviewUnread: number } | null>(null);
   const [sessionError, setSessionError] = useState('');
@@ -429,6 +432,10 @@ function App() {
       {overviewAllowed && <button role="menuitem" onClick={fromMenu(() => setDialog('manage'))}>关注清单<span className="nav-count">{catalog?.filter(p => !p.removed).length ?? '—'}</span></button>}
       {isSuperAdmin && <button role="menuitem" onClick={fromMenu(openSettings)}>采集设置</button>}
       {canManageAccounts && <button role="menuitem" className={view === 'accounts' ? 'selected' : ''} onClick={fromMenu(() => setView('accounts'))}>账号管理</button>}
+      <hr/>
+      <div className="segmented appearance-options" role="group" aria-label="外观">
+        {appearanceOptions.map(([value, label]) => <button key={value} type="button" role="menuitemradio" aria-checked={appearance === value} className={appearance === value ? 'selected' : ''} onClick={() => chooseAppearance(value)}>{label}</button>)}
+      </div>
       {account && !account.local && <><hr/><button role="menuitem" onClick={fromMenu(() => setPasswordOpen(true))}>修改密码</button><button role="menuitem" onClick={fromMenu(async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; })}>退出登录</button></>}
     </div></>}
     {backendOutdated && <div className="restart-alert top-restart">后台程序还是旧版本，部分新功能暂不可用。请在运行服务的 Mac 上执行 ~/monitor.sh restart。</div>}

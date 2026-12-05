@@ -7,7 +7,7 @@
   background: var(--surface);
 }
 .cargo button:hover:not(:disabled) { background: var(--hover); }
-.cargo button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cargo button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .cargo button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .cargo .toolbar { margin-bottom: 14px; }
 .cargo .actions,.cargo .regionTabs,.cargo .warehouseActions,.cargo .catalogTabs {
@@ -23,10 +23,10 @@
   width: max-content;
   padding: 4px;
   display: grid;
-  background: var(--surface);
+  background: var(--surface-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 18px #10182018;
+  box-shadow: 0 8px 18px var(--shadow);
 }
 .cargo .menu button { border: 0; text-align: left; }
 .cargo .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; padding: 6px 12px; background: var(--sunken); border-radius: var(--radius); }
@@ -124,7 +124,7 @@
 .cargo .dueList { display: grid; gap: 3px; }
 .cargo .dueList button { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) minmax(0,1fr); align-items: center; gap: 6px; padding: 5px 7px; text-align: left; font-size: 12px; }
 .cargo .dueList small { overflow-wrap: anywhere; }
-.cargo .voyageTip { position: fixed; inset: auto; margin: 0; max-width: min(340px,95vw); pointer-events: none; padding: 10px 14px; background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); box-shadow: 0 6px 18px #0a142326; font-size: 13px; }
+.cargo .voyageTip { position: fixed; inset: auto; margin: 0; max-width: min(340px,95vw); pointer-events: none; padding: 10px 14px; background: var(--surface-raised); border: 1px solid var(--control); border-radius: var(--radius); box-shadow: 0 6px 18px var(--shadow); font-size: 13px; }
 .cargo .voyageTip strong,.cargo .voyageTip small,.cargo .detailBatch small { display: block; }
 .cargo .voyageTip dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 6px 0; }
 .cargo .voyageTip dt { color: var(--muted); }
@@ -136,9 +136,9 @@
 .cargo .statusTags { display: flex; gap: 4px; flex-wrap: wrap; }
 .cargo .state-awaitingClearance,.cargo .state-clearance { background: var(--warn-wash); color: var(--warn); }
 .cargo .state-listed { background: var(--pos-wash); color: var(--pos); }
-.cargo.modal { color: var(--text); width: min(640px,94vw); max-height: 89vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.cargo.modal { color: var(--text); width: min(640px,94vw); max-height: 89vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
 .cargo.modal.wide { width: min(1080px,94vw); }
-.cargo.modal::backdrop { background: #11172280; }
+.cargo.modal::backdrop { background: var(--overlay); }
 .cargo .modalHead { margin-bottom: 14px; }
 .cargo footer { justify-content: end; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .cargo form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; min-width: 0; }

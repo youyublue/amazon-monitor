@@ -1,0 +1,120 @@
+/* The same palette drives the shell, product tables and feature panels. */
+:root {
+  color-scheme: light;
+  --bg: #f2f4f7;
+  --surface: #fff;
+  --surface-raised: var(--surface);
+  --media-bg: #f6f7f9;
+  --sunken: #e8ebef;
+  --segment-selected: var(--surface);
+  --hover: #f6f7f9;
+  --control-hover: #dde1e6;
+  --today: #fafbfc;
+  --today-hover: #f1f3f6;
+  --border: #e3e6eb;
+  --rule: #eef0f3;
+  --control: #d4d7dc;
+
+  --text: #0a0a0a;
+  --text-2: #3d3d3d;
+  --muted: #6b6b6b;
+  --faint: #8a8a8a;
+  --ghost: #a8a8a8;
+  --accent: #141414;
+  --accent-hover: #2e2e2e;
+  --on-accent: #fff;
+  --focus: var(--text);
+  --switch-thumb: #fff;
+  --disabled-opacity: .45;
+  --shadow: rgb(15 20 30 / .16);
+  --overlay: rgb(10 12 16 / .32);
+
+  --pos: #2e7d32;
+  --pos-wash: #e6f4e8;
+  --pos-ink: #04250e;
+  --neg: #c4242a;
+  --neg-wash: #ffedea;
+  --neg-ink: #831c1e;
+  --on-neg: #fff;
+  --neg-subtle: #fff8f7;
+  --removed-surface: #fffafa;
+  --warn: #92400e;
+  --warn-wash: #fff6e5;
+  --warn-border: #f3dfb8;
+  --warn-marker: #d08a1a;
+  --neutral-wash: #eee;
+
+  --chart: #1d5fbf;
+  --heat-rgb: 29, 95, 191;
+  --heat-ink: #000;
+  --heat-strong-ink: #fff;
+  --type-bd: #b42346;
+  --type-ld: #b94316;
+  --type-limited-deal: #935312;
+  --type-promotion: #8b3b72;
+  --type-prime: #1658a8;
+  --type-coupon: #146c43;
+  --type-code: #6840a7;
+  --type-checkout: #147278;
+  --type-gift: #8a5a00;
+  --type-unclassified: #596a62;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0f11;
+  --surface: #17181b;
+  --surface-raised: #1e2024;
+  --sunken: #26282d;
+  --segment-selected: #343842;
+  --hover: #202227;
+  --control-hover: #30333a;
+  --today: #1b2029;
+  --today-hover: #242c37;
+  --border: #2e3036;
+  --rule: #282a30;
+  --control: #424650;
+
+  --text: #f1f2f5;
+  --text-2: #cdd1db;
+  --muted: #a8aebb;
+  --faint: #99a1af;
+  --ghost: #878f9e;
+  --accent: #e3e7ef;
+  --accent-hover: #f5f6fa;
+  --on-accent: #14171c;
+  --focus: #8fb3ff;
+  --switch-thumb: #b2b9c7;
+  --disabled-opacity: .5;
+  --shadow: rgb(0 0 0 / .46);
+  --overlay: rgb(0 0 0 / .62);
+
+  --pos: #88d29e;
+  --pos-wash: #183025;
+  --pos-ink: #a9e1b7;
+  --neg: #fa9299;
+  --neg-wash: #372229;
+  --neg-ink: #ffb9bd;
+  --on-neg: #2c1219;
+  --neg-subtle: #271d23;
+  --removed-surface: #241b21;
+  --warn: #edba80;
+  --warn-wash: #30261b;
+  --warn-border: #593f25;
+  --warn-marker: var(--warn);
+  --neutral-wash: #282b31;
+
+  --chart: #8eb5fa;
+  --heat-rgb: 43, 88, 163;
+  --heat-ink: var(--text);
+  --type-bd: #f28ca2;
+  --type-ld: #f4a078;
+  --type-limited-deal: #e6b66f;
+  --type-promotion: #db9bc3;
+  --type-prime: #97bbff;
+  --type-coupon: #87c9aa;
+  --type-code: #bba7fa;
+  --type-checkout: #78ced4;
+  --type-gift: #eace80;
+  --type-unclassified: #9db7ad;
+}

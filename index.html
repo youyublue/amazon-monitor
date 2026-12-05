@@ -1,1 +1,26 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#f2f4f7"/><link rel="icon" type="image/svg+xml" href="/logo.svg?v=2"/><title>星图 · 亚马逊监控</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#f2f4f7"/>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2"/>
+  <title>星图 · 亚马逊监控</title>
+  <script>
+    // Resolve the appearance before the dashboard first paints.
+    (() => {
+      let saved;
+      try { saved = localStorage.getItem('asin-diary:appearance'); } catch { /* private mode */ }
+      const appearance = saved === 'light' || saved === 'dark' ? saved : 'system';
+      document.documentElement.dataset.appearance = appearance;
+      document.documentElement.dataset.theme = appearance === 'system'
+        ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : appearance;
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
