@@ -5,8 +5,10 @@ import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import seed from '../shared/seed.json' with { type: 'json' };
-import type { DashboardStatus, Observation } from '../shared/types.ts';
+import type { DailyCell, DashboardStatus } from '../shared/types.ts';
 import { catalogVersion } from '../shared/dashboard-refresh.ts';
+import { compactDashboardCell } from './dashboard-compact.ts';
+import { ResponseCache, sendCachedJson } from './response-cache.ts';
 import { Store } from './store.ts';
 import { Collector } from './collector.ts';
 import { EgoCollector, LookupRouter, MarketRouter, handedOffMessage } from './ego-collector.ts';
@@ -185,6 +187,25 @@ app.get('/api/account', (_req, res) => res.json({
 }));
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'amazon-local-monitor', version: '1.0.0' }));
 const dashboardGeneration = randomUUID();
+const dashboardResponseCache = new ResponseCache(48, 24 * 1024 * 1024);
+const compactCellsCache = new Map<string, DailyCell[]>();
+function dashboardCompactCells(from: string, to: string, today: string, todayRev: number, historyRev: number, dataVer: number): DailyCell[] {
+  const key = `${from}:${to}:${today}:${todayRev}:${historyRev}:${dataVer}`;
+  const hit = compactCellsCache.get(key);
+  if (hit) {
+    compactCellsCache.delete(key);
+    compactCellsCache.set(key, hit);
+    return hit;
+  }
+  const cells = store.daily(from, to, undefined, 'summary').map(compactDashboardCell);
+  compactCellsCache.set(key, cells);
+  while (compactCellsCache.size > 24) {
+    const oldest = compactCellsCache.keys().next().value;
+    if (oldest === undefined) break;
+    compactCellsCache.delete(oldest);
+  }
+  return cells;
+}
 function dashboardStatus({ from, to, today }: ReturnType<typeof range>, res: express.Response): DashboardStatus {
   const revisions = { generation: dashboardGeneration, ...store.dashboardRevisions(from, to, today) };
   const run = store.activeRun(); const lastRun = store.lastRun(); const source = run || lastRun;
@@ -203,11 +224,16 @@ app.get('/api/dashboard/status', (req, res) => {
 });
 app.get('/api/dashboard', (req, res) => {
   const dates = range(req.query);
+  const archived = req.query.archived === 'true';
   const status = dashboardStatus(dates, res);
-  const compact = (o: Observation) => ({ ...o, raw: null, evidence: o.evidence ? { ...o.evidence, ocr: [] } : undefined });
-  const cells = store.daily(dates.from, dates.to, undefined, 'summary')
-    .map(c => ({ ...c, selected: c.selected ? compact(c.selected) : null, lowestPrice: c.lowestPrice ? compact(c.lowestPrice) : null, latest: compact(c.latest) }));
-  res.json({ ...status, products: store.products(req.query.archived === 'true'), days: dates.days, cells });
+  const dataVer = store.dataVersion();
+  const responseKey = JSON.stringify([dates.from, dates.to, archived, dataVer, status]);
+  sendCachedJson(req, res, dashboardResponseCache, responseKey, () => ({
+    ...status,
+    products: store.products(archived),
+    days: dates.days,
+    cells: dashboardCompactCells(dates.from, dates.to, dates.today, status.revisions!.today, status.revisions!.history, dataVer),
+  }));
 });
 app.get('/api/history/:asin', (req, res) => {
   const { from } = range({ from: req.query.day, to: req.query.day });

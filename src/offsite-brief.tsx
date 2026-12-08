@@ -3,6 +3,7 @@ import type { BriefOffer, BriefPost, MorningBrief } from '../shared/offsite-brie
 import { offsiteActivity } from '../shared/offsite-activity';
 import { PostHeat, Validity } from './offsite-activity';
 import { request, timestamp } from './offsite-api';
+import { fetchCached, getCached } from './api-cache';
 
 const kinds = { published:'新发布', updated:'报价更新', discovered:'发布时间待确认', older:'历史补录' };
 
@@ -41,18 +42,23 @@ export function MorningReport({ onLogs, onRecord }: {
 }) {
   const [range,setRange] = useState('');
   const [revision,setRevision] = useState(0);
-  const [loaded,setLoaded] = useState<{range:string;data:MorningBrief}|null>(null);
+  const briefUrl = '/api/offsite/brief'+(range?'?days='+range:'');
+  const [loaded,setLoaded] = useState<{range:string;data:MorningBrief}|null>(() => {
+    const warm = getCached<MorningBrief>('/api/offsite/brief');
+    return warm ? { range: '', data: warm } : null;
+  });
   const data = loaded?.range === range ? loaded.data : null;
   const [error,setError] = useState('');
   const [readError,setReadError] = useState('');
   useEffect(()=>{
     const controller = new AbortController();
-    setLoaded(null); setReadError(''); setError('');
-    request<MorningBrief>('/api/offsite/brief'+(range?'?days='+range:''),{signal:controller.signal}).then(result=>{
+    const warm = getCached<MorningBrief>(briefUrl);
+    setLoaded(warm ? { range, data: warm } : null); setReadError(''); setError('');
+    fetchCached<MorningBrief>(briefUrl,{signal:controller.signal,fallbackError:'读取站外推广失败，请重试'}).then(result=>{
       if (!controller.signal.aborted) setLoaded({range,data:result});
-    }).catch(e=>{if (!controller.signal.aborted) setError(e.message);});
+    }).catch(e=>{if (!controller.signal.aborted && (e as Error).name !== 'AbortError') setError((e as Error).message);});
     return ()=>controller.abort();
-  },[revision,range]);
+  },[revision,range,briefUrl]);
   useEffect(()=>{
     if (!data || range) return;
     const snapshot = data;

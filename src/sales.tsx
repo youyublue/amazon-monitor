@@ -1,21 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { Market } from '../shared/types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { marketConfig, markets } from '../shared/markets';
 import { isStoreChannel, salesAlertLabels, salesMoney, salesPlatforms, salesSyncChoices, type SalesChannel, type SalesMetrics, type SalesRow, type SalesRules, type SalesView } from '../shared/sales';
 import { heatCompare, heatPeriods, heatValues, type HeatRange, type HeatValue } from '../shared/sales-heat';
 import { thumbUrl } from '../shared/thumb';
+import { clearApiCache, fetchCached, getCached, invalidateCache, prefetchCached } from './api-cache';
+import { formatNumber, formatShanghaiShort } from './format';
 
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401 && result.login) { location.href = '/login'; throw new Error(result.error); }
+  if (response.status === 401 && result.login) { clearApiCache(); location.href = '/login'; throw new Error(result.error); }
   if (!response.ok) throw new Error(result.error || '请求失败'); return result;
 }
 const remembered = (key: string, fallback: string) => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
-const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const stamp = formatShanghaiShort;
 const pct = (n: number | null) => n == null ? '—' : `${(n * 100).toFixed(1)}%`;
+const salesUrl = (market: SalesChannel, days: number) => `/api/sales?market=${encodeURIComponent(market)}&days=${days}`;
+function cachedSalesView(market: SalesChannel, minDays: number): SalesView | null {
+  for (const days of [366, 91, 30]) {
+    if (days < minDays) continue;
+    const hit = getCached<SalesView>(salesUrl(market, days));
+    if (hit) return hit;
+  }
+  return getCached<SalesView>(salesUrl(market, 30)) ?? null;
+}
 
 function Spark({ values }: { values: number[] }) {
   const w = 120, h = 30, max = Math.max(...values, 1);
@@ -35,46 +45,60 @@ function Change({ now, before }: { now: number; before: number }) {
 }
 
 export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarket: (m: SalesChannel) => void }) {
-  const [view, setView] = useState<SalesView | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [mode, setMode] = useState(() => remembered('asin-diary:sales-view', 'table'));
   const [heatRange, setHeatRange] = useState<HeatRange>(14);
+  const historyDays = mode === 'heat' && heatRange === 90 ? 91 : mode === 'heat' && heatRange === 365 ? 366 : 30;
+  const [view, setView] = useState<SalesView | null>(() => cachedSalesView(market, historyDays)); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const [visibleRange, setVisibleRange] = useState<HeatRange>(14); const [historyLoading, setHistoryLoading] = useState(false);
-  const loadedRevision = useRef(0);
+  const loadedKey = useRef('');
   // The heatmap opens on the latest days (its right end) when it is wider than the screen.
   const heatRef = useRef<HTMLDivElement>(null); const [metric, setMetric] = useState<'units' | 'sales' | 'adSpend'>('units');
-  const historyDays = mode === 'heat' && heatRange === 90 ? 91 : mode === 'heat' && heatRange === 365 ? 366 : 30;
   // A remembered store that is no longer known falls back to the US site.
   useEffect(() => {
     let live = true;
-    if (view?.market === market && view.days.length >= historyDays && loadedRevision.current === revision) {
+    const controller = new AbortController();
+    const key = `${market}:${revision}`;
+    const warm = cachedSalesView(market, historyDays);
+    if (warm && warm.days.length >= historyDays) {
+      setView(warm);
+      setVisibleRange(heatRange);
+    }
+    if (view?.market === market && view.days.length >= historyDays && loadedKey.current === key) {
       setVisibleRange(heatRange); setHistoryLoading(false);
     } else {
-      setError(''); setHistoryLoading(true);
-      request<SalesView>(`/api/sales?market=${encodeURIComponent(market)}&days=${historyDays}`).then(v => {
+      setError(''); setHistoryLoading(!(warm && warm.days.length >= historyDays));
+      fetchCached<SalesView>(salesUrl(market, historyDays), { signal: controller.signal, fallbackError: '请求失败' }).then(v => {
         if (!live) return;
-        loadedRevision.current = revision; setView(v); setVisibleRange(heatRange); setHistoryLoading(false);
+        loadedKey.current = key; setView(v); setVisibleRange(heatRange); setHistoryLoading(false);
       }).catch(e => {
-        if (!live) return;
+        if (!live || (e as Error).name === 'AbortError') return;
         setHistoryLoading(false); setHeatRange(visibleRange);
-        if (isStoreChannel(market) && /站点不正确/.test(e.message)) onMarket('US'); else setError(e.message);
+        if (isStoreChannel(market) && /站点不正确/.test((e as Error).message)) onMarket('US'); else setError((e as Error).message);
       });
     }
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [market, revision, historyDays, heatRange, mode]);
   const shown = view?.market === market ? view : null;
-  const complete = shown ? shown.days.slice(-30, -1) : []; const last7 = complete.slice(-7), prev7 = complete.slice(-14, -7);
-  const names = new Map(shown?.rows.map(r => [r.asin, r]) || []);
-  // Best sellers of the last 7 complete days first.
-  const rows = shown ? [...shown.rows].sort((a, b) => totals(b, last7).units - totals(a, last7).units) : [];
+  const { complete, last7, prev7, names, rows } = useMemo(() => {
+    const complete = shown ? shown.days.slice(-30, -1) : [];
+    const last7 = complete.slice(-7), prev7 = complete.slice(-14, -7);
+    const names = new Map(shown?.rows.map(r => [r.asin, r]) || []);
+    // Best sellers of the last 7 complete days first.
+    const rows = shown ? [...shown.rows].sort((a, b) => totals(b, last7).units - totals(a, last7).units) : [];
+    return { complete, last7, prev7, names, rows };
+  }, [shown]);
   const money = (v: number | null) => salesMoney(v, shown?.currency || '');
   useEffect(() => { const el = heatRef.current; if (el) el.scrollLeft = el.scrollWidth; }, [mode, metric, view, visibleRange]);
-  const refresh = async () => { setBusy(true); setError(''); try { await request('/api/sales/refresh', 'POST', { market }); setRevision(v => v + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const refresh = async () => { setBusy(true); setError(''); try { await request('/api/sales/refresh', 'POST', { market }); invalidateCache('/api/sales'); setRevision(v => v + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const jump = (asin: string) => document.getElementById(`sales-row-${asin}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  const firstSalesDay = shown ? shown.rows.flatMap(r => Object.keys(r.days)).sort()[0] || shown.today : '';
-  const periods = shown ? heatPeriods(shown.today, visibleRange, firstSalesDay) : [];
-  const heatRows = rows.map(row => ({ row, values: heatValues(periods, row.days) }));
-  const heatMax = Math.max(1, ...heatRows.flatMap(({ values }) => periods.map(p => values[p.key]?.[metric] ?? 0)));
-  const comparison = visibleRange >= 90 ? heatCompare(periods) : null;
+  const { periods, heatRows, comparison } = useMemo(() => {
+    const firstSalesDay = shown ? shown.rows.flatMap(r => Object.keys(r.days)).sort()[0] || shown.today : '';
+    const periods = shown ? heatPeriods(shown.today, visibleRange, firstSalesDay) : [];
+    const heatRows = mode === 'heat' ? rows.map(row => ({ row, values: heatValues(periods, row.days) })) : [];
+    const comparison = visibleRange >= 90 ? heatCompare(periods) : null;
+    return { periods, heatRows, comparison };
+  }, [shown, visibleRange, mode, rows]);
+  const heatMax = useMemo(() => Math.max(1, ...heatRows.flatMap(({ values }) => periods.map(p => values[p.key]?.[metric] ?? 0))), [heatRows, periods, metric]);
   const heatSummary = (row: SalesRow, values: Record<string, HeatValue>) => {
     if (comparison) return {
       now: comparison.now.reduce((n, key) => n + (values[key]?.[metric] ?? 0), 0),
@@ -87,8 +111,10 @@ export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarke
     const values = heatRows.map(({ values }) => values[key]?.[metric]).filter((value): value is number => value !== undefined);
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
-  const cellValue = (value: number | null) => value == null ? '' : metric === 'units' ? value.toLocaleString('en-US') : money(value);
+  const cellValue = (value: number | null) => value == null ? '' : metric === 'units' ? formatNumber(value) : money(value);
   const choose = (m: SalesChannel) => { remember('asin-diary:sales-site', m); onMarket(m); };
+  const prefetchMarket = (m: SalesChannel) => { prefetchCached(salesUrl(m, historyDays)); };
+  const prefetchRange = (range: HeatRange) => { prefetchCached(salesUrl(market, range === 90 ? 91 : range === 365 ? 366 : 30)); };
   // Tabs come from the server (stores are found in LingXing); the previous list stays up while a tab loads.
   const channels = view?.channels || []; const current = channels.find(c => c.id === market);
   const platforms = salesPlatforms.map(p => ({ ...p, channels: channels.filter(c => c.platform === p.id) })).filter(p => p.channels.length);
@@ -104,8 +130,8 @@ export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarke
       <div className="heading-actions"><button className="button perm-collect" disabled={busy || !shown?.configured} onClick={refresh}>{busy ? '正在更新…' : '立即更新'}</button></div></div>
     <div className="sales-nav">
       <div className="segmented" role="group" aria-label="平台">{platforms.map(p => { const alerts = p.channels.reduce((n, c) => n + (view?.alertCounts[c.id] || 0), 0);
-        return <button key={p.id} type="button" className={p.id === platform?.id ? 'selected' : ''} aria-pressed={p.id === platform?.id} onClick={() => choose(p.channels[0].id)}>{p.label}{alerts ? <b className="sales-badge">⚠ {alerts}</b> : null}</button>; })}</div>
-      <div className="sales-tabs" role="group" aria-label="站点">{platform?.channels.map(c => <button key={c.id} type="button" className={c.id === market ? 'selected' : ''} aria-pressed={c.id === market} onClick={() => choose(c.id)}>{c.siteLabel}{view?.alertCounts[c.id] ? <b className="sales-badge">⚠ {view.alertCounts[c.id]}</b> : null}</button>)}</div>
+        return <button key={p.id} type="button" className={p.id === platform?.id ? 'selected' : ''} aria-pressed={p.id === platform?.id} onMouseEnter={() => prefetchMarket(p.channels[0].id)} onFocus={() => prefetchMarket(p.channels[0].id)} onClick={() => choose(p.channels[0].id)}>{p.label}{alerts ? <b className="sales-badge">⚠ {alerts}</b> : null}</button>; })}</div>
+      <div className="sales-tabs" role="group" aria-label="站点">{platform?.channels.map(c => <button key={c.id} type="button" className={c.id === market ? 'selected' : ''} aria-pressed={c.id === market} onMouseEnter={() => prefetchMarket(c.id)} onFocus={() => prefetchMarket(c.id)} onClick={() => choose(c.id)}>{c.siteLabel}{view?.alertCounts[c.id] ? <b className="sales-badge">⚠ {view.alertCounts[c.id]}</b> : null}</button>)}</div>
     </div>
     {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
     {!shown && !error && <div className="loading-bar" role="progressbar" aria-label="正在读取销量"><i/></div>}
@@ -129,13 +155,13 @@ export function SalesPanel({ market, onMarket }: { market: SalesChannel; onMarke
         {rows.map(r => { const t = totals(r, last7), p = totals(r, prev7); const has = Object.keys(r.days).length > 0;
           const days = [...complete].reverse().map(d => r.days[d]?.stockDays).find(v => v != null) ?? null;
           return <tr key={r.asin} id={`sales-row-${r.asin}`}><td className="sales-name"><span className="sales-product">{r.image ? <img src={thumbUrl(r.image)!} alt="" loading="lazy"/> : <i/>}<span><strong>{r.label}</strong><small>{sub(r)}</small></span></span></td>
-            {has ? <><td data-label="近 7 天"><b>{t.units.toLocaleString('en-US')}</b></td><td data-label="环比"><Change now={t.units} before={p.units}/></td><td className="sales-trend" data-label="30 天走势"><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td data-label="销售额">{money(t.sales)}</td>{ads && <td data-label="ACoAS">{t.sales ? pct(t.spend / t.sales) : '—'}</td>}{traffic && <td data-label="转化率">{t.sessions ? pct(t.units / t.sessions) : '—'}</td>}{stock && <td data-label="可售天数" className={days != null && days < shown.rules.stockDays ? 'sales-warn' : ''}>{days ?? '—'}</td>}</>
+            {has ? <><td data-label="近 7 天"><b>{formatNumber(t.units)}</b></td><td data-label="环比"><Change now={t.units} before={p.units}/></td><td className="sales-trend" data-label="30 天走势"><Spark values={complete.map(d => r.days[d]?.units ?? 0)}/></td><td data-label="销售额">{money(t.sales)}</td>{ads && <td data-label="ACoAS">{t.sales ? pct(t.spend / t.sales) : '—'}</td>}{traffic && <td data-label="转化率">{t.sessions ? pct(t.units / t.sessions) : '—'}</td>}{stock && <td data-label="可售天数" className={days != null && days < shown.rules.stockDays ? 'sales-warn' : ''}>{days ?? '—'}</td>}</>
               : <td colSpan={columns - 1} className="muted sales-empty">暂无领星数据</td>}</tr>; })}
       </tbody></table></div>}
       {shown.rows.length > 0 && mode === 'heat' && <>
         <div className="sales-heat-controls">
           <div className="segmented sales-metric" role="group" aria-label="指标">{([['units', '销量'], ['sales', '销售额'], ...(ads ? [['adSpend', '广告花费']] as const : [])] as const).map(([k, label]) => <button key={k} type="button" className={metric === k ? 'selected' : ''} onClick={() => setMetric(k)}>{label}</button>)}</div>
-          <div className="segmented sales-range" role="group" aria-label="热力表日期范围">{([[14, '近14天'], [30, '近30天'], [90, '近90天·按周'], [365, '近1年·按月']] as const).map(([range, label]) => <button key={range} type="button" className={heatRange === range ? 'selected' : ''} aria-pressed={heatRange === range} onClick={() => { setError(''); setHeatRange(range); }}>{label}</button>)}</div>
+          <div className="segmented sales-range" role="group" aria-label="热力表日期范围">{([[14, '近14天'], [30, '近30天'], [90, '近90天·按周'], [365, '近1年·按月']] as const).map(([range, label]) => <button key={range} type="button" className={heatRange === range ? 'selected' : ''} aria-pressed={heatRange === range} onMouseEnter={() => prefetchRange(range)} onFocus={() => prefetchRange(range)} onClick={() => { setError(''); setHeatRange(range); }}>{label}</button>)}</div>
         </div>
         <p className="muted small sales-heat-hint">较长区间可左右滑动查看；周、月汇总按最近两个完整周期比较，进行中的周期不参与环比。</p>
         <div className="sales-scroll sales-heat-scroll" ref={heatRef} tabIndex={0} aria-label="销量热力表，可左右滚动" aria-busy={historyLoading}><table className="sales-heat"><thead><tr><th>产品</th>{periods.map(period => <th key={period.key} className="sales-day" title={`${period.from} 至 ${period.to}`}>
@@ -156,7 +182,7 @@ export function SalesSettings() {
   const [status, setStatus] = useState<{ configured: boolean; host: string | null } | null>(null); const [text, setText] = useState('');
   const [rules, setRules] = useState<SalesRules | null>(null); const [message, setMessage] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { request<{ configured: boolean; host: string | null }>('/api/sales/lingxing').then(setStatus).catch(e => setError(e.message)); request<SalesRules>('/api/sales/rules').then(setRules).catch(e => setError(`读取提醒规则失败：${e.message}`)); }, []);
-  const run = async (fn: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); setMessage(''); try { await fn(); setMessage(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); setMessage(''); try { await fn(); invalidateCache('/api/sales'); setMessage(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const num = (key: keyof SalesRules, scale = 1) => <input type="number" min="0" step="any" value={Number(rules?.[key]) * scale} onChange={e => setRules({ ...rules!, [key]: Number(e.target.value) / scale })}/>;
   return <section className="sales-settings">
     <h3>领星与销量提醒</h3>

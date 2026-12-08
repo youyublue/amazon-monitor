@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewEvent, ReviewTarget } from '../shared/reviews';
 import { describeEvent } from '../shared/review-event-text';
+import { fetchCached, getCached, invalidateCache, prefetchCached } from './api-cache';
+import { formatShanghaiNotify } from './format';
 
-const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+const stamp = formatShanghaiNotify;
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const result = await response.json(); if (!response.ok) throw new Error(result.error || '请求失败'); return result;
@@ -11,14 +13,18 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
 // In-app notifications for review events (new negative reviews, removals, login prompts, daily summaries).
 export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = false }: { unread: number; onOpenEvent: (event: ReviewEvent) => void; onChanged: () => void; readOnly?: boolean }) {
   const [open, setOpen] = useState(false); const [showRead, setShowRead] = useState(false);
-  const [events, setEvents] = useState<ReviewEvent[] | null>(null); const [targets, setTargets] = useState<ReviewTarget[]>([]);
+  const eventsUrl = `/api/review-events?${showRead ? 'read' : 'unread'}=1`;
+  const [events, setEvents] = useState<ReviewEvent[] | null>(() => getCached<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(eventsUrl)?.events ?? null);
+  const [targets, setTargets] = useState<ReviewTarget[]>(() => getCached<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(eventsUrl)?.targets ?? []);
   const [error, setError] = useState(''); const wrap = useRef<HTMLDivElement>(null);
   async function load() {
-    try { const result = await request<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(`/api/review-events?${showRead ? 'read' : 'unread'}=1`); setEvents(result.events); setTargets(result.targets); setError(''); }
+    const warm = getCached<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(eventsUrl);
+    if (warm) { setEvents(warm.events); setTargets(warm.targets); }
+    try { const result = await fetchCached<{ events: ReviewEvent[]; targets: ReviewTarget[] }>(eventsUrl, { fallbackError: '请求失败' }); setEvents(result.events); setTargets(result.targets); setError(''); }
     catch (e) { setError((e as Error).message); }
   }
   async function markRead(ids: number[] | 'all') {
-    try { await request('/api/review-events/read', 'POST', ids === 'all' ? { all: true } : { ids }); onChanged(); await load(); }
+    try { await request('/api/review-events/read', 'POST', ids === 'all' ? { all: true } : { ids }); invalidateCache('/api/review-events'); onChanged(); await load(); }
     catch (e) { setError((e as Error).message); }
   }
   useEffect(() => { if (open) void load(); }, [open, showRead, unread]);
@@ -30,9 +36,10 @@ export function NotificationBell({ unread, onOpenEvent, onChanged, readOnly = fa
     document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
   }, [open]);
-  const label = (asin: string) => { const target = targets.find(t => t.asin === asin); return target?.sku ? `${target.sku} · ${asin}` : asin; };
+  const targetMap = useMemo(() => new Map(targets.map(t => [t.asin, t])), [targets]);
+  const label = (asin: string) => { const target = targetMap.get(asin); return target?.sku ? `${target.sku} · ${asin}` : asin; };
   return <div className="bell-wrap" ref={wrap}>
-    <button type="button" className="bell-button" aria-label={`通知，${unread} 条未读`} aria-expanded={open} onClick={() => setOpen(v => !v)}>
+    <button type="button" className="bell-button" aria-label={`通知，${unread} 条未读`} aria-expanded={open} onMouseEnter={() => prefetchCached(eventsUrl)} onFocus={() => prefetchCached(eventsUrl)} onClick={() => setOpen(v => !v)}>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
       {unread > 0 && <span className="bell-count">{unread > 99 ? '99+' : unread}</span>}
     </button>

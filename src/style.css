@@ -420,7 +420,7 @@ td.out-of-stock-cell .cell-price{color:var(--ghost)}
 .review-filters-secondary label{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
 .review-filters-secondary select{height:30px}
 .review-cards{display:grid;gap:12px}
-.review-card{min-width:0;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.review-card{min-width:0;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);content-visibility:auto;contain-intrinsic-size:auto 240px}
 .review-card.status-removed{background:var(--removed-surface)}
 .review-card .row-between>a{color:var(--muted);font-size:12px}
 .review-kind{display:inline-block;padding:0 6px;border-radius:4px;background:var(--neutral-wash);color:var(--text-2);font-size:12px;font-weight:600;line-height:20px}

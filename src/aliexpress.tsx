@@ -2,16 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AliObservation, AliProduct, AliRunState, AliSite } from '../shared/aliexpress';
 import { aliSites, aliUrl } from '../shared/aliexpress';
 import { nextPriceSlot, countdownText } from '../shared/schedule';
+import { clearApiCache, fetchCached, getCached, invalidateCache } from './api-cache';
+import { formatPln, formatShanghaiShort } from './format';
 
 interface AliView { products: AliProduct[]; latest: AliObservation[]; state: AliRunState; processing: boolean; intervalHours: number; intervals: number[] }
 async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401 && result.login) { location.href = '/login'; throw new Error(result.error); }
+  if (response.status === 401 && result.login) { clearApiCache(); location.href = '/login'; throw new Error(result.error); }
   if (!response.ok) throw new Error(result.error || '请求失败'); return result;
 }
-const stamp = (s: string) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const money = (n: number | null | undefined, site: AliSite) => n == null ? '—' : `${n.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${aliSites[site].symbol}`;
+const stamp = formatShanghaiShort;
+const money = (n: number | null | undefined, site: AliSite) => n == null ? '—' : `${formatPln(n)} ${aliSites[site].symbol}`;
 
 function Dialog({ title, close, wide, children }: { title: string; close: () => void; wide?: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -39,16 +41,20 @@ function History({ product, close }: { product: AliProduct; close: () => void })
 }
 
 export function AliExpressPanel({ superAdmin }: { superAdmin: boolean }) {
-  const [view, setView] = useState<AliView | null>(null); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
+  const [view, setView] = useState<AliView | null>(() => getCached<AliView>('/api/aliexpress') ?? null); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false); const [adding, setAdding] = useState(false); const [input, setInput] = useState(''); const [model, setModel] = useState('');
   const [history, setHistory] = useState<AliProduct | null>(null); const [revision, setRevision] = useState(0); const [clock, setClock] = useState(Date.now());
-  useEffect(() => { request<AliView>('/api/aliexpress').then(v => { setView(v); setError(''); }, e => setError(e.message)); }, [revision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchCached<AliView>('/api/aliexpress', { signal: controller.signal, fallbackError: '请求失败' }).then(v => { if (!controller.signal.aborted) { setView(v); setError(''); } }, e => { if (!controller.signal.aborted && (e as Error).name !== 'AbortError') setError((e as Error).message); });
+    return () => controller.abort();
+  }, [revision]);
   // Polls faster while a run is going.
-  useEffect(() => { const t = setInterval(() => { setClock(Date.now()); setRevision(r => r + 1); }, view?.state.status === 'running' || view?.processing ? 5000 : 60000); return () => clearInterval(t); }, [view?.state.status, view?.processing]);
+  useEffect(() => { const t = setInterval(() => { if (document.hidden) return; setClock(Date.now()); setRevision(r => r + 1); }, view?.state.status === 'running' || view?.processing ? 5000 : 60000); return () => clearInterval(t); }, [view?.state.status, view?.processing]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(t); }, [notice]);
   const act = async (work: () => Promise<unknown>, done?: string) => {
     setBusy(true); setError('');
-    try { await work(); if (done) setNotice(done); setRevision(r => r + 1); return true; } catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; } finally { setBusy(false); }
+    try { await work(); invalidateCache('/api/aliexpress'); if (done) setNotice(done); setRevision(r => r + 1); return true; } catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; } finally { setBusy(false); }
   };
   const state = view?.state; const latest = new Map((view?.latest || []).map(o => [o.productId, o]));
   const next = view ? nextPriceSlot(new Date(clock), '00:00', view.intervalHours) : null;

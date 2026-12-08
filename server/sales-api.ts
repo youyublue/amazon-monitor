@@ -9,6 +9,7 @@ import type { SalesStore } from './sales.ts';
 import { salesAlerts } from './sales-alerts.ts';
 import { periodChanges } from './sales-context.ts';
 import { LingXing, lingxingConfig, parseLingxingInput, saveLingxingConfig } from './lingxing.ts';
+import { ResponseCache, sendCachedJson } from './response-cache.ts';
 
 export interface SalesApiDeps {
   store: Store; reviews: ReviewStore; sales: SalesStore; sync: { busy: boolean; refresh(market?: SalesChannel): Promise<void> }; dataDir: string;
@@ -121,12 +122,23 @@ export function salesView(deps: SalesApiDeps, market: SalesChannel, historyDays 
 
 export function salesApi(app: Express, deps: SalesApiDeps) {
   const verify = deps.verify ?? (async (config: { url: string; key: string }) => { await new LingXing(config).call('get_my_sids', {}); });
+  const viewCache = new ResponseCache(32, 16 * 1024 * 1024);
   app.get('/api/sales', (req, res) => {
     const market = req.query.market ?? 'US';
     if (!knownChannel(deps, market)) throw new Error('站点不正确');
     const historyDays = req.query.days === undefined ? 30 : Number(req.query.days);
     if (![30, 91, 366].includes(historyDays)) throw new Error('销量历史范围不正确');
-    res.json(salesView(deps, market, historyDays, (res.locals.accountAccess as AccountAccess | undefined)?.tabs));
+    const tabs = (res.locals.accountAccess as AccountAccess | undefined)?.tabs;
+    const now = deps.now?.() ?? new Date();
+    const today = localDay(market, now);
+    const priceRev = deps.store.dashboardRevisions(shiftDay(today, -17), today, today);
+    const negRow = tabs?.reviews === false ? null : deps.store.db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM review_events WHERE type='new_negative'").get();
+    const key = JSON.stringify([
+      market, historyDays, today, deps.sales.dataRevision(), deps.reviews.dataRevision(), priceRev,
+      negRow ? [Number(negRow.n), Number(negRow.m)] : null,
+      tabs?.overview !== false, tabs?.reviews !== false, Boolean(lingxingConfig(deps.dataDir)),
+    ]);
+    sendCachedJson(req, res, viewCache, key, () => salesView(deps, market, historyDays, tabs));
   });
   app.post('/api/sales/refresh', async (req, res) => {
     const market = req.body?.market;

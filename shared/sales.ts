@@ -68,13 +68,26 @@ export function normalizeSalesRules(value: unknown): SalesRules {
   return r;
 }
 
+const localDayFormatters = new Map<string, Intl.DateTimeFormat>();
+const salesMoneyFormatters = new Map<string, Intl.NumberFormat>();
 export function localDay(channel: SalesChannel, now: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: isStoreChannel(channel) ? storeTimezone : channelConfig[channel].timezoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const timeZone = isStoreChannel(channel) ? storeTimezone : channelConfig[channel].timezoneId;
+  let fmt = localDayFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    localDayFormatters.set(timeZone, fmt);
+  }
+  return fmt.format(now);
 }
 export const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 export function salesMoney(value: number | null, currency: string): string {
   if (value == null || !currency) return '—';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value);
+  let fmt = salesMoneyFormatters.get(currency);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 });
+    salesMoneyFormatters.set(currency, fmt);
+  }
+  return fmt.format(value);
 }
 
 export interface SalesAlert { type: SalesAlertType; asin: string; summary: string; context: string[] }

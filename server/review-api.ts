@@ -9,17 +9,60 @@ import { dayInShanghai } from './domain.ts';
 import { safeReviewImage } from './review-domain.ts';
 import { isReviewMarket, type ReviewMarket } from '../shared/reviews.ts';
 import type { ReviewEvents } from './review-events.ts';
+import { ResponseCache, sendCachedJson } from './response-cache.ts';
 
 export function reviewApi(app: Express, store: Store, reviews: ReviewStore, queue: ReviewQueue, images: ReviewImageWorker, directory: string, events: ReviewEvents, syncCatalog: () => void = () => {}) {
+  const dashboardCache = new ResponseCache(48, 16 * 1024 * 1024);
+  const eventsCache = new ResponseCache(16, 4 * 1024 * 1024);
   app.get('/api/reviews/dashboard', (req, res) => {
-    const asin = typeof req.query.asin === 'string' ? req.query.asin : reviews.targets()[0]?.asin || '';
-    if (!reviews.targets().some(t => t.asin === asin)) throw new Error('请选择已关注的评论 ASIN');
+    const requested = typeof req.query.asin === 'string' ? req.query.asin : '';
+    const existing = requested
+      ? store.db.prepare('SELECT asin FROM review_targets WHERE asin=?').get(requested)
+      : store.db.prepare('SELECT asin FROM review_targets ORDER BY createdAt, asin LIMIT 1').get();
+    if (!existing) throw new Error('请选择已关注的评论 ASIN');
+    const asin = String(existing.asin);
+    const today = dayInShanghai(new Date());
     const settings = store.settings();
-    res.json({ targets: reviews.targets(), overview: reviews.overview(), entries: reviews.entries(asin), snapshots: reviews.snapshots(asin), days: (() => { const counts = events.dayCounts(asin); return reviews.days(asin).map(d => ({ ...d, negative: counts.get(d.day)?.negative ?? 0, removed: counts.get(d.day)?.removed ?? 0 })); })(), run: reviews.activeRun(), lastRun: reviews.lastRun(asin), mainBusy: queue.mainBusy(), pending: queue.pending.length, browser: reviews.browserHealth(), schedule: { times: settings.reviewTimes, gapMinutes: settings.reviewGapMinutes ?? 20, marketTimes: settings.reviewMarketTimes || {}, enabled: settings.enabled, paused: Object.fromEntries(Object.entries(settings.reviewPausedUntil || {}).filter(([, until]) => until && until >= dayInShanghai(new Date()))) }, today: dayInShanghai(new Date()) });
+    const schedule = {
+      times: settings.reviewTimes,
+      gapMinutes: settings.reviewGapMinutes ?? 20,
+      marketTimes: settings.reviewMarketTimes || {},
+      enabled: settings.enabled,
+      paused: Object.fromEntries(Object.entries(settings.reviewPausedUntil || {}).filter(([, until]) => until && until >= today)),
+    };
+    const catalogRev = store.dashboardRevisions(today, today, today).catalog;
+    const key = JSON.stringify([asin, today, reviews.dataRevision(), events.dataRevision(), catalogRev, queue.mainBusy(), queue.pending.length, schedule]);
+    sendCachedJson(req, res, dashboardCache, key, () => {
+      const targets = reviews.targets();
+      const counts = events.dayCounts(asin);
+      const days = reviews.days(asin).map(d => ({ ...d, negative: counts.get(d.day)?.negative ?? 0, removed: counts.get(d.day)?.removed ?? 0 }));
+      return {
+        targets,
+        overview: reviews.overview(targets),
+        entries: reviews.entries(asin),
+        snapshots: reviews.snapshots(asin),
+        days,
+        run: reviews.activeRun(),
+        lastRun: reviews.lastRun(asin),
+        mainBusy: queue.mainBusy(),
+        pending: queue.pending.length,
+        browser: reviews.browserHealth(),
+        schedule,
+        today,
+      };
+    });
   });
   app.get('/api/review-events', (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
-    res.json({ events: events.list({ unreadOnly: req.query.unread === '1', readOnly: req.query.read === '1', limit, scope: res.locals.notificationScope }), unread: events.unreadCount(res.locals.notificationScope), targets: res.locals.notificationScope?.reviews === false ? [] : reviews.targets() });
+    const unreadOnly = req.query.unread === '1';
+    const readOnly = req.query.read === '1';
+    const scope = res.locals.notificationScope;
+    const key = JSON.stringify([unreadOnly, readOnly, limit, scope, events.dataRevision(), scope?.reviews === false ? '' : reviews.dataRevision()]);
+    sendCachedJson(req, res, eventsCache, key, () => ({
+      events: events.list({ unreadOnly, readOnly, limit, scope }),
+      unread: events.unreadCount(scope),
+      targets: scope?.reviews === false ? [] : reviews.targets(),
+    }));
   });
   app.post('/api/review-events/read', (req, res) => {
     if (req.body?.all === true) events.markRead('all', res.locals.notificationScope);

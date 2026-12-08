@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { offsiteQueries, slickdealsUrl, slickdealsWindowHeld, type OffsiteView } from '../shared/offsite';
 import { request, timestamp } from './offsite-api';
 import { offsiteActivity } from '../shared/offsite-activity';
 import { PostHeat, Validity } from './offsite-activity';
 import { MorningReport } from './offsite-brief';
 import type { Permissions } from '../shared/roles';
+import { fetchCached, getCached, invalidateCache, prefetchCached } from './api-cache';
 import './offsite.css';
 
 type Entry = OffsiteView['entries'][number];
@@ -89,6 +90,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
   const [sortBy, setSortBy] = useState<'published' | 'discovered'>('published');
   const [newestFirst, setNewestFirst] = useState(true);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [limit, setLimit] = useState(50);
   const [expanded, setExpanded] = useState<number | null>(entryId);
   const focusedRecord = useRef<HTMLDivElement>(null);
@@ -96,7 +98,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
   const platforms = useMemo(() => [...new Set(entries.map(entry => entry.platform))].sort(), [entries]);
   const filtered = useMemo(() => {
     if (entryId !== null) return entries.filter(entry => entry.id === entryId);
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     const matches = entries.filter(entry => (!status || entry.activity.status === status) && (!platform || entry.platform === platform) && (!query ||
       [entry.title, entry.platform, entry.code, entry.asin, entry.evidence, entry.priceText].some(field => field?.toLowerCase().includes(query))));
     return matches.sort((a, b) => {
@@ -105,7 +107,7 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
       if (!Number.isFinite(left) || !Number.isFinite(right)) return Number(Number.isFinite(right)) - Number(Number.isFinite(left));
       return newestFirst ? right - left : left - right;
     });
-  }, [entries, entryId, platform, status, search, sortBy, newestFirst]);
+  }, [entries, entryId, platform, status, deferredSearch, sortBy, newestFirst]);
   const sortLabel = sortBy === 'published' ? '记录日期' : '首次发现时间';
   return <>
     {entryId !== null ? <div className="offsite-filters offsite-record-focus" ref={focusedRecord} tabIndex={-1}>
@@ -176,7 +178,14 @@ function EntryList({ entries, brand, entryId, clearEntry }: {
 
 export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   const [brandId, setBrandId] = useState<number | null>(null);
-  const [view, setView] = useState<OffsiteView | null>(null);
+  const offsiteUrl = `/api/offsite${brandId == null ? '' : `?brandId=${brandId}`}`;
+  const hydrateOffsite = (result: OffsiteView): OffsiteView => ({
+    ...result,
+    entries: result.entries.map(entry => ({
+      ...entry, activity: entry.activity ?? offsiteActivity(entry.platform, entry.evidence), engagement: entry.engagement ?? [],
+    })),
+  });
+  const [view, setView] = useState<OffsiteView | null>(() => { const hit = getCached<OffsiteView>(offsiteUrl); return hit ? hydrateOffsite(hit) : null; });
   const [entryId, setEntryId] = useState<number | null>(null);
   const [section, setSection] = useState<Section>('brief');
   const [revision, setRevision] = useState(0);
@@ -188,33 +197,38 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
   const showBrand = section !== 'brief';
   useEffect(() => {
     if (!showBrand) return;
+    const warm = getCached<OffsiteView>(offsiteUrl);
+    if (warm) setView(hydrateOffsite(warm));
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let wasBusy = false;
-    const load = async () => {
+    const load = async (ignoreHidden = false) => {
+      if (!ignoreHidden && document.hidden) {
+        timer = setTimeout(() => void load(), 60000);
+        return;
+      }
       try {
-        const result = await request<OffsiteView>(`/api/offsite${brandId == null ? '' : `?brandId=${brandId}`}`, { signal: controller.signal });
+        const result = await fetchCached<OffsiteView>(offsiteUrl, { signal: controller.signal, fallbackError: '读取站外推广失败，请重试' });
         if (controller.signal.aborted) return;
-        const entries = result.entries.map(entry => ({
-          ...entry, activity: entry.activity ?? offsiteActivity(entry.platform,entry.evidence), engagement: entry.engagement ?? [],
-        }));
-        setView({...result,entries}); setRequestError(''); wasBusy = result.busy;
+        setView(hydrateOffsite(result)); setRequestError(''); wasBusy = result.busy;
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || (error as Error).name === 'AbortError') return;
         setRequestError((error as Error).message);
       }
-      timer = setTimeout(load, wasBusy ? 2500 : 60000);
+      timer = setTimeout(() => void load(), wasBusy ? 2500 : 60000);
     };
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [brandId, revision, showBrand]);
+    const onVisible = () => { if (!document.hidden) { clearTimeout(timer); void load(true); } };
+    document.addEventListener('visibilitychange', onVisible);
+    void load(true);
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [offsiteUrl, revision, showBrand]);
 
   const brand = view?.brands.find(item => item.id === (brandId ?? view.brandId));
   const ready = view && (brandId === null || view.brandId === brandId);
   const last = ready && view.runs[0];
   async function act(work: () => Promise<unknown>) {
     setSaving(true); setActionError('');
-    try { await work(); setRevision(n => n + 1); }
+    try { await work(); invalidateCache('/api/offsite'); setRevision(n => n + 1); }
     catch (error) { setActionError((error as Error).message); }
     finally { setSaving(false); }
   }
@@ -238,7 +252,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
       <button className="text-button" type="button" disabled={saving} onClick={() => setAdding(false)}>取消</button>
     </form>}
     <section className="offsite-results">
-      <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
+      <div className="offsite-tabs" role="group" aria-label="站外推广视图">{sections.map(item => <button type="button" key={item.key} aria-pressed={section === item.key} onMouseEnter={() => prefetchCached(item.key === 'brief' ? '/api/offsite/brief' : offsiteUrl)} onFocus={() => prefetchCached(item.key === 'brief' ? '/api/offsite/brief' : offsiteUrl)} onClick={() => setSection(item.key)}>{item.label}</button>)}</div>
       {section === 'brief' && <MorningReport onLogs={id => {
         setEntryId(null); setBrandId(id); setSection('runs');
       }} onRecord={(id, recordId) => {
@@ -254,7 +268,7 @@ export function OffsitePanel({ permissions }: { permissions?: Permissions }) {
     {showBrand && !ready && !requestError && <div className="loading-bar" role="progressbar" aria-label="正在读取站外推广"><i/></div>}
     {ready && brand && <>
       {section === 'entries' && <>
-        {permissions?.add && <PostForm key={'post' + brand.id} brandId={brand.id} onSaved={() => setRevision(n => n + 1)}/>}
+        {permissions?.add && <PostForm key={'post' + brand.id} brandId={brand.id} onSaved={() => { invalidateCache('/api/offsite'); setRevision(n => n + 1); }}/>}
         <EntryList key={brand.id} entries={view.entries} brand={brand.name} entryId={entryId} clearEntry={() => setEntryId(null)}/>
       </>}
       {section === 'queries' && <div className="offsite-queries"><p className="muted small">点击搜索词，在 Google 查看公开结果。</p>

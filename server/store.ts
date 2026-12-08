@@ -21,10 +21,12 @@ export function normalizeGroup(name: unknown) {
 }
 export class Store {
   db: DatabaseSync;
+  private dailyDayCache = new Map<string, { version: number; cells: DailyCell[] }>();
+  private dailyCacheDataVersion = -1;
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;${file !== ':memory:' ? ' PRAGMA synchronous=NORMAL;' : ''}
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS products (asin TEXT PRIMARY KEY, market TEXT NOT NULL DEFAULT 'US', title TEXT NOT NULL DEFAULT '', image TEXT, active INTEGER NOT NULL DEFAULT 1, removed INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL, slot TEXT, status TEXT NOT NULL, payload TEXT NOT NULL);
@@ -49,6 +51,7 @@ export class Store {
     preparePriceSummaries(this.db);
   }
   close() { this.db.close(); }
+  dataVersion(): number { return Number(this.db.prepare('PRAGMA data_version').get()?.data_version ?? 0); }
   settings(): Settings { const row = this.db.prepare("SELECT value FROM meta WHERE key='settings'").get(); if (!row) return normalizeSettings(defaults); const stored = JSON.parse(String(row.value)); return normalizeSettings({ ...defaults, zips: undefined, ...stored }); }
   setSettings(value: unknown) { const settings = validateSettings(value); this.db.prepare("INSERT INTO meta VALUES ('settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(settings)); return settings; }
   seed(products: { asin: string; image?: string | null; active?: boolean; note?: string; market?: string }[]) {
@@ -176,15 +179,13 @@ export class Store {
     return { catalog: Number(row.catalog ?? 0), today: Number(row.today ?? 0), history: Number(row.history ?? 0) };
   }
   // The summary rows omit raw evidence. Both sources use the same daily selection rules.
-  daily(from: string, to: string, asins?: string[], source: 'full' | 'summary' = 'full'): DailyCell[] {
+  private buildDailyCells(rows: Iterable<Record<string, unknown>>): DailyCell[] {
     const groups = new Map<string, Observation[]>();
-    if (asins && !asins.length) return [];
-    const only = asins ? ` AND asin IN (${asins.map(() => '?').join(',')})` : '';
-    const table = source === 'summary' ? 'observation_summaries' : 'observations';
-    for (const row of this.db.prepare(`SELECT id,runId,payload FROM ${table} WHERE day BETWEEN ? AND ?${only} ORDER BY capturedAt DESC,id DESC`).iterate(from, to, ...(asins ?? []))) {
+    for (const row of rows) {
       const o = this.decodeObservation(row); const key = `${o.asin}:${o.day}`;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(o);
+      let list = groups.get(key);
+      if (!list) { list = []; groups.set(key, list); }
+      list.push(o);
     }
     return [...groups.values()].map(items => {
       const superseded = new Set(items.map(o => o.correctionOf).filter((id): id is number => id != null));
@@ -210,6 +211,65 @@ export class Store {
       }, null);
       return { asin: items[0].asin, day: items[0].day, selected: valid.find(o => o.status === 'complete') || valid[0] || null, lowestPrice, latest: items[0], attempts: items.length, observedPromotions, availability };
     });
+  }
+  private cachedSummaryDaily(from: string, to: string): DailyCell[] | null {
+    const fromMs = Date.parse(`${from}T00:00:00Z`);
+    const toMs = Date.parse(`${to}T00:00:00Z`);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs) return null;
+    const span = Math.round((toMs - fromMs) / 86400000) + 1;
+    if (span > 120) return null;
+    // PRAGMA data_version detects writes from other SQLite connections; same-connection writes bump dashboard_revisions via triggers.
+    const dv = Number(this.db.prepare('PRAGMA data_version').get()?.data_version ?? 0);
+    if (dv !== this.dailyCacheDataVersion) {
+      this.dailyDayCache.clear();
+      this.dailyCacheDataVersion = dv;
+    }
+    const revisions = new Map<string, number>();
+    for (const row of this.db.prepare('SELECT scope, version FROM dashboard_revisions WHERE scope BETWEEN ? AND ?').all(from, to)) {
+      revisions.set(String(row.scope), Number(row.version));
+    }
+    const allDays = Array.from({ length: span }, (_, i) => new Date(fromMs + i * 86400000).toISOString().slice(0, 10));
+    const missing: string[] = [];
+    for (const day of allDays) {
+      const version = revisions.get(day) ?? 0;
+      const cached = this.dailyDayCache.get(day);
+      if (!cached || cached.version !== version) missing.push(day);
+    }
+    if (missing.length) {
+      const placeholders = missing.map(() => '?').join(',');
+      const rows = this.db.prepare(`SELECT id,runId,payload FROM observation_summaries WHERE day IN (${placeholders}) ORDER BY capturedAt DESC,id DESC`).iterate(...missing);
+      const computed = this.buildDailyCells(rows);
+      const byDay = new Map<string, DailyCell[]>();
+      for (const cell of computed) {
+        let list = byDay.get(cell.day);
+        if (!list) { list = []; byDay.set(cell.day, list); }
+        list.push(cell);
+      }
+      for (const day of missing) {
+        this.dailyDayCache.set(day, { version: revisions.get(day) ?? 0, cells: byDay.get(day) ?? [] });
+      }
+      while (this.dailyDayCache.size > 400) {
+        const oldest = this.dailyDayCache.keys().next().value;
+        if (oldest === undefined) break;
+        this.dailyDayCache.delete(oldest);
+      }
+    }
+    const result: DailyCell[] = [];
+    for (let i = allDays.length - 1; i >= 0; i--) {
+      const entry = this.dailyDayCache.get(allDays[i]);
+      if (entry?.cells.length) result.push(...entry.cells);
+    }
+    return result;
+  }
+  daily(from: string, to: string, asins?: string[], source: 'full' | 'summary' = 'full'): DailyCell[] {
+    if (asins && !asins.length) return [];
+    if (source === 'summary' && !asins) {
+      const cached = this.cachedSummaryDaily(from, to);
+      if (cached !== null) return cached;
+    }
+    const only = asins ? ` AND asin IN (${asins.map(() => '?').join(',')})` : '';
+    const table = source === 'summary' ? 'observation_summaries' : 'observations';
+    return this.buildDailyCells(this.db.prepare(`SELECT id,runId,payload FROM ${table} WHERE day BETWEEN ? AND ?${only} ORDER BY capturedAt DESC,id DESC`).iterate(from, to, ...(asins ?? [])));
   }
   createRun(kind: Run['kind'], asins: string[], day = dayInShanghai(new Date()), scheduledSlot?: string): Run {
     if (this.activeRun()) throw new Error('已有采集任务，请等待完成或先取消');

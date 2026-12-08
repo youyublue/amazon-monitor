@@ -28,6 +28,8 @@ function scopeFilter(scope?: NotificationScope) {
 // link shows Amazon's not-found page (see confirmLink).
 export class ReviewEvents {
   db: DatabaseSync; reviews: ReviewStore;
+  private mutationVersion = 0;
+  dataRevision() { return `${this.mutationVersion}:${this.db.prepare('PRAGMA data_version').get()?.data_version}`; }
   constructor(db: DatabaseSync, reviews: ReviewStore) {
     this.db = db; this.reviews = reviews;
     db.exec(`CREATE TABLE IF NOT EXISTS review_events (id INTEGER PRIMARY KEY, asin TEXT NOT NULL, reviewId TEXT, runId INTEGER, day TEXT NOT NULL, type TEXT NOT NULL, severity TEXT NOT NULL, createdAt TEXT NOT NULL, readAt TEXT, payload TEXT NOT NULL);
@@ -41,6 +43,7 @@ export class ReviewEvents {
   add(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, reviewId: string | null = null, runId: number | null = null, severity = severityOf[type], createdAt = new Date().toISOString()) {
     this.db.prepare('INSERT INTO review_events(asin,reviewId,runId,day,type,severity,createdAt,readAt,payload) VALUES(?,?,?,?,?,?,?,NULL,?)')
       .run(asin, reviewId, runId, day, type, severity, createdAt, JSON.stringify(payload));
+    this.mutationVersion++;
   }
   // Browser-wide problems (login, CAPTCHA, rate limits) are reported once per marketplace per window.
   addOnce(type: ReviewEventType, asin: string, day: string, payload: Record<string, unknown>, windowMs: number, runId: number | null = null) {
@@ -77,13 +80,17 @@ export class ReviewEvents {
     for (const row of states) {
       const reviewId = String(row.reviewId); const status = String(row.status); const entry = JSON.parse(String(row.payload)) as ReviewEntry;
       if (captured.has(reviewId)) {
-        if (status !== 'active' || row.missingSince) this.db.prepare("UPDATE review_entries SET status='active', removedAt=NULL, missCount=0, missingSince=NULL, linkStatus=NULL, linkCheckedAt=NULL, linkImage=NULL WHERE asin=? AND reviewId=?").run(run.asin, reviewId);
+        if (status !== 'active' || row.missingSince) {
+          this.db.prepare("UPDATE review_entries SET status='active', removedAt=NULL, missCount=0, missingSince=NULL, linkStatus=NULL, linkCheckedAt=NULL, linkImage=NULL WHERE asin=? AND reviewId=?").run(run.asin, reviewId);
+          this.reviews.bump();
+        }
         if (status !== 'active') this.add('reappeared', run.asin, run.day, { ...brief(entry), previousStatus: status }, reviewId, run.id);
         continue;
       }
       if (!complete || status === 'removed') continue;
       this.db.prepare("UPDATE review_entries SET status='suspected', missCount=?, missingSince=? WHERE asin=? AND reviewId=?")
         .run(Number(row.missCount || 0) + 1, row.missingSince ?? at, run.asin, reviewId);
+      this.reviews.bump();
       missingEvents++;
     }
     const snapshot = this.reviews.snapshot(run.id);
@@ -107,12 +114,15 @@ export class ReviewEvents {
     const missing = { ...brief(entry), lastSeen: entry.capturedAt, missingSince: row.missingSince, linkCheckedAt: at };
     if (result.status === 'gone') {
       this.db.prepare("UPDATE review_entries SET status='removed', removedAt=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, result.image, run.asin, reviewId);
+      this.reviews.bump();
       this.add('removed', run.asin, run.day, { ...missing, linkImage: result.image }, reviewId, run.id, undefined, at);
     } else if (result.status === 'live') {
       // Still online, just not in the list: keep missingSince so the page can say so.
       this.db.prepare("UPDATE review_entries SET status='active', missCount=0, linkStatus='live', linkCheckedAt=? WHERE asin=? AND reviewId=?").run(at, run.asin, reviewId);
+      this.reviews.bump();
     } else {
       this.db.prepare('UPDATE review_entries SET linkStatus=?, linkCheckedAt=? WHERE asin=? AND reviewId=?').run(result.status, at, run.asin, reviewId);
+      this.reviews.bump();
       // One notice per disappearance: nothing new until the review has come back in between.
       const told = this.db.prepare("SELECT 1 FROM review_events WHERE asin=? AND reviewId=? AND type='suspected_missing' AND id>(SELECT IFNULL(MAX(id),0) FROM review_events WHERE asin=? AND reviewId=? AND type='reappeared') LIMIT 1").get(run.asin, reviewId, run.asin, reviewId);
       if (!told) this.add('suspected_missing', run.asin, run.day, { ...missing, reason: result.status }, reviewId, run.id);
@@ -133,8 +143,12 @@ export class ReviewEvents {
     const entry = JSON.parse(String(row.payload)) as ReviewEntry; const at = new Date().toISOString();
     if (result.status === 'gone') {
       this.db.prepare("UPDATE review_entries SET status='removed', removedAt=?, missingSince=?, linkStatus='gone', linkCheckedAt=?, linkImage=? WHERE asin=? AND reviewId=?").run(at, at, at, result.image, run.asin, reviewId);
+      this.reviews.bump();
       this.add('removed', run.asin, run.day, { ...brief(entry), lastSeen: entry.capturedAt, missingSince: at, linkCheckedAt: at, linkImage: result.image }, reviewId, run.id, undefined, at);
-    } else if (result.status === 'live') this.db.prepare('UPDATE review_entries SET linkCheckedAt=? WHERE asin=? AND reviewId=?').run(at, run.asin, reviewId);
+    } else if (result.status === 'live') {
+      this.db.prepare('UPDATE review_entries SET linkCheckedAt=? WHERE asin=? AND reviewId=?').run(at, run.asin, reviewId);
+      this.reviews.bump();
+    }
   }
   // After the day's last review slot (and its link checks), one summary per product.
   dailySummary(run: ReviewRun) {
@@ -175,6 +189,7 @@ export class ReviewEvents {
       const mark = this.db.prepare(update + ' AND id=?');
       for (const id of ids) mark.run(now, id);
     }
+    this.mutationVersion++;
   }
   dayCounts(asin: string) {
     return new Map(this.db.prepare("SELECT day, SUM(type='new_negative') AS negative, SUM(type='removed') AS removed FROM review_events WHERE asin=? GROUP BY day").all(asin).map(r => [String(r.day), { negative: Number(r.negative), removed: Number(r.removed) }]));

@@ -46,6 +46,7 @@ export class SalesStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec('CREATE TABLE IF NOT EXISTS sales_days (market TEXT NOT NULL, asin TEXT NOT NULL, day TEXT NOT NULL, fetchedAt TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(market,asin,day))');
+    db.exec('CREATE INDEX IF NOT EXISTS sales_days_market_day ON sales_days(market, day, asin)');
     db.exec('CREATE TABLE IF NOT EXISTS sales_items (channel TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, image TEXT, url TEXT, PRIMARY KEY(channel,key))');
     if (!db.prepare('PRAGMA table_info(sales_items)').all().some(c => c.name === 'note')) db.exec('ALTER TABLE sales_items ADD COLUMN note TEXT');
     db.exec('CREATE TABLE IF NOT EXISTS sales_stores (channel TEXT PRIMARY KEY, storeId TEXT NOT NULL, platform TEXT NOT NULL, siteLabel TEXT NOT NULL, currency TEXT NOT NULL, volume INTEGER NOT NULL DEFAULT 0)');
@@ -90,7 +91,7 @@ export class SalesStore {
     const row = this.db.prepare("SELECT value FROM meta WHERE key='sales-sync'").get();
     return row ? JSON.parse(String(row.value)) : { markets: {}, notified: {} };
   }
-  setState(state: SalesSyncState) { this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state)); }
+  setState(state: SalesSyncState) { this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state)); this.markChanged(); }
   rules(): SalesRules {
     const row = this.db.prepare("SELECT value FROM meta WHERE key='sales-rules'").get();
     return normalizeSalesRules(row ? JSON.parse(String(row.value)) : {});
@@ -98,6 +99,7 @@ export class SalesStore {
   setRules(value: unknown): SalesRules {
     const rules = normalizeSalesRules(value);
     this.db.prepare("INSERT INTO meta(key,value) VALUES('sales-rules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(rules));
+    this.markChanged();
     return rules;
   }
   days(market: SalesChannel, from: string, to: string): SalesDay[] {

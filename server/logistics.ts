@@ -5,6 +5,7 @@ import type { Market } from '../shared/types.ts';
 import { today, validate } from '../shared/logistics/ledger.js';
 import type { LogisticsSync } from './logistics-sync.ts';
 import type { LogisticsBook, LogisticsSnapshot, LogisticsSyncStatus } from '../shared/logistics/types.ts';
+import { ResponseCache, sendCachedJson } from './response-cache.ts';
 
 type SyncState = Omit<LogisticsSyncStatus, 'configured' | 'busy'>;
 const syncKey = (market: Market) => market === 'US' ? 'logistics-sync' : `logistics-sync:${market}`;
@@ -46,6 +47,11 @@ export class LogisticsStore {
       : { revision: 0, updatedAt: null, book: emptyBook(market) };
   }
 
+  readMeta(market: Market = 'US'): { revision: number; updatedAt: string | null } {
+    const row = this.db.prepare('SELECT revision, updatedAt FROM logistics_market_books WHERE market=?').get(market);
+    return row ? { revision: Number(row.revision), updatedAt: row.updatedAt as string | null } : { revision: 0, updatedAt: null };
+  }
+
   syncState(market: Market = 'US'): SyncState {
     const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get(syncKey(market));
     return row ? JSON.parse(String(row.value)) as SyncState : { lastAttempt: null, lastSuccess: null, error: null };
@@ -69,7 +75,12 @@ export class LogisticsStore {
 }
 
 export function logisticsApi(app: Express, store: LogisticsStore, sync: LogisticsSync) {
-  app.get('/api/logistics/book', (req, res) => res.json(store.read(selectedMarket(req.query.market))));
+  const bookCache = new ResponseCache(16, 8 * 1024 * 1024);
+  app.get('/api/logistics/book', (req, res) => {
+    const market = selectedMarket(req.query.market);
+    const meta = store.readMeta(market);
+    sendCachedJson(req, res, bookCache, `${market}:${meta.revision}:${meta.updatedAt ?? ''}`, () => store.read(market));
+  });
   app.get('/api/logistics/sync', (req, res) => res.json(sync.status(selectedMarket(req.query.market))));
   app.post('/api/logistics/sync', (req, res) => {
     const market = selectedMarket(req.query.market);
