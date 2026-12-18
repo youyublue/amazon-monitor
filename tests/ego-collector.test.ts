@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
-import { EgoCollector, LookupRouter, MarketRouter, captureScript, finishScript, lookupScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
+import { homedir, tmpdir } from 'node:os';
+import { EgoCollector, LookupRouter, MarketRouter, captureScript, egoSearchPath, finishScript, lookupScript, parseEgoOutput, statusScript, verifyScript } from '../server/ego-collector.ts';
 import { normalizeSettings, validateSettings } from '../server/settings.ts';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
 
@@ -53,6 +53,15 @@ test('the ego script opens the product in the named profile and never changes th
 test('ego output is read from its marker line; anything else is an error', () => {
   assert.deepEqual(parseEgoOutput('noise\n__STARMAP_EGO__{"error":"x"}\n'), { error: 'x' });
   assert.throws(() => parseEgoOutput('Error: cannot connect'), /ego 浏览器没有返回结果：Error: cannot connect/);
+});
+
+test('a background process with a minimal PATH can find the installed ego CLI', () => {
+  const inherited = ['/usr/bin', '/bin'].join(path.delimiter);
+  const userBin = path.join(homedir(), '.local', 'bin');
+  const expanded = [inherited, userBin].join(path.delimiter);
+  assert.equal(egoSearchPath(inherited), expanded);
+  assert.equal(egoSearchPath(expanded), expanded);
+  assert.equal(egoSearchPath(''), userBin);
 });
 
 test('an ego page becomes an observation with its screenshot; a signed-in profile is rejected', async () => {

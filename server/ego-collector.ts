@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Market, Observation, RawPage, Settings } from '../shared/types.ts';
@@ -156,9 +157,18 @@ export function parseEgoOutput(output: string): EgoResult {
   return JSON.parse(line.slice(marker.length));
 }
 
+// The ego lite installer links its CLI into ~/.local/bin. Background launches may
+// inherit a minimal PATH (e.g. when monitor.sh is opened from Finder).
+export function egoSearchPath(inheritedPath = process.env.PATH ?? ''): string {
+  const userBin = path.join(homedir(), '.local', 'bin');
+  if (inheritedPath.split(path.delimiter).includes(userBin)) return inheritedPath;
+  return [inheritedPath, userBin].filter(Boolean).join(path.delimiter);
+}
+
 export function runEgo(script: string, timeoutMs = 150000, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn('ego-browser', ['nodejs'], { stdio: ['pipe', 'pipe', 'pipe'], signal });
+    const env = { ...process.env, PATH: egoSearchPath() };
+    const child = spawn('ego-browser', ['nodejs'], { stdio: ['pipe', 'pipe', 'pipe'], signal, env });
     let output = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('ego 浏览器采集超时（timed out）')); }, timeoutMs);
     child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });

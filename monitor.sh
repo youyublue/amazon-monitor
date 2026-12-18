@@ -7,7 +7,7 @@
 #   ./monitor.sh logs [-f]         查看最近日志（-f 持续跟随，Ctrl+C 退出）
 # 日志：data/logs/service.log    进程号：data/service.pid
 cd -- "${0:A:h}" || exit 1
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then source "$HOME/.nvm/nvm.sh"; nvm use 24 >/dev/null 2>&1 || true; fi
 PROJECT="$PWD"; PIDFILE="data/service.pid"; LOG="data/logs/service.log"; PORT=4317
 
