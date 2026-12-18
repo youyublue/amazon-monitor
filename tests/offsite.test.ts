@@ -69,6 +69,8 @@ test('Slickdeals keeps access checks open and reports later brands waiting on th
   const cases = [
     {title:'Just a moment…', heading:'Verify you are human', verification:true, kept:true, message:'Verify you are human'},
     {title:'Just a moment…', heading:'Checking your browser', verification:false, kept:true, message:'访问检查仍未完成'},
+    {title:'请稍候…', heading:'slickdeals.net', verification:false, kept:true, message:'访问检查仍未完成'},
+    {title:'請稍候…', heading:'驗證您是人類', verification:true, kept:true, message:'驗證您是人類'},
     {title:'Slickdeals', heading:'Page is temporarily unavailable', verification:false, kept:false, message:'Page is temporarily unavailable'},
   ];
   for (const example of cases) {

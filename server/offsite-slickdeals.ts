@@ -75,8 +75,8 @@ function readPageStatus() {
   const title = document.title.trim();
   const headings = Array.from(document.querySelectorAll('h1,h2,#challenge-stage'), node => node.textContent?.trim() || '');
   const text = [title,...headings].join(' ');
-  const human = /verification required|(?:verify|confirm|prove) (?:that )?you (?:are|’re|'re) (?:a )?human/i.test(text);
-  const checking = /^just a moment\b/i.test(title) || /review the security of your connection|checking your browser/i.test(text);
+  const human = /verification required|(?:verify|confirm|prove) (?:that )?you (?:are|’re|'re) (?:a )?human|(?:验证|驗證|确认|確認)(?:您|你)(?:是|是否为|是否為)?(?:真人|人类|人類)/i.test(text);
+  const checking = /^(?:just a moment\b|[请請]稍[候等])/i.test(title) || /review the security of your connection|checking your browser|(?:正在|请稍候).*?(?:检查|檢查)(?:您的?|你的?)(?:浏览器|瀏覽器|连接|連線)/i.test(text);
   const detail = [...new Set([title,headings.find(Boolean)])].filter(Boolean).join(' / ').replace(/\s+/g,' ').slice(0,100);
   return { kind: human ? 'verification' : checking ? 'checking' : 'other', detail: detail ? ' · 页面显示 ' + detail : '' };
 }

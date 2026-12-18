@@ -110,6 +110,33 @@ test('backfills 30 days for a product without rows', async () => {
   } finally { t.store.close(); }
 });
 
+test('a long ERP outage is caught up from the last successful day', async () => {
+  const client = fakeClient();
+  const asin = 'B0F4DKGRDN';
+  const t = setup([{ asin, market: 'US' }], client, '2026-10-21T03:00:00Z');
+  try {
+    seed(t.sales, 'US', asin, t.clock.now);
+    await t.sync.tick();
+    const lastDay = localDay('US', t.clock.now);
+    client.failWith('领星密钥无效或已过期');
+    t.later(24 * 9);
+    await t.sync.tick();
+    assert.equal(localDay('US', new Date(t.sales.state().markets.US!.lastSuccess!)), lastDay);
+    client.failWith(null);
+    t.later(24);
+    await t.sync.tick();
+    const recovered = localDay('US', t.clock.now);
+    assert.equal(client.calls.at(-1)?.start_date, lastDay);
+    assert.equal(client.calls.at(-1)?.end_date, recovered);
+    assert.equal(t.sales.days('US', lastDay, recovered).length, 11);
+
+    t.later(24 * 35);
+    await t.sync.tick();
+    const today = localDay('US', t.clock.now);
+    assert.equal(client.calls.at(-1)?.start_date, shiftDay(today, -29));
+  } finally { t.store.close(); }
+});
+
 test('failure keeps data, records the error and notifies once', async () => {
   const client = fakeClient(); const t = setup([{ asin: 'B0F4DKGRDN', market: 'US' }], client, '2026-10-21T03:00:00Z');
   try {

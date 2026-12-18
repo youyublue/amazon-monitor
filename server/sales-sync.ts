@@ -14,7 +14,7 @@ interface Options {
 }
 
 // Keeps each channel's last 7 local days fresh from LingXing (the Amazon sites of our watched products, and Walmart US) (every `syncHours`, 4 by default, retrying a failure after
-// 30 minutes), backfills 30 days for products without data, and once per local day after 09:00 puts that
+// 30 minutes), catches up within 30 days after an outage or for products without data, and once per local day after 09:00 puts that
 // marketplace's anomalies into the bell.
 export class SalesSync {
   busy = false;
@@ -43,7 +43,14 @@ export class SalesSync {
   private async refreshMarket(client: SalesClient, market: SalesChannel, products: { asin: string; market: Market }[]) {
     const now = this.now(); const today = localDay(market, now); const monthAgo = shiftDay(today, -29);
     const backfill = market === 'WM-US' || isStoreChannel(market) ? !this.options.sales.hasAnyRows(market, monthAgo) : products.some(p => !this.options.sales.hasRows(market, p.asin, monthAgo));
-    const from = backfill ? monthAgo : shiftDay(today, -6);
+    let from = backfill ? monthAgo : shiftDay(today, -6);
+    // Refresh the last successful day and the intervening days after a long outage.
+    // Keep the existing 30-day backfill limit so recovery does not flood LingXing.
+    const lastSuccess = this.options.sales.state().markets[market]?.lastSuccess;
+    if (lastSuccess && Number.isFinite(Date.parse(lastSuccess))) {
+      const lastDay = localDay(market, new Date(lastSuccess));
+      if (lastDay < from) from = lastDay < monthAgo ? monthAgo : lastDay;
+    }
     this.update(s => { s.markets[market] = { ...s.markets[market], lastAttempt: now.toISOString() }; });
     try {
       if (market === 'WM-US') await importWalmartSales(client, this.options.sales, from, today);

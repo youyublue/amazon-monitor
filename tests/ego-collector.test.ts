@@ -80,6 +80,29 @@ test('an ego page becomes an observation with its screenshot; a signed-in profil
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test('a screenshot timeout preserves the DOM observation and records missing evidence', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ego-shot-timeout-'));
+  try {
+    const ego = new EgoCollector(dir);
+    const screenshotError = 'Page.captureScreenshot timed out but it still answers JavaScript';
+    const reply = (page: RawPage) => async () => `__STARMAP_EGO__${JSON.stringify({ raw: page, shot: false, shotError: screenshotError })}`;
+    ego.run = reply(raw());
+    const captured = await ego.capture('B0HB8ZSCD2', settings(['MX']), 'MX');
+    assert.equal(captured.status, 'complete');
+    assert.equal(captured.priceCents, 500415);
+    assert.deepEqual(captured.raw, raw());
+    assert.equal(captured.evidence?.image, '');
+    assert.match(captured.evidence?.warning || '', /截图保存失败/);
+    assert.match(captured.evidence?.warning || '', /captureScreenshot timed out/);
+
+    ego.lastVisit = 0;
+    ego.run = reply(raw({ blocked: true }));
+    const blocked = await ego.capture('B0HB8ZSCD2', settings(['MX']), 'MX');
+    assert.equal(blocked.status, 'blocked');
+    assert.equal(blocked.priceCents, null);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test('a collection space the user is still operating is recorded as a verification page, not taken back', async () => {
   const ego = new EgoCollector(mkdtempSync(path.join(tmpdir(), 'ego-'))); ego.lastVisit = 0;
   ego.run = async () => '__STARMAP_EGO__{"handedOff":true}';

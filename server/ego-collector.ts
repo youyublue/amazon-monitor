@@ -17,7 +17,7 @@ const marker = '__STARMAP_EGO__';
 export const handedOffMessage = (profile: string) => `ego 的「${egoSpaceName(profile)}」空间正在由你操作：处理完验证后，请点页面底部的「交还给 Agent」`;
 
 export interface EgoRequest { asin: string; market: Market; zip: string; profile: string; shot: string }
-export interface EgoResult { raw?: RawPage; error?: string; zipError?: string; handedOff?: boolean; shot?: boolean; url?: string }
+export interface EgoResult { raw?: RawPage; error?: string; zipError?: string; handedOff?: boolean; shot?: boolean; shotError?: string; url?: string }
 
 // Every script runs inside `ego-browser nodejs`, not in this process: everything it needs is written into it.
 // The prelude finds (or creates) the space and its page; a space the user controls is left alone.
@@ -117,8 +117,19 @@ export function captureScript({ asin, market, zip, profile, shot }: EgoRequest):
         raw = await read();
       } catch {}
     }
-    await page.screenshot({ path: ${JSON.stringify(shot)} });
-    out({ raw, zipError });`);
+    const captureShot = async () => {
+      try {
+        await page.screenshot({ path: ${JSON.stringify(shot)} });
+        return "";
+      } catch (error) {
+        return String(error && error.message || error).split("\\n")[0];
+      }
+    };
+    let shotError = await captureShot();
+    // A responsive page can time out while rendering its screenshot. Retry once
+    // before returning the DOM evidence that was already read.
+    if (/Page\\.captureScreenshot.*still answers JavaScript/i.test(shotError)) shotError = await captureShot();
+    out({ raw, zipError, shot: !shotError, shotError });`);
 }
 
 // Main product image for a product without one: the visible #landingImage, clipped from the page.
@@ -209,8 +220,12 @@ export class EgoCollector extends Collector {
       if (!result.raw) throw new Error('ego 浏览器没有读到页面');
       const observation = parseObservation(asin, zip, result.raw, new Date().toISOString(), market);
       if (result.zipError && !result.raw.blocked && !new RegExp(`\\b${zip}\\b`).test(result.raw.locationText)) observation.error = `配送邮编设置未完成：${result.zipError}`;
-      this.pendingShot = shot;
-      return await this.finish(observation);
+      this.pendingShot = result.shot === false ? null : shot;
+      const recorded = await this.finish(observation);
+      if (result.shotError && recorded.evidence?.warning && !recorded.evidence.image) {
+        recorded.evidence.warning += `（${result.shotError.slice(0, 240)}）`;
+      }
+      return recorded;
     } finally { this.pendingShot = null; await rm(shot, { force: true }); }
   }
   async takeScreenshot(filename: string) {
