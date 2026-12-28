@@ -9,6 +9,7 @@ import { NotificationBell } from './notifications';
 import { thumbUrl } from '../shared/thumb';
 import { appTabs, tabLabels, type AccountAccess, type AppTab } from '../shared/roles';
 import { isSalesChannel, type SalesChannel } from '../shared/sales';
+import { aliStorefrontMonitoringEnabled } from '../shared/aliexpress';
 import { countdownText, nextPriceSlot } from '../shared/schedule';
 import { catalogVersion, dashboardRefresh, indexDailyCells, mergeTodayRefresh } from '../shared/dashboard-refresh';
 import { isMarket, marketFromHost, markets, marketConfig } from '../shared/markets';
@@ -300,9 +301,14 @@ function App() {
     return () => { disposed = true; clearInterval(interval); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); };
   }, [sessionRevision]);
   useEffect(() => { if (view && view !== requestedView) setView(view); }, [view, requestedView]);
-  // The AliExpress tab sits beside the Amazon marketplaces in 前台监控.
-  const [aliOpen, setAliOpen] = useState(() => { try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; } });
-  useEffect(() => { try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ } }, [aliOpen]);
+  const [aliOpen, setAliOpen] = useState(() => {
+    if (!aliStorefrontMonitoringEnabled) return false;
+    try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    if (!aliStorefrontMonitoringEnabled) return;
+    try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ }
+  }, [aliOpen]);
   const [salesMarket, setSalesMarket] = useState<SalesChannel>(() => { try { const saved = localStorage.getItem('asin-diary:sales-site'); return isSalesChannel(saved) ? saved : 'US'; } catch { return 'US'; } }); const [passwordOpen, setPasswordOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<{ asin: string; reviewId: string | null; nonce: number } | null>(null);
   const [data, setData] = useState<Dashboard | null>(null);
@@ -597,7 +603,10 @@ function App() {
             <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !marketProducts.length} title={`依次采集${marketConfig[market].label}所有监控中的 ASIN（${marketProducts.length} 个）`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketConfig[market].label}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${marketConfig[market].shortLabel}`}</button>
           </div>}</div>
         {(error || dashboardError) && <div className="alert" role="alert">{error || dashboardError}<button onClick={() => { setError(''); setDashboardError(''); }} aria-label="关闭错误提示">×</button></div>}
-        <nav className="market-tabs" aria-label="站点">{markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{catalog ? marketCount(m) : '—'}</span></button>)}<button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onMouseEnter={preloadAli} onFocus={preloadAli} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button></nav>
+        <nav className="market-tabs" aria-label="站点">
+          {markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{catalog ? marketCount(m) : '—'}</span></button>)}
+          {aliStorefrontMonitoringEnabled && <button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onMouseEnter={preloadAli} onFocus={preloadAli} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button>}
+        </nav>
         {aliOpen ? <Suspense fallback={<div className="loading-bar" role="progressbar" aria-label="正在加载速卖通"><i/></div>}><AliExpressPanel superAdmin={isSuperAdmin}/></Suspense> : <>
         {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}>
           <div className="run-info">

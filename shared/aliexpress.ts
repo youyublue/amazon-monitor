@@ -1,3 +1,6 @@
+// Temporarily pause storefront price monitoring while keeping its saved history.
+export const aliStorefrontMonitoringEnabled = false;
+
 // AliExpress regional storefronts. Each site is read in its own currency, as a shopper there sees it;
 // the aep_usuc_f cookie fixes site, currency and English text before the page loads.
 export const aliSites = {

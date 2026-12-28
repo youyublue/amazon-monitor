@@ -45,6 +45,7 @@ import { AliStore } from './aliexpress-store.ts';
 import { AliQueue } from './aliexpress-queue.ts';
 import { EgoAliClient } from './ego-aliexpress.ts';
 import { aliexpressApi } from './aliexpress-api.ts';
+import { aliStorefrontMonitoringEnabled } from '../shared/aliexpress.ts';
 import { filterProducts, tableProducts, type BrandGroup, type TableSide } from '../shared/catalog.ts';
 import { isMarket, marketConfig } from '../shared/markets.ts';
 import type { Market } from '../shared/types.ts';
@@ -80,8 +81,10 @@ const salesSync = new SalesSync({ sales, events: reviewEvents, products: () => s
 const imageWorker = new ProductImageWorker(store, new LookupRouter(new Collector(path.join(dataDir, 'image-worker')), ego, () => store.settings().egoMarkets || []), saveImage, visitGate);
 const reviewImageWorker = new ReviewImageWorker(store, reviews, new LookupRouter(new Collector(path.join(dataDir, 'review-image-worker')), ego, () => store.settings().egoMarkets || []), (asin, market, screenshot) => cacheReviewProductImage(dataDir, asin, market, screenshot), visitGate);
 // AliExpress prices: read in ego with the price profile, after the Amazon and review runs (same visit gate).
-const aliStore = new AliStore(store.db);
-const aliQueue = new AliQueue(aliStore, new EgoAliClient(dataDir, () => store.settings().egoProfile || '采集专用'), visitGate, { otherBusy: () => Boolean(store.activeRun() || queue.processing || reviews.activeRun() || reviewQueue.processing) });
+const aliQueue = aliStorefrontMonitoringEnabled ? new AliQueue(
+  new AliStore(store.db), new EgoAliClient(dataDir, () => store.settings().egoProfile || '采集专用'), visitGate,
+  { otherBusy: () => Boolean(store.activeRun() || queue.processing || reviews.activeRun() || reviewQueue.processing) },
+) : null;
 const publicAccess = loadPublicAccess(dataDir); access.publicHost = publicAccess?.publicHost ?? null;
 const accounts = new Accounts(store.db);
 // What the page needs to know about who is signed in: role and switched-on permissions.
@@ -319,7 +322,7 @@ reviewApi(app, store, reviews, reviewQueue, reviewImageWorker, dataDir, reviewEv
 offsiteApi(app, offsite);
 logisticsApi(app, logistics, logisticsSync);
 salesApi(app, { store, reviews, sales, sync: salesSync, dataDir });
-aliexpressApi(app, aliStore, aliQueue, dataDir);
+if (aliQueue) aliexpressApi(app, aliQueue.store, aliQueue, dataDir);
 app.get(/^\/thumb\/([^/]+)\/(.+)$/, async (req, res) => {
   const file = await thumbnailFile(dataDir, String(req.params[0]), String(req.params[1]));
   if (!file) { res.status(404).json({ error: '图片不存在' }); return; }
@@ -348,7 +351,7 @@ const onListening = () => {
   syncCatalog();
   // Every new product is checked once, however it was added.
   try { queue.collectNew(store.neverCaptured()); } catch (e) { console.error('新商品首次采集未能启动', e instanceof Error ? e.message : e); }
-  queue.startScheduler(); reviewQueue.startScheduler(); aliQueue.startScheduler(); salesSync.start(); offsite.start(); logisticsSync.start();
+  queue.startScheduler(); reviewQueue.startScheduler(); aliQueue?.startScheduler(); salesSync.start(); offsite.start(); logisticsSync.start();
   setTimeout(() => { try { queue.tick(); reviewQueue.tick(); } catch (e) { console.error(e); } }, 2000).unref();
 };
 const server = app.listen(port, access.host, onListening);
@@ -360,5 +363,5 @@ const onServerError = (error: Error) => { console.error('启动失败：', error
 server.on('error', onServerError);
 localServer?.on('error', onServerError);
 let exiting = false;
-async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([offsite.stop(), queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue.stop(), logisticsSync.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
+async function shutdown() { if (exiting) return; exiting = true; salesSync.stop(); await Promise.all([offsite.stop(), queue.stop(), imageWorker.stop(), reviewImageWorker.stop(), reviewQueue.stop(), aliQueue?.stop(), logisticsSync.stop()]); server.close(); siteServer.close(); localServer?.close(); store.close(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
