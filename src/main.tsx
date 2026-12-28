@@ -53,6 +53,8 @@ const AliExpressPanel = aliMod.Component;
 const AccountsPanel = accountsMod.Component;
 const PasswordDialog = passwordMod.Component;
 
+const musicStandLightsGroup = '乐谱灯';
+const musicStandLightsSide = `group:${musicStandLightsGroup}` as const;
 const money = formatMoney;
 const productUrl = (p: Product) => `https://${marketConfig[p.market].host}/dp/${p.asin}`;
 const time = formatShanghaiDateTime;
@@ -301,10 +303,12 @@ function App() {
     return () => { disposed = true; clearInterval(interval); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); };
   }, [sessionRevision]);
   useEffect(() => { if (view && view !== requestedView) setView(view); }, [view, requestedView]);
-  const [aliOpen, setAliOpen] = useState(() => {
-    if (!aliStorefrontMonitoringEnabled) return false;
-    try { return localStorage.getItem('asin-diary:ali-open') === '1'; } catch { return false; }
+  const [monitorSection, setMonitorSection] = useState<'amazon' | 'musicStandLights' | 'aliexpress'>(() => {
+    if (!aliStorefrontMonitoringEnabled) return 'amazon';
+    try { return localStorage.getItem('asin-diary:ali-open') === '1' ? 'aliexpress' : 'amazon'; } catch { return 'amazon'; }
   });
+  const aliOpen = monitorSection === 'aliexpress';
+  const musicStandLightsOpen = monitorSection === 'musicStandLights';
   useEffect(() => {
     if (!aliStorefrontMonitoringEnabled) return;
     try { localStorage.setItem('asin-diary:ali-open', aliOpen ? '1' : '0'); } catch { /* private mode */ }
@@ -322,15 +326,18 @@ function App() {
   const [history, setHistory] = useState<{ product: Product; day: string } | null>(null);
   const [browserStatus, setBrowserStatus] = useState<BrowserStatus | null>(null);
   const [tableFocused, setTableFocused] = useState(false);
-  const [market, setMarket] = useState<Market>(() => { try { const saved = localStorage.getItem('asin-diary:market'); return isMarket(saved) ? saved : 'US'; } catch { return 'US'; } });
+  const [amazonMarket, setAmazonMarket] = useState<Market>(() => { try { const saved = localStorage.getItem('asin-diary:market'); return isMarket(saved) ? saved : 'US'; } catch { return 'US'; } });
+  const [musicStandLightsMarket, setMusicStandLightsMarket] = useState<Market>('US');
+  const market = musicStandLightsOpen ? musicStandLightsMarket : amazonMarket;
   const [side, setSide] = useState<TableSide>('own'); const [brand, setBrand] = useState(''); const [sort, setSort] = useState<'default' | 'bsr'>('default');
+  const tableSide = musicStandLightsOpen ? musicStandLightsSide : side;
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem('asin-diary:density') !== 'detail'; } catch { return true; } });
   // Newest day in the first column by default; the order is a per-browser convenience.
   const [newestFirst, setNewestFirst] = useState(() => { try { return localStorage.getItem('asin-diary:day-order') !== 'oldest'; } catch { return true; } });
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null);
   const [captionOpen, setCaptionOpen] = useState(false); const [optionsOpen, setOptionsOpen] = useState(false);
   const [editingBrand, setEditingBrand] = useState<string | null>(null);
-  useEffect(() => { try { localStorage.setItem('asin-diary:market', market); } catch { /* The market tab is only a per-browser convenience. */ } }, [market]);
+  useEffect(() => { try { localStorage.setItem('asin-diary:market', amazonMarket); } catch { /* The market tab is only a per-browser convenience. */ } }, [amazonMarket]);
   useEffect(() => { try { localStorage.setItem('asin-diary:density', compact ? 'compact' : 'detail'); } catch { /* Density is only a per-browser convenience. */ } }, [compact]);
   useEffect(() => { try { localStorage.setItem('asin-diary:day-order', newestFirst ? 'newest' : 'oldest'); } catch { /* Day order is only a per-browser convenience. */ } }, [newestFirst]);
   const [input, setInput] = useState(''); const [addGroup, setAddGroup] = useState(''); const [reviewTimesText, setReviewTimesText] = useState<string | null>(null); const [reviewMarketTimesText, setReviewMarketTimesText] = useState<Partial<Record<Market, string>>>({}); const [addMarket, setAddMarket] = useState<Market>('US'); const [addBrand, setAddBrand] = useState(''); const [customBrand, setCustomBrand] = useState(false); const [settings, setSettings] = useState<Settings | null>(null);
@@ -451,32 +458,46 @@ function App() {
   }, []);
   const deferredSearch = useDeferredValue(search);
   const { cellMap, prevCellMap, latestReadingMap } = useMemo(() => indexDailyCells(data?.cells, data?.days, to), [data?.cells, data?.days, to]);
+  const amazonCatalog = useMemo(() => (catalog ?? []).filter(p => p.productGroup !== musicStandLightsGroup), [catalog]);
+  const musicStandLightsCatalog = useMemo(() => (catalog ?? []).filter(p => p.productGroup === musicStandLightsGroup), [catalog]);
+  const sectionCatalog = musicStandLightsOpen ? musicStandLightsCatalog : amazonCatalog;
+  const marketCatalog = useMemo(() => sectionCatalog.filter(p => p.market === market), [sectionCatalog, market]);
   const searched = useMemo(() => {
-    const q = deferredSearch.toLowerCase();
-    if (!q) return catalog || [];
-    return catalog?.filter(p => `${p.asin} ${p.title} ${p.note} ${p.brand || ''}`.toLowerCase().includes(q)) || [];
-  }, [catalog, deferredSearch]);
-  const table = useMemo(() => tableProducts(searched, market, side), [searched, market, side]);
-  const brandOptions = useMemo(() => [...new Map(table.filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand])).values()].sort((a, b) => a.localeCompare(b)), [table]);
+    const q = deferredSearch.trim().toLowerCase();
+    return q ? marketCatalog.filter(p => `${p.asin} ${p.title} ${p.note} ${p.brand || ''}`.toLowerCase().includes(q)) : marketCatalog;
+  }, [marketCatalog, deferredSearch]);
+  const table = useMemo(() => tableProducts(searched, market, tableSide), [searched, market, tableSide]);
+  const brandOptions = useMemo(() => {
+    const brands = tableProducts(marketCatalog, market, tableSide).filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand] as const);
+    return [...new Map(brands).values()].sort((a, b) => a.localeCompare(b));
+  }, [marketCatalog, market, tableSide]);
+  const selectedBrand = brandOptions.find(name => name.toUpperCase() === brand.toUpperCase()) ?? '';
   const allBrands = useMemo(() => [...new Map((catalog || []).filter(p => p.brand).map(p => [p.brand.toUpperCase(), p.brand])).values()].sort((a, b) => a.localeCompare(b)), [catalog]);
-  const filtered = useMemo(() => filterProducts(table, { group: 'all', brand }), [table, brand]);
-  const products = useMemo(() => sort === 'bsr' ? sortByRoboticRank(filtered, asin => roboticRank(cellMap.get(`${asin}:${to}`)?.selected?.bsrRanks)?.rank ?? null) : filtered, [filtered, sort, cellMap, to]);
+  const filtered = useMemo(() => filterProducts(table, { group: 'all', brand: selectedBrand }), [table, selectedBrand]);
+  const products = useMemo(() => !musicStandLightsOpen && sort === 'bsr' ? sortByRoboticRank(filtered, asin => roboticRank(cellMap.get(`${asin}:${to}`)?.selected?.bsrRanks)?.rank ?? null) : filtered, [filtered, musicStandLightsOpen, sort, cellMap, to]);
   const shownDays = useMemo(() => newestFirst ? [...(data?.days || [])].reverse() : data?.days || [], [data?.days, newestFirst]);
   const marketCounts = useMemo(() => {
     const counts: Partial<Record<Market, number>> = {};
-    for (const p of catalog || []) counts[p.market] = (counts[p.market] || 0) + 1;
+    for (const p of amazonCatalog) counts[p.market] = (counts[p.market] || 0) + 1;
     return counts;
-  }, [catalog]);
+  }, [amazonCatalog]);
   const marketCount = (m: Market) => marketCounts[m] || 0;
-  const groups = useMemo(() => productGroups(catalog || [], market), [catalog, market]);
-  const allGroups = useMemo(() => [...new Set(markets.flatMap(m => productGroups(catalog || [], m)))], [catalog]);
+  const groups = useMemo(() => productGroups(amazonCatalog, amazonMarket), [amazonCatalog, amazonMarket]);
+  const allGroups = useMemo(() => [...new Set([musicStandLightsGroup, ...markets.flatMap(m => productGroups(amazonCatalog, m))])], [amazonCatalog]);
   const sideOptions = useMemo<TableSide[]>(() => ['own', 'competitor', ...groups.map(g => `group:${g}` as const)], [groups]);
   const sideCounts = useMemo(() => Object.fromEntries(sideOptions.map(v => [v, tableProducts(searched, market, v).length])) as Record<TableSide, number>, [sideOptions, searched, market]);
-  const sideCount = (value: TableSide) => sideCounts[value] ?? 0;
-  useEffect(() => { if (catalog && side.startsWith('group:') && !groups.includes(side.slice(6))) setSide('own'); }, [catalog, market, side, groups]);
+  useEffect(() => { if (catalog && side.startsWith('group:') && !groups.includes(side.slice(6))) setSide('own'); }, [catalog, side, groups]);
   const sideLabel = (value: TableSide) => value === 'own' ? '我方' : value === 'competitor' ? '竞品' : value.slice(6);
-  const activeProducts = useMemo(() => catalog?.filter(p => !p.removed && p.active) || [], [catalog]);
-  const marketProducts = useMemo(() => activeProducts.filter(p => p.market === market), [activeProducts, market]);
+  const marketProducts = useMemo(() => marketCatalog.filter(p => !p.removed && p.active), [marketCatalog]);
+  const marketLabel = `${marketConfig[market].label}${musicStandLightsOpen ? ` · ${musicStandLightsGroup}` : ''}`;
+  const openAmazonMarket = (nextMarket: Market) => {
+    if (musicStandLightsOpen) setSearch('');
+    setMonitorSection('amazon'); setAmazonMarket(nextMarket); setBrand('');
+  };
+  const openMusicStandLights = (nextMarket = musicStandLightsMarket) => {
+    if (!musicStandLightsOpen) setSearch('');
+    setMonitorSection('musicStandLights'); setMusicStandLightsMarket(nextMarket); setBrand('');
+  };
   const run = monitorStatus?.run; const last = run || monitorStatus?.lastRun;
   const pausedAsin = run?.status === 'paused' ? run.asins[run.nextIndex] : undefined;
   const pendingDeferredAsins = run?.deferredAsins?.filter(asin => run.asins.indexOf(asin) >= run.nextIndex) || [];
@@ -504,7 +525,10 @@ function App() {
     setReviewMarketTimesText({});
     setDialog('settings');
   };
-  const openAdd = (fromManage: boolean) => { setInput(''); setError(''); setAddMarket(market); setAddBrand(''); setCustomBrand(false); setAddFromManage(fromManage); setDialog('add'); };
+  const openAdd = (fromManage: boolean) => {
+    setInput(''); setError(''); setAddMarket(market); setAddGroup(musicStandLightsOpen ? musicStandLightsGroup : '');
+    setAddBrand(''); setCustomBrand(false); setAddFromManage(fromManage); setDialog('add');
+  };
   const closeAdd = () => { setError(''); setDialog(addFromManage ? 'manage' : null); };
   const inspect = useCallback((product: Product, day: string) => setHistory({ product, day }), []);
   const handleStartEditBrand = useCallback((asin: string) => setEditingBrand(asin), []);
@@ -561,7 +585,7 @@ function App() {
   const failed = !run && last ? last.failures : 0;
   // Under the title: the products the last run could not collect, by site; each opens that day's record (with the reason).
   const failedProducts = useMemo(() => (catalog || []).filter(p => retryAsins.includes(p.asin)), [catalog, retryAsins]);
-  const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { setMarket(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
+  const finding = failed > 0 && last && failedProducts.length ? <>上一轮采集失败：{markets.filter(m => failedProducts.some(p => p.market === m)).map((m, i) => <React.Fragment key={m}>{i ? ' · ' : ''}{marketConfig[m].shortLabel} {failedProducts.filter(p => p.market === m).map((p, j) => <React.Fragment key={p.asin}>{j ? '、' : ''}<button type="button" className="finding-link" title="查看失败原因" onClick={() => { (p.productGroup === musicStandLightsGroup ? openMusicStandLights : openAmazonMarket)(m); inspect(p, last.day); }}>{p.asin}</button></React.Fragment>)}</React.Fragment>)}</> : null;
   const tabFallback = <div className="content"><div className="loading-bar" role="progressbar" aria-label="正在加载页面"><i/></div></div>;
   return <div className={`app-shell${denied}`}>
     <header className="topbar">
@@ -600,12 +624,16 @@ function App() {
           {!aliOpen && <div className="heading-actions">
             {failed > 0 && <button className="button perm-collect" disabled={busy || Boolean(monitorStatus?.reviewBusy) || !retryAsins.length} title={!retryAsins.length ? '失败商品已暂停或移除，没有可重采项' : `仅重采失败项：${retryAsins.join('、')}`} onClick={() => action(() => api('/api/runs/retry-failed', 'POST', { runId: last!.id }), '已开始重采失败 ASIN')}>重采失败 {retryAsins.length}</button>}
             <button className="button perm-add" onClick={() => openAdd(false)}>添加 ASIN</button>
-            <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !marketProducts.length} title={`依次采集${marketConfig[market].label}所有监控中的 ASIN（${marketProducts.length} 个）`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketConfig[market].label}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${marketConfig[market].shortLabel}`}</button>
+            <button className="button primary perm-collect" disabled={busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !marketProducts.length} title={`采集${marketLabel}已启用的 ${marketProducts.length} 个 ASIN`} onClick={() => action(() => api('/api/runs', 'POST', { asins: marketProducts.map(p => p.asin) }), `已开始采集${marketLabel}`)}>{run?.status === 'running' ? '正在采集' : run?.status === 'paused' ? '采集已暂停' : `采集${musicStandLightsOpen ? '本站乐谱灯' : marketConfig[market].shortLabel}`}</button>
           </div>}</div>
         {(error || dashboardError) && <div className="alert" role="alert">{error || dashboardError}<button onClick={() => { setError(''); setDashboardError(''); }} aria-label="关闭错误提示">×</button></div>}
-        <nav className="market-tabs" aria-label="站点">
-          {markets.map(m => <button key={m} type="button" className={!aliOpen && market === m ? 'selected' : ''} aria-current={!aliOpen && market === m ? 'page' : undefined} onClick={() => { setAliOpen(false); setMarket(m); setBrand(''); }}>{marketConfig[m].shortLabel}<span>{catalog ? marketCount(m) : '—'}</span></button>)}
-          {aliStorefrontMonitoringEnabled && <button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onMouseEnter={preloadAli} onFocus={preloadAli} onClick={() => { setAliOpen(true); setTableFocused(false); }}>速卖通</button>}
+        <nav className="market-tabs" aria-label="站点与品类">
+          {markets.map(m => {
+            const selected = monitorSection === 'amazon' && amazonMarket === m;
+            return <button key={m} type="button" className={selected ? 'selected' : ''} aria-current={selected ? 'page' : undefined} onClick={() => openAmazonMarket(m)}>{marketConfig[m].shortLabel}<span>{catalog ? marketCount(m) : '—'}</span></button>;
+          })}
+          <button type="button" className={musicStandLightsOpen ? 'selected' : ''} aria-current={musicStandLightsOpen ? 'page' : undefined} onClick={() => openMusicStandLights()}>{musicStandLightsGroup}<span>{catalog ? musicStandLightsCatalog.length : '—'}</span></button>
+          {aliStorefrontMonitoringEnabled && <button type="button" className={aliOpen ? 'selected' : ''} aria-current={aliOpen ? 'page' : undefined} onMouseEnter={preloadAli} onFocus={preloadAli} onClick={() => { setMonitorSection('aliexpress'); setTableFocused(false); }}>速卖通</button>}
         </nav>
         {aliOpen ? <Suspense fallback={<div className="loading-bar" role="progressbar" aria-label="正在加载速卖通"><i/></div>}><AliExpressPanel superAdmin={isSuperAdmin}/></Suspense> : <>
         {run && <section className={`run-panel ${run.status === 'paused' ? 'paused-run' : ''}`}>
@@ -629,8 +657,10 @@ function App() {
         </section>}
         <section className={`table-section${tableFocused ? ' table-focused' : ''}`}>
           <div className="table-toolbar">
-            <strong className="focus-title">{marketConfig[market].label}</strong>
-            <div className="segmented side-toggle" role="group" aria-label="我方、竞品或分组">{(['own', 'competitor', ...groups.map(g => `group:${g}` as const)] as TableSide[]).map(value => <button key={value} type="button" className={side === value ? 'selected' : ''} aria-pressed={side === value} onClick={() => { setSide(value); setBrand(''); }}>{sideLabel(value)}<span>{sideCount(value)}</span></button>)}</div>
+            <strong className="focus-title">{marketLabel}</strong>
+            {musicStandLightsOpen ? <label className="filter-select"><span>站点</span><select value={market} onChange={e => openMusicStandLights(e.target.value as Market)} aria-label="乐谱灯站点">{markets.map(m => <option key={m} value={m}>{marketConfig[m].label}</option>)}</select></label>
+              : <div className="segmented side-toggle" role="group" aria-label="我方、竞品或分组">{sideOptions.map(value => <button key={value} type="button" className={side === value ? 'selected' : ''} aria-pressed={side === value} onClick={() => { setSide(value); setBrand(''); }}>{sideLabel(value)}<span>{sideCounts[value] ?? 0}</span></button>)}</div>}
+            <label className="filter-select brand-filter"><span>品牌</span><select value={selectedBrand} onChange={e => setBrand(e.target.value)} aria-label="按品牌筛选"><option value="">全部品牌</option>{brandOptions.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
             <div className="legend" aria-label="活动类型颜色">{legendTypes.map(type => <span key={type} className={`type-${type.toLowerCase()}`}><i/>{legendLabels[type]}</span>)}</div>
             <label className="search-field"><input type="search" placeholder="搜索 ASIN / 商品" value={search} onChange={e => setSearch(e.target.value)} aria-label="搜索商品"/></label>
             <button type="button" className={`button options-toggle${optionsOpen ? ' selected' : ''}`} aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)}>选项</button>
@@ -638,21 +668,20 @@ function App() {
           </div>
           {optionsOpen && <div className="table-options">
             <div className="filter-select"><span>日期</span><span className="date-range"><input aria-label="开始日期" type="date" value={from} max={to} onChange={e => { if (e.target.value) setFrom(e.target.value); }}/>—<input aria-label="结束日期" type="date" value={to} min={from} max={today()} onChange={e => { if (e.target.value) setTo(e.target.value); }}/></span></div>
-            <label className="filter-select"><span>品牌</span><select value={brand} onChange={e => setBrand(e.target.value)} aria-label="按品牌筛选"><option value="">全部品牌</option>{brandOptions.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
-            <label className="filter-select"><span>排序</span><select value={sort} onChange={e => setSort(e.target.value as 'default' | 'bsr')} aria-label="排序方式"><option value="default">默认顺序</option><option value="bsr">BSR 排名（{md(to)}）</option></select></label>
+            {!musicStandLightsOpen && <label className="filter-select"><span>排序</span><select value={sort} onChange={e => setSort(e.target.value as 'default' | 'bsr')} aria-label="排序方式"><option value="default">默认顺序</option><option value="bsr">BSR 排名（{md(to)}）</option></select></label>}
             <div className="filter-select"><span>格子</span><div className="segmented" role="group" aria-label="表格密度"><button type="button" className={compact ? 'selected' : ''} aria-pressed={compact} onClick={() => setCompact(true)}>只看变化</button><button type="button" className={!compact ? 'selected' : ''} aria-pressed={!compact} onClick={() => setCompact(false)}>全部字段</button></div></div>
             <div className="filter-select"><span>日期顺序</span><div className="segmented" role="group" aria-label="日期顺序"><button type="button" className={newestFirst ? 'selected' : ''} aria-pressed={newestFirst} onClick={() => setNewestFirst(true)}>最新在左</button><button type="button" className={!newestFirst ? 'selected' : ''} aria-pressed={!newestFirst} onClick={() => setNewestFirst(false)}>最早在左</button></div></div>
-            <a className="button small-button export-button perm-export" href={`/api/export?${query}&market=${market}&side=${encodeURIComponent(side)}&brand=${encodeURIComponent(brand)}`}>导出 Excel</a>
+            <a className="button small-button export-button perm-export" href={`/api/export?${query}&market=${market}&side=${encodeURIComponent(tableSide)}&brand=${encodeURIComponent(selectedBrand)}`}>导出 Excel</a>
             <button type="button" className="text-button" aria-expanded={captionOpen} onClick={() => setCaptionOpen(v => !v)}>口径说明</button>
           </div>}
-          {optionsOpen && captionOpen && <p className="table-caption">BSR 取 Robotic Vacuums（德国站 Staubsaugroboter）小类排名，箭头对比前一天。每格显示当天最低观察价，评分取当天最近完整记录。Coupon、CODE、结账优惠分别估算后取最低一项，不叠加，不是已验证的结算价。</p>}
+          {optionsOpen && captionOpen && <p className="table-caption">{!musicStandLightsOpen && 'BSR 取扫地机器人小类排名，箭头对比前一天。'}每格显示当天最低观察价，评分取当天最近完整记录。Coupon、CODE、结账优惠分别估算后取最低一项，不叠加，不是已验证的结算价。</p>}
           <div className="table-scroll" ref={scrollRef}><table className="data-table"><thead><tr><th scope="col" className="product-cell">商品</th>{shownDays.map(day => <th scope="col" className={day === data?.today ? 'today' : ''} key={day}>{md(day)}{day === data?.today ? ' 今天' : ''}</th>)}</tr></thead><tbody>
             {products.map(product => {
               const collectDisabled = busy || Boolean(run) || Boolean(monitorStatus?.reviewBusy) || !product.active || product.removed;
               const collectTitle = product.removed ? '已移除商品不能采集' : !product.active ? '已暂停商品不能采集' : run || monitorStatus?.reviewBusy ? '当前采集任务结束后可单独更新' : `只采集 ${product.asin}`;
               return <PriceRow key={product.asin} product={product} latestObs={latestReadingMap.get(product.asin) ?? null} shownDays={shownDays} todayDay={data?.today} recentDayA={recentDays[0]} recentDayB={recentDays[1]} cellMap={cellMap} prevCellMap={prevCellMap} compact={compact} isEditingBrand={editingBrand === product.asin} busy={busy} collectDisabled={collectDisabled} collectTitle={collectTitle} onStartEditBrand={handleStartEditBrand} onSaveBrand={handleSaveBrand} onCancelEditBrand={handleCancelEditBrand} onCollectOne={handleCollectOne} onInspect={inspect}/>;
             })}
-          </tbody></table>{!data && <div className="empty-message">正在读取…</div>}{data && !products.length && <div className="empty-message">没有匹配的商品</div>}</div>
+          </tbody></table>{!data && <div className="empty-message">正在读取…</div>}{data && !products.length && <div className="empty-message">{musicStandLightsOpen && !marketCatalog.length ? `${marketConfig[market].label}还没有关注的乐谱灯` : '没有匹配的商品'}</div>}</div>
         </section></>}
       </div>}
     </main>{notice && <div className="toast" role="status">{notice}</div>}
@@ -668,16 +697,16 @@ function App() {
         <label className="field-label add-market">只填 ASIN 时的站点<select value={addMarket} onChange={e => setAddMarket(e.target.value as Market)}>{markets.map(m => <option key={m} value={m}>{marketConfig[m].label} · {marketConfig[m].host.replace('www.', '')}</option>)}</select></label>
         <label className="field-label add-market">品牌<select value={customBrand ? '__custom' : addBrand} onChange={e => { const value = e.target.value; setCustomBrand(value === '__custom'); setAddBrand(value === '__custom' ? '' : value); }}><option value="">自动识别（推荐）</option>{allBrands.map(name => <option key={name} value={name}>{name}</option>)}<option value="__custom">自定义…</option></select></label>
         {customBrand && <input className="add-brand-input" value={addBrand} maxLength={40} placeholder="输入品牌名" onChange={e => setAddBrand(e.target.value)} aria-label="自定义品牌"/>}
-        <label className="field-label add-market">分组<input list="product-groups" value={addGroup} maxLength={40} placeholder="留空 = 主表（我方 / 竞品）" onChange={e => setAddGroup(e.target.value)} aria-label="分组"/><small>填写分组名（如 乐谱灯）会在站点下单独成表</small></label>
+        <label className="field-label add-market">分组<input list="product-groups" value={addGroup} maxLength={40} placeholder="留空 = 主表（我方 / 竞品）" onChange={e => setAddGroup(e.target.value)} aria-label="分组"/><small>填写「乐谱灯」会加入独立标签，其他名称会按站点分组。</small></label>
         {detectedMarkets(input, addMarket).length > 0 && <p className="muted small">识别结果：{detectedMarkets(input, addMarket).map(([m, count]) => `${marketConfig[m].label} ${count} 个`).join('，')}</p>}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions"><span className="muted small">每个站点最多关注 50 个 ASIN</span><div className="modal-actions-buttons"><button className="button" type="button" onClick={closeAdd}>{addFromManage ? '返回清单' : '取消'}</button><button className="button primary" disabled={busy}>确认新增</button></div></div>
       </form>
     </Modal>}
     {overviewAllowed && dialog === 'manage' && <Modal title="关注清单" close={() => setDialog(null)} wide>
-      <div className="manage-toolbar"><div><strong>{marketConfig[market].label} · 已关注 {catalog?.filter(p => !p.removed && p.market === market).length ?? 0} / 50</strong><p>监控中 {marketProducts.length} · 已暂停 {catalog?.filter(p => !p.removed && !p.active && p.market === market).length ?? 0}</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
+      <div className="manage-toolbar"><div><strong>{marketLabel} · 已关注 {marketCatalog.filter(p => !p.removed).length}</strong><p>监控中 {marketProducts.length} · 已暂停 {marketCatalog.filter(p => !p.removed && !p.active).length} · 站点总计 {catalog?.filter(p => !p.removed && p.market === market).length ?? 0} / 50</p></div><button className="button primary perm-add" onClick={() => openAdd(true)}>新增关注</button></div>
       <div className="row-between manage-options"><span/><label className="check-label"><input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)}/>显示已移除</label></div>
-      <div className="manage-list">{catalog?.filter(p => p.market === market).map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
+      <div className="manage-list">{marketCatalog.map(p => <div className="manage-row" key={p.asin}>{p.image ? <img src={thumbUrl(p.image)!} alt="" loading="lazy"/> : <span className="image-placeholder">待获取</span>}<div><strong>{p.asin}</strong><p>{p.title || p.note || '尚未采集商品名'}</p>{p.note && p.title && <small>{p.note}</small>}</div><label className="brand-field perm-edit"><input key={`${p.asin}:${p.brand}`} defaultValue={p.brand} placeholder="品牌" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 品牌`} onBlur={e => { const value = e.target.value.trim(); if (value !== p.brand) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { brand: value }), value ? `${p.asin} 品牌已设为 ${value}` : `已清除手动品牌，下次采集自动识别`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>{p.brandSource === 'manual' ? '手动' : p.brandSource === 'auto' ? '自动识别' : '待识别'}</small></label><label className="brand-field perm-edit"><input key={`${p.asin}:group:${p.productGroup || ''}`} list="product-groups" defaultValue={p.productGroup || ''} placeholder="主表" maxLength={40} disabled={busy || p.removed} aria-label={`${p.asin} 分组`} onBlur={e => { const value = e.target.value.trim(); if (value !== (p.productGroup || '')) void action(() => api(`/api/products/${p.asin}`, 'PATCH', { productGroup: value }), value ? `${p.asin} 已移到分组 ${value}` : `${p.asin} 已移回主表`); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/><small>分组</small></label>{p.removed ? <button className="button small-button perm-add" disabled={busy} onClick={() => action(() => api('/api/products', 'POST', { input: p.asin, market: p.market }), '已恢复关注')}>恢复</button> : <><button className="button small-button perm-edit" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { active: !p.active }), p.active ? '已暂停' : '已启用')}>{p.active ? '暂停' : '启用'}</button><button className="text-button danger perm-remove" disabled={busy} onClick={() => action(() => api(`/api/products/${p.asin}`, 'PATCH', { removed: true }), '已移除，历史保留')}>移除</button></>}</div>)}</div>
       {(error || dashboardError) && <p className="error">{error || dashboardError}</p>}
     </Modal>}
     {dialog === 'settings' && isSuperAdmin && <Modal title="采集设置" close={() => setDialog(null)}>
